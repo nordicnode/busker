@@ -16,6 +16,8 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - name: Asset build allowlist gate (uncleared artefacts = 0)
+        run: node cli/scripts/asset-gate.mjs --check
       - name: D1 migration SQL syntax (sqlite3)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq sqlite3
