@@ -667,7 +667,7 @@ async function readCompletionsJson(
       return {
         ok: true,
         value: JSON.parse(
-          new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+          new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes),
         ),
       };
     }
