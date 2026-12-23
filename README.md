@@ -70,7 +70,7 @@ node bin/busker.js run "explain this project"
 
 One clean line in a developer's terminal while they build. Targeting is by
 language and framework only: no tracking, no code access. It's flat
-sponsor-of-the-week support, not pay-per-impression, because an open-source
+sponsor-of-the-week support, not pay-per-impression, because a local
 client can't honestly prove impressions. Details will come with the site.
 
 ## Contributing
@@ -81,5 +81,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 <p align="center">
   <img src=".github/assets/icon.png" alt="" width="48"><br>
-  <sub>Busker · free code, paid by the crowd</sub>
+  <sub>Busker · free to use, paid by the crowd</sub>
 </p>
