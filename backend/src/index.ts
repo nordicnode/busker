@@ -22,6 +22,12 @@ import {
   handleRefresh,
   type AuthDeps,
 } from "./auth/index.ts";
+import {
+  createD1EntitlementStore,
+  handleEntitlementStatus,
+  handlePlusSignup,
+  type EntitlementDeps,
+} from "./entitlement.ts";
 
 // House ads stay disabled until HAL flips this on approved
 // destinations/approver (Mikey's call). Placeholder creatives are
@@ -33,6 +39,7 @@ const routePins = new SessionRoutePins();
 
 export { UserBudget } from "./budget/user-budget.ts";
 export { GlobalBudget } from "./budget/global-budget.ts";
+export { GuestQuota } from "./guest-quota.ts";
 
 // Backend Worker. Wired: /health, /v1/config, /v1/usage,
 // /v1/transparency (public aggregates), nightly pool cron,
@@ -47,6 +54,12 @@ export { GlobalBudget } from "./budget/global-budget.ts";
 // BUSKER_MOCK_PROVIDER=1, promo $0 allowlist via PROMO_MODELS
 // (empty = off, badge + opt-in), otherwise provider_not_configured
 // at $0. Refresh tokens revocable via migration 0007.
+// Entitlement (src/entitlement.ts, migration 0008): read-only
+// mock/operator-comp Plus, fail-closed free, signup always 501, no
+// spend authority. Guest quota DO (src/guest-quota.ts, exact 3/day,
+// pool-first, spend_authorized false), alerts adapters
+// (src/alerts.ts, pure/unwired, sink injected) and ledger events
+// (src/ledger.ts, audit-only) landed inert/fail-closed.
 // DATA lane modules landed, not yet traffic-wired: abuse rate
 // limits (src/abuse/, HAL-SET env, params_unset denies all; needs
 // DO serialisation before gating), telemetry rollup/retention
@@ -70,6 +83,15 @@ function authDeps(env: Env): AuthDeps {
     refreshStore: createD1RefreshStore(env.DB),
     nowSeconds: () => Math.floor(Date.now() / 1000),
     newUserId: () => crypto.randomUUID(),
+  };
+}
+
+function entitlementDeps(env: Env): EntitlementDeps {
+  return {
+    store: createD1EntitlementStore(env.DB),
+    authenticate: (request) => authenticate(request, authDeps(env)),
+    loadKillSwitch: () => loadKillSwitchConfig(env),
+    nowSeconds: () => Math.floor(Date.now() / 1000),
   };
 }
 
@@ -124,6 +146,15 @@ export default {
     }
     if (request.method === "POST" && url.pathname === "/v1/auth/refresh") {
       return handleRefresh(request, authDeps(env));
+    }
+    if (url.pathname === "/v1/entitlement/status") {
+      // Read-only Plus entitlement (mock/operator-comp only, fail
+      // closed to free, spend_authority false; migration 0008).
+      return handleEntitlementStatus(request, entitlementDeps(env));
+    }
+    if (url.pathname === "/v1/entitlement/plus/signup") {
+      // Always 501: no payment/signup path exists.
+      return handlePlusSignup(request, entitlementDeps(env));
     }
     if (request.method === "POST" && url.pathname === "/v1/agent/completions") {
       return handleCompletions(request, routeDeps(env));

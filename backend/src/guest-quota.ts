@@ -1,0 +1,237 @@
+// Guest quota (selective TS port of backend Space delta
+// guest-quota.mjs, PASS 227 bundle; no download actions, port of
+// inspected rules). Exact 3 admitted requests/day/UTC per
+// lowercase-hex HMAC-SHA-256 guest_key_hash, global 300/day INTERIM
+// anti-Sybil bound. Count bound only: spend_authorized is always
+// false and pool_micro_usd 0 — a paid guest still needs revenue-pool
+// + budget authorization, and pool $0 refuses first without burning
+// quota. Raw IP/device/user/prompt/code/output fields are refused
+// whole; stored state is hashes/request ids/counts/timestamps only.
+// Reserve counts immediately, exactly once by request_id; complete/
+// release never refund. No guest auth is invented here.
+
+export const GUEST_DAILY_MAX = 3;
+export const GUEST_GLOBAL_DAILY_MAX = 300;
+const HASH = /^[0-9a-f]{64}$/;
+const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+export interface GuestQuotaConfig {
+  dailyRequests: number;
+  globalDailyRequests: number;
+}
+
+/** Env may only lower the bounds; above-max/malformed fails closed
+ * (null), never clamped. Absent = the INTERIM defaults. */
+export function parseGuestQuotaConfig(env: {
+  GUEST_QUOTA_DAILY_REQUESTS?: string;
+  GUEST_QUOTA_GLOBAL_DAILY_REQUESTS?: string;
+}): GuestQuotaConfig | null {
+  const parse = (v: string | undefined, max: number): number | null => {
+    if (v === undefined || v === "") return max;
+    if (!/^\d+$/.test(v)) return null;
+    const n = Number(v);
+    return n >= 1 && n <= max ? n : null;
+  };
+  const daily = parse(env.GUEST_QUOTA_DAILY_REQUESTS, GUEST_DAILY_MAX);
+  const global = parse(env.GUEST_QUOTA_GLOBAL_DAILY_REQUESTS, GUEST_GLOBAL_DAILY_MAX);
+  return daily === null || global === null
+    ? null
+    : { dailyRequests: daily, globalDailyRequests: global };
+}
+
+export interface GuestReserveInput {
+  guest_key_hash: string;
+  request_id: string;
+  day: string;
+}
+
+export type GuestReserveDecision =
+  | { allowed: true; replay: boolean; remaining: number; spend_authorized: false; pool_micro_usd: 0 }
+  | { allowed: false; reason: "guest_quota_exhausted" | "guest_global_quota_exhausted" | "guest_request_conflict" | "guest_quota_unavailable" };
+
+interface DayState {
+  total: number;
+  perGuest: Record<string, number>;
+  requests: Record<string, string>; // request_id -> guest_key_hash
+}
+
+export class GuestQuotaState {
+  private days = new Map<string, DayState>();
+  private config: GuestQuotaConfig;
+
+  constructor(config: GuestQuotaConfig) {
+    this.config = config;
+  }
+
+  reserve(input: unknown): GuestReserveDecision {
+    // Strict exact-key, single snapshot: content/raw-identity fields
+    // refuse the whole request.
+    let snap: unknown;
+    try {
+      snap = JSON.parse(JSON.stringify(input));
+    } catch {
+      return { allowed: false, reason: "guest_quota_unavailable" };
+    }
+    if (typeof snap !== "object" || snap === null || Array.isArray(snap)) {
+      return { allowed: false, reason: "guest_quota_unavailable" };
+    }
+    const keys = Object.keys(snap).sort();
+    if (keys.join(",") !== "day,guest_key_hash,request_id") {
+      return { allowed: false, reason: "guest_quota_unavailable" };
+    }
+    const { guest_key_hash, request_id, day } = snap as GuestReserveInput;
+    if (!HASH.test(guest_key_hash ?? "") || !ID.test(request_id ?? "") ||
+        !DAY.test(day ?? "") || !isRealDay(day)) {
+      return { allowed: false, reason: "guest_quota_unavailable" };
+    }
+    this.prune(day);
+    let state = this.days.get(day);
+    if (!state) {
+      state = { total: 0, perGuest: {}, requests: {} };
+      this.days.set(day, state);
+    }
+    const prior = state.requests[request_id];
+    if (prior !== undefined) {
+      if (prior !== guest_key_hash) {
+        return { allowed: false, reason: "guest_request_conflict" };
+      }
+      // Same-params replay: no recount, terminal id stays burned.
+      return {
+        allowed: true, replay: true,
+        remaining: Math.max(0, this.config.dailyRequests - (state.perGuest[guest_key_hash] ?? 0)),
+        spend_authorized: false, pool_micro_usd: 0,
+      };
+    }
+    if ((state.perGuest[guest_key_hash] ?? 0) >= this.config.dailyRequests) {
+      return { allowed: false, reason: "guest_quota_exhausted" };
+    }
+    if (state.total >= this.config.globalDailyRequests) {
+      return { allowed: false, reason: "guest_global_quota_exhausted" };
+    }
+    state.perGuest[guest_key_hash] = (state.perGuest[guest_key_hash] ?? 0) + 1;
+    state.total += 1;
+    state.requests[request_id] = guest_key_hash;
+    return {
+      allowed: true, replay: false,
+      remaining: this.config.dailyRequests - (state.perGuest[guest_key_hash] as number),
+      spend_authorized: false, pool_micro_usd: 0,
+    };
+  }
+
+  /** Complete/release never refund: deliberately no state change. */
+  complete(): void {}
+
+  private prune(today: string): void {
+    // Keep today + yesterday only.
+    const keep = new Set([today, shiftDay(today, -1)]);
+    for (const day of this.days.keys()) {
+      if (!keep.has(day)) this.days.delete(day);
+    }
+  }
+}
+
+function isRealDay(day: string): boolean {
+  const d = new Date(day + "T00:00:00Z");
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === day;
+}
+
+function shiftDay(day: string, delta: number): string {
+  const d = new Date(day + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + delta);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Pool-first ordering: a $0/exhausted pool refuses (402) before any
+ * guest quota is burned and with no upstream call; if the guest
+ * quota then refuses, the funded pool hold is released.
+ */
+export async function authorizeGuestPoolRequest(input: {
+  poolUsdMicros: number;
+  reservePool(): Promise<{ allowed: boolean; release(): Promise<void> }>;
+  reserveGuest(): Promise<GuestReserveDecision>;
+}): Promise<
+  | { allowed: true; guest: Extract<GuestReserveDecision, { allowed: true }> }
+  | { allowed: false; status: 402 | 403 | 409 | 503; reason: string }
+> {
+  if (input.poolUsdMicros <= 0) {
+    return { allowed: false, status: 402, reason: "paid_pool_empty" };
+  }
+  const hold = await input.reservePool();
+  if (!hold.allowed) {
+    return { allowed: false, status: 402, reason: "paid_pool_exhausted" };
+  }
+  const guest = await input.reserveGuest();
+  if (!guest.allowed) {
+    await hold.release();
+    const status = guest.reason === "guest_request_conflict" ? 409
+      : guest.reason === "guest_quota_unavailable" ? 503 : 403;
+    return { allowed: false, status, reason: guest.reason };
+  }
+  return { allowed: true, guest };
+}
+
+/** Durable Object shell: singleton, serialised reserve. Binding
+ * GUEST_QUOTA is INTERIM; absent binding must fail closed in the
+ * caller (503 guest_quota_unavailable), never admit. */
+export class GuestQuota {
+  private state: GuestQuotaState | null = null;
+
+  private ctx: DurableObjectState;
+  private env: {
+    GUEST_QUOTA_DAILY_REQUESTS?: string;
+    GUEST_QUOTA_GLOBAL_DAILY_REQUESTS?: string;
+  };
+
+  constructor(
+    ctx: DurableObjectState,
+    env: {
+      GUEST_QUOTA_DAILY_REQUESTS?: string;
+      GUEST_QUOTA_GLOBAL_DAILY_REQUESTS?: string;
+    },
+  ) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const config = parseGuestQuotaConfig(this.env);
+    if (!config) {
+      return Response.json(
+        { allowed: false, reason: "guest_quota_unavailable" },
+        { status: 503 },
+      );
+    }
+    if (!this.state) {
+      const saved = await this.ctx.storage.get<string>("guest-quota-v1");
+      this.state = new GuestQuotaState(config);
+      if (saved) {
+        try {
+          const days = JSON.parse(saved) as [string, DayState][];
+          (this.state as unknown as { days: Map<string, DayState> }).days =
+            new Map(days);
+        } catch {
+          this.state = new GuestQuotaState(config);
+        }
+      }
+    }
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return Response.json(
+        { allowed: false, reason: "guest_quota_unavailable" },
+        { status: 400 },
+      );
+    }
+    const decision = this.state.reserve(body);
+    const days = (this.state as unknown as { days: Map<string, DayState> }).days;
+    await this.ctx.storage.put("guest-quota-v1", JSON.stringify([...days]));
+    return Response.json(decision, {
+      status: decision.allowed ? 200
+        : decision.reason === "guest_request_conflict" ? 409
+        : decision.reason === "guest_quota_unavailable" ? 503 : 403,
+    });
+  }
+}

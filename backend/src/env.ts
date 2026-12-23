@@ -6,6 +6,8 @@ export interface Env {
   USER_BUDGET: DurableObjectNamespace;
   GLOBAL_BUDGET: DurableObjectNamespace;
   ANALYTICS_QUEUE: Queue;
+  /** Guest quota DO (src/guest-quota.ts). Absent = fail closed. */
+  GUEST_QUOTA?: DurableObjectNamespace;
   SIGNUPS_ENABLED: string;
   MODEL_ROUTES_DISABLED: string;
   MIN_CLI_VERSION: string;
@@ -38,4 +40,8 @@ export interface Env {
   BUSKER_MOCK_PROVIDER?: string;
   /** Comma-separated $0 promo model ids (:free or /promo only). */
   PROMO_MODELS?: string;
+  /** Guest quota bounds: lower-only (max 3 / global 300 INTERIM);
+   * above-max or malformed fails closed, never clamped. */
+  GUEST_QUOTA_DAILY_REQUESTS?: string;
+  GUEST_QUOTA_GLOBAL_DAILY_REQUESTS?: string;
 }
