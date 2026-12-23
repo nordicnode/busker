@@ -38,6 +38,11 @@
 // PASS 269 selective hardening (Space PASS 269 tar 7573cf8e vs
 // d344f43, repo-native): route-list entries snapshotted once
 // before sizing, agreeing with runtime-config.ts.
+// PASS 272 selective hardening (Space PASS 272 tar df2eb319 vs
+// 426cc23, repo-native): a junk entry in the bootstrap route
+// var fails closed instead of being silently dropped (an
+// operator disable that cannot be read must not re-enable a
+// route), and a throwing CONFIG getter fails closed.
 export interface KillSwitchConfig {
   /** Hard stop: every tier, every route. The emergency switch. */
   paused: boolean;
@@ -71,13 +76,17 @@ export function parseKillSwitchConfig(vars: {
     if (parts.length > 128) return FAIL_CLOSED;
     for (const part of parts) {
       const route = part.trim();
+      // Empty var = no disables; any other junk entry is an
+      // unreadable operator disable: fail closed, never drop it.
+      if (route.length === 0 && parts.length === 1) continue;
       if (
-        route.length >= 1 &&
-        route.length <= 128 &&
-        ![...route].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127)
+        route.length < 1 ||
+        route.length > 128 ||
+        [...route].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127)
       ) {
-        routes.add(route);
+        return FAIL_CLOSED;
       }
+      routes.add(route);
     }
   }
   return {
@@ -227,7 +236,10 @@ export async function loadKillSwitchConfig(env: {
   const fallback = parseKillSwitchConfig(env);
   let stored: unknown;
   try {
-    stored = await env.CONFIG.get(KILL_SWITCH_KV_KEY, {
+    const config = env.CONFIG;
+    const get = config?.get;
+    if (typeof get !== "function") return FAIL_CLOSED;
+    stored = await (get as (key: string, options: { type: "json"; cacheTtl: number }) => Promise<unknown>).call(config, KILL_SWITCH_KV_KEY, {
       type: "json",
       // Shortest edge cache KV allows, so a flip lands fast.
       cacheTtl: 30,

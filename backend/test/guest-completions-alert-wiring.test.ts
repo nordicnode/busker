@@ -16,13 +16,16 @@ const pool = (micros: number): DailyPaidPool => ({
   day: DAY,
   poolUsdMicros: micros,
 });
-const claims = (tier: SessionClaims["tier"]): SessionClaims => ({
-  sub: "user-1",
-  tier,
-  typ: "session",
-  iat: 0,
-  exp: 9999999999,
-});
+const claims = (tier: SessionClaims["tier"]): SessionClaims => {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    sub: "user-1",
+    tier,
+    typ: "session",
+    iat: now,
+    exp: now + 900,
+  };
+};
 const request = (tier = "guest") =>
   new Request("https://busker.example/v1/agent/completions", {
     method: "POST",

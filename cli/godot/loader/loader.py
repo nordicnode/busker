@@ -2,7 +2,7 @@
 """Busker loader — PROTOTYPE, NOT SHIPPED. Local draft only.
 
 Minimal read-only loader for the consolidated Busker delivery
-(`busker-consolidated-v1`): discovers the Godot templates and the
+(`busker-consolidated-v5`): discovers the Godot templates and the
 headless runner, cross-checks them against INDEX.md and the runner
 registry, verifies MANIFEST.sha256, and can delegate a run to the
 headless runner. It writes nothing, downloads nothing, installs
