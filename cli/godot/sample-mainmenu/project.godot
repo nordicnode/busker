@@ -1,0 +1,16 @@
+; Engine configuration file.
+; Busker sample-mainmenu: standalone minimal Godot 4 project.
+; PROTOTYPE — NOT SHIPPED. Local draft only; no publish/PR.
+; No autoload, no custom InputMap: built-in ui_accept/ui_cancel
+; and Control focus navigation only.
+config_version=5
+
+[application]
+config/name="BuskerSampleMainMenu"
+config/version="0.1.0-prototype"
+run/main_scene="res://main_menu.tscn"
+config/features=PackedStringArray("4.3", "Forward Plus")
+
+[display]
+window/size/viewport_width=1152
+window/size/viewport_height=648
