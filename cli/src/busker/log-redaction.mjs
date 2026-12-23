@@ -45,20 +45,34 @@ const PATTERNS = [
   // uppercase rule above only caught ENV_STYLE names.
   /\b([A-Za-z0-9_-]*(?:password|passwd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credentials?))\s*[:=]\s*\S+/gi,
   /(--(?:password|passwd|secret|token|api-key|access-token|refresh-token))\s+\S+/gi,
+  // URL query secrets (?key=..., &auth=...): bare `key`/`auth`
+  // names the assignment patterns above do not cover.
+  /([?&](?:key|auth|api[-_]?key|access[-_]?token|token|secret|password)=)[^&\s]+/gi,
   // JWTs.
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
   // Emails.
   /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
 ];
 
+// Quoted-key assignments (JSON/logfmt): {"password":"..."} — the
+// quote between key and colon defeats the bare-assignment patterns
+// below, so quoted secrets survived redaction verbatim (bug hunt
+// 2026-12-23, same class as PR #92). Keep the key label, drop the
+// value whether quoted or bare.
+const QUOTED_SECRET =
+  /(["'])([A-Za-z0-9_-]*(?:password|passwd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|authorization|cookie))\1(\s*[:=]\s*)(?:(["'])(?:(?!\4)[^\\]|\\.)*\4|[^\s,}\]]+)/gi;
+
 export function redactString(value) {
   if (typeof value !== "string") return REDACTED;
-  let out = value;
+  let out = value.replace(
+    QUOTED_SECRET,
+    (_match, quote, key, sep) => `${quote}${key}${quote}${sep}${REDACTED}`,
+  );
   for (const pattern of PATTERNS) {
     out = out.replace(pattern, (match, prefix) => {
       if (typeof prefix !== "string" || !match.startsWith(prefix)) return REDACTED;
       // URL scheme prefix keeps no space: https://[redacted]host
-      return prefix.endsWith("://")
+      return prefix.endsWith("://") || prefix.endsWith("=")
         ? `${prefix}${REDACTED}`
         : `${prefix} ${REDACTED}`;
     });

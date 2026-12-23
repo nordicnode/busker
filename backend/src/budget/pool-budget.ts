@@ -21,6 +21,13 @@
 // e1b3402, repo-native): a duplicate active reservation id
 // refuses instead of overwriting the existing hold — one hold
 // can never fund two completions or settle twice.
+// PASS 307 selective hardening (Space 54 files PASS 307 tar
+// da729e42 vs de2c0f5, repo-native): settle clamps to the
+// reservation, so spent can never exceed the pool however the
+// caller reports actuals; junk pool/state figures (Infinity
+// pool, NaN spent, negative reservations) fail closed to an
+// exhausted $0 pool instead of manufacturing headroom; a junk
+// expiry clock expires nothing.
 
 export type ReserveDecision =
   | { allowed: true; reservationId: string | null }
@@ -88,13 +95,21 @@ export interface PoolBudgetState {
   estimatedSettles?: number;
 }
 
+/** Finite, non-negative money or null: junk never becomes headroom. */
+function saneMoney(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : null;
+}
+
 export class PoolBudget {
   private state: PoolBudgetState;
 
   constructor(day: string, poolUsdMicros: number) {
     this.state = {
       day,
-      poolUsdMicros: Math.max(0, Math.floor(poolUsdMicros) || 0),
+      // An Infinity/NaN pool is garbled, not unlimited: $0.
+      poolUsdMicros: saneMoney(poolUsdMicros) ?? 0,
       spentUsdMicros: 0,
       reservations: {},
     };
@@ -102,13 +117,57 @@ export class PoolBudget {
 
   static fromState(state: PoolBudgetState): PoolBudget {
     const budget = new PoolBudget(state.day, state.poolUsdMicros);
-    budget.state.spentUsdMicros = state.spentUsdMicros;
-    budget.state.reservations = { ...state.reservations };
-    if (state.reservedAt) budget.state.reservedAt = { ...state.reservedAt };
-    if (state.estimatedSpentUsdMicros !== undefined) {
-      budget.state.estimatedSpentUsdMicros = state.estimatedSpentUsdMicros;
+    // Persisted state is re-validated before it can admit spend.
+    // Any junk figure (NaN spent, negative/Infinity reservation)
+    // fails closed to an exhausted pool: corruption may under-use
+    // the pool, never manufacture headroom beyond it.
+    const spent = saneMoney(state.spentUsdMicros);
+    const reservations: Record<string, number> = {};
+    let valid = spent !== null;
+    if (
+      typeof state.reservations !== "object" ||
+      state.reservations === null ||
+      Array.isArray(state.reservations)
+    ) {
+      valid = false;
+    } else {
+      for (const [id, amount] of Object.entries(state.reservations)) {
+        const sane = saneMoney(amount);
+        if (sane === null) {
+          valid = false;
+          break;
+        }
+        reservations[id] = sane;
+      }
     }
-    if (state.estimatedSettles !== undefined) {
+    if (!valid) {
+      budget.state.spentUsdMicros = budget.state.poolUsdMicros;
+      return budget;
+    }
+    budget.state.spentUsdMicros = spent as number;
+    budget.state.reservations = reservations;
+    if (state.reservedAt) {
+      const reservedAt: Record<string, number> = {};
+      for (const [id, takenMs] of Object.entries(state.reservedAt)) {
+        if (
+          id in reservations &&
+          Number.isSafeInteger(takenMs) &&
+          takenMs >= 0
+        ) {
+          reservedAt[id] = takenMs;
+        }
+      }
+      budget.state.reservedAt = reservedAt;
+    }
+    if (state.estimatedSpentUsdMicros !== undefined) {
+      const est = saneMoney(state.estimatedSpentUsdMicros);
+      if (est !== null) budget.state.estimatedSpentUsdMicros = est;
+    }
+    if (
+      state.estimatedSettles !== undefined &&
+      Number.isSafeInteger(state.estimatedSettles) &&
+      state.estimatedSettles >= 0
+    ) {
       budget.state.estimatedSettles = state.estimatedSettles;
     }
     return budget;
@@ -164,9 +223,9 @@ export class PoolBudget {
     // Zero overshoot: a request is admitted only if its *maximum*
     // possible cost still fits inside the pool. Spend can therefore
     // never exceed the pool, not even by one request.
-    const maxCost = Math.max(0, Math.floor(input.maxCostUsdMicros) || 0);
+    const maxCost = saneMoney(input.maxCostUsdMicros);
     const committed = this.state.spentUsdMicros + this.reservedUsdMicros;
-    if (committed + maxCost > this.state.poolUsdMicros) {
+    if (maxCost === null || committed + maxCost > this.state.poolUsdMicros) {
       return {
         allowed: false,
         reason: "paid_pool_exhausted",
@@ -177,7 +236,11 @@ export class PoolBudget {
     if (input.nowMs !== undefined) {
       this.state.reservedAt = {
         ...(this.state.reservedAt ?? {}),
-        [input.reservationId]: input.nowMs,
+        // A junk clock is charged as long-stale, never immortal.
+        [input.reservationId]:
+          Number.isSafeInteger(input.nowMs) && input.nowMs >= 0
+            ? input.nowMs
+            : 0,
       };
     }
     return { allowed: true, reservationId: input.reservationId };
@@ -196,14 +259,17 @@ export class PoolBudget {
     costSource?: CostSource,
   ): void {
     if (!(reservationId in this.state.reservations)) return;
-    const reserved = this.state.reservations[reservationId] ?? 0;
+    const reserved = this.state.reservations[reservationId] as number;
     delete this.state.reservations[reservationId];
     if (this.state.reservedAt) delete this.state.reservedAt[reservationId];
     const estimated =
       costSource !== undefined && ESTIMATED_COST_SOURCES.has(costSource);
+    // Estimated settles (ADR-0009) charge the full hold; reported
+    // actuals clamp to the hold and junk actuals charge the full
+    // hold, the safe direction.
     const amount = estimated
       ? reserved
-      : Math.min(reserved, Math.max(0, Math.floor(actualCostUsdMicros) || 0));
+      : Math.min(saneMoney(actualCostUsdMicros) ?? reserved, reserved);
     this.state.spentUsdMicros += amount;
     if (estimated) {
       this.state.estimatedSpentUsdMicros =
@@ -226,6 +292,16 @@ export class PoolBudget {
    * number of reservations expired.
    */
   expireStale(nowMs: number, ttlMs: number): number {
+    // A junk clock/TTL expires nothing: NaN comparisons would
+    // otherwise charge every live reservation at full max.
+    if (
+      !Number.isSafeInteger(nowMs) ||
+      nowMs < 0 ||
+      !Number.isSafeInteger(ttlMs) ||
+      ttlMs <= 0
+    ) {
+      return 0;
+    }
     const at = this.state.reservedAt ?? {};
     let expired = 0;
     for (const [id, takenMs] of Object.entries(at)) {

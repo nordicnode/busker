@@ -77,6 +77,14 @@
 // format characters (soft hyphen, zero-width space, LRM/RLM,
 // word joiner, BOM) are unsafe in echoed text, matching the ADS
 // bidi-parity set; ZWJ/ZWNJ stay allowed for real scripts.
+// PASS 307 selective hardening (Space 54 files PASS 307 tar
+// da729e42 vs de2c0f5, repo-native): promo-shaped means a real
+// "promo" segment, not any id containing the substring —
+// "vendor/promotional-1" is a paid model and must never enter
+// the $0 allowlist by config, nor be refused on the paid route.
+// Invisible tag/format characters (Unicode tags, interlinear
+// annotation, invisible operators) are unsafe echoed text too:
+// they can hide instructions in a terminal or log.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -153,13 +161,19 @@ export function hasUnsafeControls(text: string): boolean {
       (code >= 127 && code <= 159) ||
       code === 0x061c ||
       code === 0x00ad ||
+      code === 0x034f ||
+      code === 0x180e ||
       code === 0x200b ||
       code === 0x200e ||
       code === 0x200f ||
       code === 0x2060 ||
       code === 0xfeff ||
       (code >= 0x202a && code <= 0x202e) ||
-      (code >= 0x2066 && code <= 0x2069) ||
+      (code >= 0x2061 && code <= 0x2064) ||
+      (code >= 0x2066 && code <= 0x206f) ||
+      (code >= 0xfff9 && code <= 0xfffb) ||
+      code === 0xe0001 ||
+      (code >= 0xe0020 && code <= 0xe007f) ||
       (code >= 0xd800 && code <= 0xdfff)
     );
   });
@@ -186,7 +200,10 @@ export function isSaneProviderId(v: unknown, max = 256): v is string {
  * logging/training, with no badge ever shown.
  */
 export function isPromoShapedModel(model: string): boolean {
-  return model.endsWith(":free") || model.includes("/promo");
+  // Segment-boundary match: "acme/promo/model" and "x/promo-y"
+  // are promo-shaped; "vendor/promotional-1" merely contains
+  // the substring and is an ordinary paid model.
+  return model.endsWith(":free") || /\/promo($|[-/])/.test(model);
 }
 
 /**
@@ -370,7 +387,7 @@ export function parsePromoConfig(raw: string | undefined): PromoConfig {
             s.length >= 3 &&
             s.includes("/") &&
             isSaneProviderId(s) &&
-            (s.endsWith(":free") || s.includes("/promo")),
+            isPromoShapedModel(s),
         ),
     ),
   ];
@@ -407,7 +424,7 @@ export function isPromoModel(config: PromoConfig, model: string): boolean {
           m.length >= 3 &&
           m.includes("/") &&
           isSaneProviderId(m) &&
-          (m.endsWith(":free") || m.includes("/promo")),
+          isPromoShapedModel(m),
       ) &&
       isSaneProviderId(model) &&
       models.includes(model)
