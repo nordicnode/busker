@@ -24,7 +24,21 @@ const CONTENT_KEYS = new Set([
 ]);
 
 const SECRET_KEY =
-  /(api[-_]?key|access[-_]?token|refresh[-_]?token|auth|authorization|bearer|cookie|credential|password|passwd|private[-_]?key|secret|session|token)/i;
+  /(api[-_]?key|access[-_]?token|refresh[-_]?token|auth|authorization|bearer|cookie|credential|password|passwd|passphrase|private[-_]?key|secret|session|token|^pwd$)/i;
+
+// Content keys also match compound names (systemPrompt, user_prompt,
+// fileContentText): normalised (lowercase, separators stripped) keys
+// ending in a content word carry user content, never scalars to keep.
+const CONTENT_SUFFIXES = [
+  "prompt", "prompts", "filecontent", "filecontents", "transcript",
+  "conversation", "completion", "completions",
+];
+function isContentKey(key) {
+  const lower = key.toLowerCase();
+  if (CONTENT_KEYS.has(lower)) return true;
+  const normalised = lower.replace(/[-_]/g, "");
+  return CONTENT_SUFFIXES.some((suffix) => normalised.endsWith(suffix));
+}
 
 const PATTERNS = [
   // URL credentials first, before the email pattern can eat half.
@@ -54,6 +68,27 @@ const PATTERNS = [
 export function redactString(value) {
   if (typeof value !== "string") return REDACTED;
   let out = value;
+  // PEM private-key blocks first: the base64 body matches no other
+  // pattern and would otherwise survive line by line. An unterminated
+  // block redacts to end of string (fail closed).
+  out = out.replace(
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+    REDACTED,
+  );
+  // Quoted secret assignments, incl. JSON: {"password":"..."},
+  // 'api_key': '...', password: "a secret phrase". The unquoted
+  // patterns below cannot see past the quote after the key, and a
+  // quoted value with spaces would only lose its first word.
+  out = out.replace(
+    /(["']?)([A-Za-z0-9_-]*(?:password|passwd|passphrase|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|pwd))\1(\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)/gi,
+    (match, quote, key, sep, val) => {
+      const vq = val.startsWith('"') ? '"' : val.startsWith("'") ? "'" : "";
+      return `${quote}${key}${quote}${sep}${vq}${REDACTED}${vq}`;
+    },
+  );
+  // Cookie headers: every pair on the line is credential material,
+  // not just the first \S+ token.
+  out = out.replace(/\b(set-cookie|cookie)(\s*[:=]\s*)[^\r\n]+/gi, `$1$2${REDACTED}`);
   for (const pattern of PATTERNS) {
     out = out.replace(pattern, (match, prefix) => {
       if (typeof prefix !== "string" || !match.startsWith(prefix)) return REDACTED;
@@ -89,8 +124,7 @@ export function redactValue(value, depth = 0, seen = new WeakSet()) {
     seen.add(value);
     const out = {};
     for (const [key, v] of Object.entries(value).slice(0, 100)) {
-      const lower = key.toLowerCase();
-      if (SECRET_KEY.test(key) || CONTENT_KEYS.has(lower)) {
+      if (SECRET_KEY.test(key) || isContentKey(key)) {
         out[key] = REDACTED;
       } else {
         out[key] = redactValue(v, depth + 1, seen);
@@ -101,7 +135,7 @@ export function redactValue(value, depth = 0, seen = new WeakSet()) {
   // Errors: name + redacted message only, never the stack (paths and
   // embedded request data ride along in stacks).
   if (value instanceof Error) {
-    return { name: value.name, message: redactString(String(value.message)) };
+    return { name: redactString(String(value.name)), message: redactString(String(value.message)) };
   }
   return REDACTED;
 }
