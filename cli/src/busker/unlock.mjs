@@ -23,7 +23,9 @@ const parseDate = (v) => {
 const AMOUNT_FIELDS = ["settledCashMinor","cashReceivedNetMinor","creditsMinor","creditsGrantedMinor","creditsExpiredMinor","spentMinor","inferenceCostMinor","hostingToolsMinor","hostingDomainToolsMinor","committedMinor","reserveHeldMinor","reserveReleasedMinor","outOfPocketMinor","pendingMinor","pledgedMinor","invoicedMinor","forecastMinor","projectedMinor","signedUnpaidMinor"];
 const NON_SETTLED = ["pendingMinor","pledgedMinor","invoicedMinor","forecastMinor","projectedMinor","signedUnpaidMinor"];
 
-export function evaluateUnlock(snapshot, { asOf = null, flightDaysRemaining = null, spentTodayMinor = 0 } = {}) {
+export function evaluateUnlock(snapshot, options = {}) {
+  const { asOf = null, flightDaysRemaining = null, spentTodayMinor = 0 } =
+    options && typeof options === "object" ? options : {};
   const reasons = [];
   const s = snapshot && typeof snapshot === "object" && !Array.isArray(snapshot) ? snapshot : null;
   if (!s) reasons.push("missing_snapshot");
@@ -58,6 +60,8 @@ export function evaluateUnlock(snapshot, { asOf = null, flightDaysRemaining = nu
       else creditsMinor += c.amountMinor;
     }
   }
+  if (!isMinor(creditsMinor)) creditsMinor = 0;
+  if (!isMinor(creditsExcludedMinor)) creditsExcludedMinor = 0;
   const reconciledMs = parseDate(snap.reconciledOn);
   if (snap.reconciledOn === undefined || snap.reconciledOn === null) reasons.push("not_reconciled");
   else if (reconciledMs === null) reasons.push("invalid_input");
@@ -70,11 +74,14 @@ export function evaluateUnlock(snapshot, { asOf = null, flightDaysRemaining = nu
   if ((snap.outOfPocketMinor ?? 0) > OUT_OF_POCKET_CAP_MINOR) reasons.push("out_of_pocket_cap_breached");
   if (snap.hostingToolsMinor !== undefined && snap.hostingDomainToolsMinor !== undefined &&
       snap.hostingToolsMinor !== snap.hostingDomainToolsMinor) reasons.push("invalid_input");
-  const settledCashMinor = snap.settledCashMinor ?? snap.cashReceivedNetMinor ?? 0;
-  const hostingMinor = snap.hostingDomainToolsMinor ?? snap.hostingToolsMinor ?? 0;
-  const spentMinor = (snap.spentMinor ?? 0) + (snap.inferenceCostMinor ?? 0) + hostingMinor;
-  const committedMinor = snap.committedMinor ?? 0;
-  const reserveHeldMinor = Math.max(0, (snap.reserveHeldMinor ?? 0) - (snap.reserveReleasedMinor ?? 0));
+  // Echoed amounts are valid-or-0: junk input must never leak back
+  // through the verdict (fuzz Space97).
+  const minorOr0 = (v) => (isMinor(v) ? v : 0);
+  const settledCashMinor = minorOr0(snap.settledCashMinor ?? snap.cashReceivedNetMinor ?? 0);
+  const hostingMinor = minorOr0(snap.hostingDomainToolsMinor ?? snap.hostingToolsMinor ?? 0);
+  const spentMinor = minorOr0(snap.spentMinor) + minorOr0(snap.inferenceCostMinor) + hostingMinor;
+  const committedMinor = minorOr0(snap.committedMinor);
+  const reserveHeldMinor = Math.max(0, minorOr0(snap.reserveHeldMinor) - minorOr0(snap.reserveReleasedMinor));
   const ignoredNonSettledMinor = NON_SETTLED.reduce((a, f) => a + (isMinor(snap[f]) ? snap[f] : 0), 0);
   const availableMinor = settledCashMinor + creditsMinor - spentMinor - committedMinor - reserveHeldMinor;
   if (availableMinor <= 0) reasons.push("no_settled_funds");
@@ -87,7 +94,7 @@ export function evaluateUnlock(snapshot, { asOf = null, flightDaysRemaining = nu
     reasons: Object.freeze(unique), settledCashMinor, creditsMinor,
     creditsNetMinor: creditsMinor, settledFundsMinor: settledCashMinor + creditsMinor,
     creditsExcludedMinor, spentMinor, committedMinor, reserveHeldMinor,
-    ignoredNonSettledMinor, outOfPocketMinor: snap.outOfPocketMinor ?? 0,
+    ignoredNonSettledMinor, outOfPocketMinor: minorOr0(snap.outOfPocketMinor),
     outOfPocketCapMinor: OUT_OF_POCKET_CAP_MINOR, dailySubCapMinor,
     spentTodayMinor: isMinor(spentTodayMinor) ? spentTodayMinor : 0,
     reconciledOn: reconciledMs === null ? null : snap.reconciledOn,
