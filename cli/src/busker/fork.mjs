@@ -6,6 +6,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  resolveBuskerConfig,
+  scrubEnv,
+  validateForkConfigContent,
+} from "./env-config-ad.mjs";
 
 export const UPSTREAM_PIN = "1b18877181a7c61336769ab1ee4e189403096872";
 export const FORK_COMMANDS = ["run", "mini", "models", "auth", "mcp", "session", "stats", "acp"];
@@ -43,12 +48,22 @@ export function forkEntryPath() {
  * opt-in only (`pair --remote` / config.remote, never default).
  */
 export function forkEnv(env = process.env, { cwd = process.cwd() } = {}) {
+  // Env scrub (env-config-ad.mjs): the fork child and its tools must
+  // not inherit unrelated credentials — BUSKER_SESSION_TOKEN, cloud
+  // and VCS tokens, credential-shaped values — only the BYOK
+  // allowlist plus names the user explicitly allows
+  // (BUSKER_ALLOW_ENV, BUSKER_ALLOW_OPENCODE_KEY=1). A user config
+  // carrying a literal secret is scrubbed by value shape and no
+  // config is injected in its place (fail closed).
+  const config = resolveBuskerConfig(env);
+  const allow = [...config.allowEnv];
+  if (config.allowOpenCodeKey) allow.push("OPENCODE_API_KEY");
+  const { env: scrubbed } = scrubEnv(env, { allow });
   const out = {
-    ...env,
-    OPENCODE_DISABLE_AUTOUPDATE: env.OPENCODE_DISABLE_AUTOUPDATE ?? "1",
-    OPENCODE_DISABLE_MODELS_FETCH: env.OPENCODE_DISABLE_MODELS_FETCH ?? "1",
+    ...scrubbed,
+    OPENCODE_DISABLE_AUTOUPDATE: scrubbed.OPENCODE_DISABLE_AUTOUPDATE ?? "1",
+    OPENCODE_DISABLE_MODELS_FETCH: scrubbed.OPENCODE_DISABLE_MODELS_FETCH ?? "1",
   };
-  if (env.BUSKER_ALLOW_OPENCODE_KEY !== "1") delete out.OPENCODE_API_KEY;
   const content = buskerConfigContent(env, cwd);
   if (content !== undefined) out.OPENCODE_CONFIG_CONTENT = content;
   return out;
@@ -95,12 +110,15 @@ export function buskerConfigContent(env = process.env, cwd = process.cwd()) {
   ) {
     return undefined;
   }
-  if (["1", "true"].includes(String(env.BUSKER_DISABLE_BYOK_CONFIG ?? "").trim().toLowerCase())) {
+  if (resolveBuskerConfig(env).disableByokConfig) {
     return undefined;
   }
   const config = byokConfig();
   if (detectGodotProject(cwd).isGodot) config.instructions = [godotPackPath()];
-  return JSON.stringify(config);
+  const content = JSON.stringify(config);
+  // Self-check: injected config is env references only, never a
+  // literal secret, remote, or sharing enablement.
+  return validateForkConfigContent(content).ok ? content : undefined;
 }
 
 const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
@@ -167,9 +185,7 @@ export function runFork(
   // every heartbeatMs so a slow start is visible as slow, not dead.
   // Interactive commands (mini) keep inherited stdio/TTY untouched.
   // BUSKER_HEARTBEAT_MS=0 disables; default 15000.
-  const envHeartbeat = Number(env.BUSKER_HEARTBEAT_MS);
-  const heartbeat =
-    heartbeatMs ?? (Number.isFinite(envHeartbeat) && env.BUSKER_HEARTBEAT_MS !== undefined ? envHeartbeat : 15000);
+  const heartbeat = heartbeatMs ?? resolveBuskerConfig(env).heartbeatMs;
   const watchSilence = argv[0] === "run" && heartbeat > 0;
   return new Promise((resolve) => {
     const child = spawnFn("bun", [forkEntryPath(), ...argv], {

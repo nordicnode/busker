@@ -48,6 +48,10 @@
 // 75aa311, repo-native): a completion with no non-empty user
 // turn (system/tool/assistant only, or blank user content) is
 // not a request that may reserve or spend; mock agrees.
+// PASS 290 selective hardening (Space PASS 290 tar 70f2e555 vs
+// d265dbf, repo-native): a result must be coherent to settle or
+// echo — empty completion text, or zero input/output tokens for
+// a non-empty completion, is garbled, never a paid-for answer.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -139,8 +143,12 @@ export function validateProviderResult(
     return null;
   }
   if ((cached as number) > (input as number)) return null;
+  // Coherence: a completion with no text, or token figures that
+  // claim nothing was read/written, is not a result to settle.
+  if ((input as number) < 1 || (output as number) < 1) return null;
   if (
     typeof text !== "string" ||
+    text.length === 0 ||
     text.length > 1_000_000 ||
     hasUnsafeControls(text)
   ) {
@@ -216,9 +224,9 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
       } catch {
         throw new Error("invalid provider request");
       }
-      const inputTokens = messages.reduce(
-        (n, m) => n + Math.ceil(m.content.length / 4),
-        0,
+      const inputTokens = Math.max(
+        1,
+        messages.reduce((n, m) => n + Math.ceil(m.content.length / 4), 0),
       );
       return {
         text: "[mock completion]",
