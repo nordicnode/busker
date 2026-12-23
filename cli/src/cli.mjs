@@ -40,7 +40,7 @@ export function byokStatus(env = process.env) {
   return BYOK_PROVIDERS.map((p) => ({
     ...p,
     // Presence only. The key value is never returned, printed or logged.
-    configured: typeof env[p.env] === "string" && env[p.env].length > 0,
+    configured: typeof env[p.env] === "string" && env[p.env].trim().length > 0,
   }));
 }
 

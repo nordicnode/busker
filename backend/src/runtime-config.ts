@@ -101,16 +101,27 @@ export function parseRuntimeConfig(value: unknown): RuntimeConfig {
     }
     dailyCap = cap as number;
   }
+  // Same KV value kill-switch.ts reads: honour both route spellings
+  // ("disabled_routes" seed/runtime, legacy "model_routes_disabled")
+  // and union them, so /v1/config never reports a route enabled that
+  // routes.ts has disabled, or vice versa.
   let disabledRoutes: string[] = [];
-  if ("disabled_routes" in raw) {
-    const routes = raw.disabled_routes;
-    if (
-      !Array.isArray(routes) ||
-      routes.some((r) => typeof r !== "string" || r.length === 0)
-    ) {
-      return FAIL_CLOSED;
+  const routeFields = ["disabled_routes", "model_routes_disabled"].filter(
+    (key) => key in raw,
+  );
+  if (routeFields.length > 0) {
+    const union = new Set<string>();
+    for (const key of routeFields) {
+      const routes = raw[key];
+      if (
+        !Array.isArray(routes) ||
+        routes.some((r) => typeof r !== "string" || r.trim().length === 0)
+      ) {
+        return FAIL_CLOSED;
+      }
+      for (const route of routes as string[]) union.add(route.trim());
     }
-    disabledRoutes = [...routes] as string[];
+    disabledRoutes = [...union];
   }
   return Object.freeze({
     valid: true,

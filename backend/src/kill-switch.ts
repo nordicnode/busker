@@ -53,12 +53,18 @@ const FAIL_CLOSED: KillSwitchConfig = {
 };
 
 /**
- * Parse the KV override. Shape (all fields optional; a missing field
- * falls back to the bootstrap default, a present-but-invalid field
- * fails closed for that field):
+ * Parse the KV override. This is the same KV value runtime-config.ts
+ * reads, so both parsers must agree: "paused" is required in a
+ * present value (missing/non-boolean pauses, never bootstrap-rescued),
+ * and disabled routes may be spelled "disabled_routes" (beta seed /
+ * runtime-config) or the legacy "model_routes_disabled" — both are
+ * honoured and unioned, so an operator disabling a route under either
+ * spelling actually disables it in routes.ts. A present-but-invalid
+ * route list fails closed entirely rather than silently re-enabling
+ * routes. Shape:
  *   { "paused": true,
  *     "signups_enabled": false,
- *     "model_routes_disabled": ["fireworks-flex"] }
+ *     "disabled_routes": ["fireworks-flex"] }
  * Anything that is not a plain object fails closed entirely: a
  * garbled switch must stop spend, never silently allow it.
  */
@@ -71,11 +77,9 @@ export function parseKillSwitchOverride(
   }
   const raw = value as Record<string, unknown>;
 
-  let paused = fallback.paused;
-  if ("paused" in raw) {
-    // Only an explicit false unpauses; anything else present pauses.
-    paused = raw.paused !== false;
-  }
+  // Only an explicit false unpauses. A present KV value without a
+  // boolean paused is garbled (runtime-config agrees) and pauses.
+  const paused = raw.paused !== false;
 
   let signupsEnabled = fallback.signupsEnabled;
   if ("signups_enabled" in raw) {
@@ -83,13 +87,22 @@ export function parseKillSwitchOverride(
   }
 
   let disabledRoutes = fallback.disabledRoutes;
-  if ("model_routes_disabled" in raw) {
-    const routes = raw.model_routes_disabled;
-    disabledRoutes = new Set(
-      Array.isArray(routes)
-        ? routes.filter((r): r is string => typeof r === "string" && r.length > 0)
-        : [],
-    );
+  const routeFields = ["disabled_routes", "model_routes_disabled"].filter(
+    (key) => key in raw,
+  );
+  if (routeFields.length > 0) {
+    const union = new Set<string>();
+    for (const key of routeFields) {
+      const routes = raw[key];
+      if (
+        !Array.isArray(routes) ||
+        routes.some((r) => typeof r !== "string" || r.trim().length === 0)
+      ) {
+        return FAIL_CLOSED;
+      }
+      for (const route of routes as string[]) union.add(route.trim());
+    }
+    disabledRoutes = union;
   }
 
   return { paused, signupsEnabled, disabledRoutes };
@@ -123,7 +136,12 @@ export type CapacityDecision =
   | { allowed: true }
   | {
       allowed: false;
-      reason: "kill_switch_paused" | "paid_pool_empty" | "paid_pool_exhausted" | "route_disabled";
+      reason:
+        | "kill_switch_paused"
+        | "paid_pool_empty"
+        | "paid_pool_exhausted"
+        | "route_disabled"
+        | "capacity_unknown";
     };
 
 /** Plus/BYOK bypass the paid pool per plan 9.5, never the pause. */
@@ -143,6 +161,18 @@ export function evaluateCapacity(
   }
   if (config.disabledRoutes.has(input.route)) {
     return { allowed: false, reason: "route_disabled" };
+  }
+  // Unknown tier or garbled money figures must never fall through to
+  // the Plus/BYOK pool bypass: fail closed.
+  if (
+    !["free", "guest", "plus", "byok"].includes(input.tier) ||
+    typeof input.route !== "string" ||
+    input.route.length === 0 ||
+    !Number.isSafeInteger(input.poolUsdMicros) ||
+    !Number.isSafeInteger(input.committedTodayUsdMicros) ||
+    input.committedTodayUsdMicros < 0
+  ) {
+    return { allowed: false, reason: "capacity_unknown" };
   }
   const pooled = input.tier === "free" || input.tier === "guest";
   if (pooled && input.poolUsdMicros <= 0) {
