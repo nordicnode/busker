@@ -261,3 +261,40 @@ need reading. CC-BY: `caniuse-lite` (CC-BY-4.0), `spdx-exceptions`
 manifests state no licence: `@opencode/httpapi-codegen`,
 `@opencode/latex`, `@opencode/merman`. Every registry entry
 (897/897) now has a stated licence.
+
+## Upstream asset inventory (2026-12-23)
+
+`node cli/scripts/asset-inventory.mjs` writes `cli/ASSETS.json`: a
+deterministic inventory of every binary/media asset in `cli/upstream`
+(path, extension, category, size, SHA-256, nearest ancestor licence
+file, and whether a licence file exists inside the asset's own
+package). Provenance is recorded as `unknown` for every asset — an
+ancestor licence file is recorded, never assumed to cover the asset,
+and no origin is invented. `--check` fails if the committed file is
+stale; CI runs fixture tests plus the exact census below, no network.
+
+Exact counts: 1,345 assets, 5,092,653 bytes total. By extension:
+svg 1,221, mp3 46, aac 45, png 15, pdf 11, ico 2, mp4 2, ttf 1,
+woff2 1, jpg 1. By category: image 1,239, audio 91, pdf 11, video 2,
+font 2. Flagged for legal (audio/font/pdf/video): 106.
+
+Only 6 licence files exist in the tree, all MIT, no NOTICE:
+`LICENSE`, `packages/ui/LICENSE`, `packages/http-recorder/LICENSE`,
+`packages/process-daemon/LICENSE`,
+`packages/process-daemon/src/ghostty/LICENSE`, and
+`script/oxlint/anti-slop/vendor/eslint-stylistic/LICENSE`.
+1,329 assets have a licence file inside their own package; 16 do not
+(root licence only): `packages/ai/examples/assets/hello.mp3` and
+`photo.jpg`, the 11 `packages/core/test/fixtures/pdf/*.pdf` test
+fixtures, and `packages/tui/test/fixture/media/` (`image.png`,
+`video-long.mp4`, `video-only.mp4`).
+
+Flagged by name for legal before distribution: fonts
+`packages/ui/src/assets/fonts/Inter.ttf` (874,708 bytes) and
+`JetBrainsMonoNerdFontMono-Regular.woff2` (1,060,580 bytes) — the
+adjacent `packages/ui/LICENSE` is opencode's own MIT licence and does
+not establish Inter/JetBrains Mono provenance. Audio: 90 files in
+`packages/ui/src/assets/audio/` (alert/bip-bop/nope/staplebops/yup
+sets, mp3+aac pairs) plus `packages/ai/examples/assets/hello.mp3`,
+same caveat. This inventory is a census, not a clearance: ship stays
+NO-GO until legal clears font/audio provenance.
