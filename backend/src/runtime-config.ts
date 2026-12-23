@@ -206,7 +206,7 @@ export async function loadRuntimeConfig(env: {
     const config = env.CONFIG;
     const get = config?.get;
     if (typeof get !== "function") return FAIL_CLOSED;
-    stored = await (get as KVNamespace["get"]).call(config, KILL_SWITCH_KV_KEY, {
+    stored = await (get as (key: string, options: { type: "json"; cacheTtl: number }) => Promise<unknown>).call(config, KILL_SWITCH_KV_KEY, {
       type: "json",
       cacheTtl: 30,
     });

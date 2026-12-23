@@ -257,7 +257,7 @@ export async function loadDailyPaidPool(
     const config = env.CONFIG;
     const get = config?.get;
     if (typeof get !== "function") return EMPTY_POOL;
-    stored = await (get as KVNamespace["get"]).call(config, DAILY_PAID_POOL_KV_KEY, {
+    stored = await (get as (key: string, options: { type: "json"; cacheTtl: number }) => Promise<unknown>).call(config, DAILY_PAID_POOL_KV_KEY, {
       type: "json",
       cacheTtl: 30,
     });
