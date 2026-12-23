@@ -8,8 +8,8 @@
 // inside one Durable Object, so concurrent requests are serialised:
 // once spent + reserved reaches the pool, every further paid Free/Guest
 // request is refused (and falls back to $0 promo models or BYOK with a
-// clear message). The only possible overshoot is the one reservation
-// that crossed the line, bounded by that request's max cost.
+// clear message). A request is admitted only if its maximum possible
+// cost fits in what is left, so spend can never exceed the pool.
 //
 // BYOK never touches the pool: those requests go straight from the CLI
 // to the user's own provider. Plus is funded by its own subscription
@@ -38,6 +38,8 @@ export interface PoolBudgetState {
   poolUsdMicros: number;
   spentUsdMicros: number;
   reservations: Record<string, number>;
+  /** Epoch ms each reservation was taken (for leak expiry). */
+  reservedAt?: Record<string, number>;
 }
 
 export class PoolBudget {
@@ -56,11 +58,17 @@ export class PoolBudget {
     const budget = new PoolBudget(state.day, state.poolUsdMicros);
     budget.state.spentUsdMicros = state.spentUsdMicros;
     budget.state.reservations = { ...state.reservations };
+    if (state.reservedAt) budget.state.reservedAt = { ...state.reservedAt };
     return budget;
   }
 
   snapshot(): PoolBudgetState {
-    return { ...this.state, reservations: { ...this.state.reservations } };
+    const snap: PoolBudgetState = {
+      ...this.state,
+      reservations: { ...this.state.reservations },
+    };
+    if (this.state.reservedAt) snap.reservedAt = { ...this.state.reservedAt };
+    return snap;
   }
 
   get reservedUsdMicros(): number {
@@ -80,6 +88,8 @@ export class PoolBudget {
     reservationId: string;
     tier: string;
     maxCostUsdMicros: number;
+    /** Epoch ms the reservation was taken; enables expireStale(). */
+    nowMs?: number;
   }): ReserveDecision {
     if (!POOL_TIERS.has(input.tier)) {
       // BYOK (and Plus): unaffected by the pool, no reservation taken.
@@ -92,16 +102,25 @@ export class PoolBudget {
         message: POOL_FALLBACK_MESSAGE,
       };
     }
+    // Zero overshoot: a request is admitted only if its *maximum*
+    // possible cost still fits inside the pool. Spend can therefore
+    // never exceed the pool, not even by one request.
+    const maxCost = Math.max(0, Math.floor(input.maxCostUsdMicros) || 0);
     const committed = this.state.spentUsdMicros + this.reservedUsdMicros;
-    if (committed >= this.state.poolUsdMicros) {
+    if (committed + maxCost > this.state.poolUsdMicros) {
       return {
         allowed: false,
         reason: "paid_pool_exhausted",
         message: POOL_FALLBACK_MESSAGE,
       };
     }
-    const maxCost = Math.max(0, Math.floor(input.maxCostUsdMicros) || 0);
     this.state.reservations[input.reservationId] = maxCost;
+    if (input.nowMs !== undefined) {
+      this.state.reservedAt = {
+        ...(this.state.reservedAt ?? {}),
+        [input.reservationId]: input.nowMs,
+      };
+    }
     return { allowed: true, reservationId: input.reservationId };
   }
 
@@ -109,6 +128,7 @@ export class PoolBudget {
   settle(reservationId: string, actualCostUsdMicros: number): void {
     if (!(reservationId in this.state.reservations)) return;
     delete this.state.reservations[reservationId];
+    if (this.state.reservedAt) delete this.state.reservedAt[reservationId];
     this.state.spentUsdMicros += Math.max(
       0,
       Math.floor(actualCostUsdMicros) || 0,
@@ -118,6 +138,28 @@ export class PoolBudget {
   /** Release a reservation without spending (request failed pre-route). */
   release(reservationId: string): void {
     delete this.state.reservations[reservationId];
+    if (this.state.reservedAt) delete this.state.reservedAt[reservationId];
+  }
+
+  /**
+   * Leaked reservations (a Worker died before settle/release) are
+   * charged at their full max cost and dropped after `ttlMs`. Charging
+   * the max is the safe direction: we may under-use the pool, but a
+   * request that might have run is never treated as free. Returns the
+   * number of reservations expired.
+   */
+  expireStale(nowMs: number, ttlMs: number): number {
+    const at = this.state.reservedAt ?? {};
+    let expired = 0;
+    for (const [id, takenMs] of Object.entries(at)) {
+      if (nowMs - takenMs < ttlMs) continue;
+      const max = this.state.reservations[id];
+      if (max !== undefined) this.state.spentUsdMicros += max;
+      delete this.state.reservations[id];
+      delete at[id];
+      expired++;
+    }
+    return expired;
   }
 }
 

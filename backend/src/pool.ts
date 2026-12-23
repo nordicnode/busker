@@ -5,7 +5,7 @@
 // A nightly job computes today's pool from the revenue ledger and writes
 // it to KV (key "daily-paid-pool"); the request path only reads it.
 //
-//   daily_paid_pool = yesterday's confirmed revenue
+//   daily_paid_pool = yesterday's recognised revenue x (1 - holdback)
 //                   + unspent inference credits allotted to today
 //                   + unused pool rolled over (at most 7 days old)
 //                   - fixed infra cost per day
@@ -19,6 +19,12 @@
 
 export const DAILY_PAID_POOL_KV_KEY = "daily-paid-pool";
 export const MAX_ROLLOVER_DAYS = 7;
+/**
+ * Share of recognised revenue held back from the pool (basis points).
+ * Covers refunds, chargebacks and ad-network clawbacks that can arrive
+ * after the money was already spent on inference. 2000 = 20%.
+ */
+export const DEFAULT_REVENUE_HOLDBACK_BPS = 2000;
 
 export interface DailyPaidPool {
   /** UTC day the pool applies to, YYYY-MM-DD. */
@@ -58,6 +64,8 @@ export interface PoolInputs {
    * ad network has actually paid (money received, not just signed).
    */
   sponsorGateOpen: boolean;
+  /** Revenue holdback in basis points; defaults to 2000 (20%). */
+  revenueHoldbackBps?: number;
 }
 
 /**
@@ -73,7 +81,61 @@ export function computeDailyPaidPoolUsdMicros(inputs: PoolInputs): number {
   const rollover = inputs.rolloverUsdMicros ?? 0;
   if (!isValidMicros(revenue) || !isValidMicros(credits)) return 0;
   if (!isValidMicros(infra) || !isValidMicros(rollover)) return 0;
-  return Math.max(0, Math.floor(revenue + credits + rollover - infra));
+  const bps = inputs.revenueHoldbackBps ?? DEFAULT_REVENUE_HOLDBACK_BPS;
+  // An invalid holdback fails closed to holding back everything.
+  const holdback =
+    Number.isFinite(bps) && bps >= 0 && bps <= 10_000 ? bps : 10_000;
+  const spendableRevenue = Math.floor((revenue * (10_000 - holdback)) / 10_000);
+  return Math.max(0, Math.floor(spendableRevenue + credits + rollover - infra));
+}
+
+export interface RevenueEntry {
+  amountUsdMicros: number;
+  /** Refunded / clawed back so far; reduces what is recognised. */
+  refundedUsdMicros?: number;
+  /** YYYY-MM-DD the money arrived. */
+  receivedDay: string;
+  /**
+   * Inclusive service period the payment covers (e.g. a month-long
+   * sponsorship). Omitted means recognised entirely on receivedDay.
+   */
+  periodStartDay?: string | null;
+  periodEndDay?: string | null;
+}
+
+const DAY_MS = 86_400_000;
+const dayMs = (day: string): number => Date.parse(`${day}T00:00:00Z`);
+
+/**
+ * Revenue recognised on `day`: each payment is spread evenly across the
+ * days of the period it pays for, never before the money arrived. A
+ * $300 month-long sponsorship funds about $10/day for 30 days instead
+ * of $300 on one day. Refunds reduce the amount spread. Invalid entries
+ * fund nothing.
+ */
+export function recognisedRevenueUsdMicros(
+  entries: readonly RevenueEntry[],
+  day: string,
+): number {
+  const target = dayMs(day);
+  if (!Number.isFinite(target)) return 0;
+  let total = 0;
+  for (const e of entries) {
+    const received = dayMs(e.receivedDay);
+    if (!Number.isFinite(received) || !isValidMicros(e.amountUsdMicros)) continue;
+    const refunded = isValidMicros(e.refundedUsdMicros) ? e.refundedUsdMicros : 0;
+    const net = Math.max(0, e.amountUsdMicros - refunded);
+    if (net === 0) continue;
+    const start = e.periodStartDay ? dayMs(e.periodStartDay) : received;
+    const end = e.periodEndDay ? dayMs(e.periodEndDay) : start;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
+    const days = Math.round((end - start) / DAY_MS) + 1;
+    // Nothing is spendable before the money is in hand; period days that
+    // passed before receipt are forfeited, never back-filled.
+    if (target < Math.max(start, received) || target > end) continue;
+    total += net / days;
+  }
+  return Math.floor(total);
 }
 
 export interface RolloverEntry {
