@@ -1013,10 +1013,12 @@ export async function handleCompletions(
     let authzAllowed: unknown, authzReason: unknown;
     let authzStatus: unknown, authzRemaining: unknown;
     try {
-      authzAllowed = authz?.allowed;
-      authzReason = authz?.reason;
-      authzStatus = authz?.status;
-      const guest: unknown = authz?.guest;
+      const authzRaw = authz as unknown as
+        Record<string, unknown> | null | undefined;
+      authzAllowed = authzRaw?.allowed;
+      authzReason = authzRaw?.reason;
+      authzStatus = authzRaw?.status;
+      const guest: unknown = authzRaw?.guest;
       authzRemaining =
         guest && typeof guest === "object"
           ? (guest as Record<string, unknown>).remaining

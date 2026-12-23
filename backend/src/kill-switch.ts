@@ -239,7 +239,7 @@ export async function loadKillSwitchConfig(env: {
     const config = env.CONFIG;
     const get = config?.get;
     if (typeof get !== "function") return FAIL_CLOSED;
-    stored = await get.call(config, KILL_SWITCH_KV_KEY, {
+    stored = await (get as KVNamespace["get"]).call(config, KILL_SWITCH_KV_KEY, {
       type: "json",
       // Shortest edge cache KV allows, so a flip lands fast.
       cacheTtl: 30,
