@@ -9,4 +9,9 @@ export interface Env {
   SIGNUPS_ENABLED: string;
   MODEL_ROUTES_DISABLED: string;
   MIN_CLI_VERSION: string;
+  /** Nightly pool: fixed infra charged per day, integer micro-dollars.
+   * Missing/invalid fails the pool closed to $0 (src/nightly.ts). */
+  FIXED_INFRA_USD_MICROS_PER_DAY?: string;
+  /** Comma-separated paid provider ids serving today; empty = none. */
+  PAID_PROVIDERS?: string;
 }

@@ -1,5 +1,5 @@
 // D1 house schema migration + counters tests.
-// Applies backend/migrations/0004_house_ads.sql to an in-memory
+// Applies backend/migrations/0005_house_ads.sql to an in-memory
 // SQLite database (node:sqlite, Node >=22.5) behind a minimal D1
 // binding shim (prepare/bind/run/first/all), then exercises the SQL
 // guarantees and createD1HouseCounters. Skips cleanly where
@@ -22,7 +22,7 @@ try {
 
 const MIGRATION = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), "..", "migrations",
-    "0004_house_ads.sql"),
+    "0005_house_ads.sql"),
   "utf8",
 );
 

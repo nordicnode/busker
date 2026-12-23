@@ -3,7 +3,7 @@
 // Host injects the D1 binding (env.DB); this module makes no network
 // calls of its own, owns no clock, and stores nothing beyond the
 // allowlisted event fields. Schema: backend/migrations/
-// 0004_house_ads.sql — cap 6 viewable/day/user TOTAL house, dedupe by
+// 0005_house_ads.sql — cap 6 viewable/day/user TOTAL house, dedupe by
 // (impression_id, event_type), served/viewable/clicked separate are
 // all enforced in SQL (triggers/CHECKs); this adapter keeps the exact
 // request/response contract of the in-memory impression stub

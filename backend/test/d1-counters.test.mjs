@@ -1,6 +1,6 @@
 // D1 house counters tests (B-021): placeholder-only, serves nothing.
 //
-// Loads migrations/0004_house_ads.sql verbatim into real SQLite
+// Loads migrations/0005_house_ads.sql verbatim into real SQLite
 // (node:sqlite, same engine family as D1) and exercises the counter
 // contract the migration enforces in-database:
 //   - seeded placeholders pending/.example/not_approved:
@@ -30,7 +30,7 @@ try {
 const skip = DatabaseSync ? false : "node:sqlite unavailable (Node < 22.5)";
 
 const MIGRATION = readFileSync(
-  new URL("../migrations/0004_house_ads.sql", import.meta.url), "utf8");
+  new URL("../migrations/0005_house_ads.sql", import.meta.url), "utf8");
 
 // Host write path: ON CONFLICT DO NOTHING, not INSERT OR IGNORE —
 // OR IGNORE also swallows CHECK/FK violations, masking bad events.

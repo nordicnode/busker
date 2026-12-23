@@ -23,6 +23,10 @@ exist; they must never be invented. When the pool is empty, the CLI
 explains why and offers the free promo models or BYOK — never a bare
 hard stop.
 
+Backend today: `GET /v1/transparency` serves the public aggregates
+(yesterday's recognised revenue by source, inference spend by route,
+infra, net, today's pool, providers); unreadable figures are `null`.
+
 ## Open Books (public page, spec; not built)
 
 Static page in `site/`, regenerated daily from the dashboard/ledger:

@@ -9,6 +9,9 @@ import {
 } from "./routes.ts";
 import { createAdsNextHandler } from "./ads/next.mjs";
 import { createD1HouseCounters } from "./ads/counters.mjs";
+import { consumeAnalyticsBatch } from "./analytics.ts";
+import { runNightlyPool } from "./nightly.ts";
+import { handleTransparency } from "./transparency.ts";
 
 // House ads stay disabled until HAL flips this on approved
 // destinations/approver (Mikey's call). Placeholder creatives are
@@ -20,8 +23,10 @@ export { UserBudget } from "./budget/user-budget.ts";
 export { GlobalBudget } from "./budget/global-budget.ts";
 
 // Backend Worker. Wired: /health, /v1/config, /v1/usage,
+// /v1/transparency (public aggregates), nightly pool cron,
+// validated analytics queue consumer,
 // /v1/ads/next + POST /v1/ads/impression (house-only, disabled,
-// placeholder serves nothing, D1 counters in migrations/0004),
+// placeholder serves nothing, D1 counters in migrations/0005),
 // and POST /v1/agent/completions
 // enforcing the runtime kill-switch + daily paid pool reserve/settle
 // (src/routes.ts). No auth and no provider route yet, so admitted
@@ -79,6 +84,13 @@ export default {
     if (request.method === "GET" && url.pathname === "/v1/usage") {
       return handleUsage(request, routeDeps(env));
     }
+    if (request.method === "GET" && url.pathname === "/v1/transparency") {
+      return handleTransparency({
+        loadPool: () => loadDailyPaidPool(env),
+        db: env.DB,
+        today: () => new Date().toISOString().slice(0, 10),
+      });
+    }
     if (url.pathname === "/v1/ads/next") {
       // House-only ads (plan 8, B-021): disabled until HAL flips the
       // flag on approved destinations/approver; placeholder creatives
@@ -103,7 +115,7 @@ export default {
     if (url.pathname === "/v1/ads/impression") {
       // House impression counting (B-021): D1 counters enforce cap
       // 6 viewable/day/user total, dedupe, and allowlisted fields in
-      // SQL (migrations/0004_house_ads.sql). Disabled by default and
+      // SQL (migrations/0005_house_ads.sql). Disabled by default and
       // kill-switch overrides; while disabled nothing is parsed or
       // stored, and the body can never enable ads or lift the kill
       // switch. Placeholder events grant no eligibility/revenue.
@@ -152,9 +164,19 @@ export default {
     return json({ error: "not_implemented", stub: true }, 501);
   },
 
-  // Stub queue consumer: acknowledges without processing. Analytics
-  // ingestion (plan 7.4) is not implemented.
-  async queue(batch: MessageBatch): Promise<void> {
-    for (const message of batch.messages) message.ack();
+  // Nightly pool job (cron in wrangler.toml): recognised revenue,
+  // 20% holdback, one-shot credits, capped rollover, fail-closed $0.
+  async scheduled(
+    _controller: ScheduledController,
+    env: Env,
+  ): Promise<void> {
+    await runNightlyPool(env);
+  },
+
+  // Validated analytics ingestion: aggregate counters only.
+  // Malformed/prompt-bearing messages are ack-dropped; database
+  // failures retry (src/analytics.ts).
+  async queue(batch: MessageBatch, env: Env): Promise<void> {
+    await consumeAnalyticsBatch(batch.messages, env.DB);
   },
 } satisfies ExportedHandler<Env>;

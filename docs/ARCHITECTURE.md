@@ -15,11 +15,11 @@ Cloudflare Worker (backend/, TypeScript)
   |- model routing/proxy    stub: not implemented, no provider calls
   |- ad broker              stub: not implemented
   '- usage ledger           schema only (D1 migrations 0001/0002)
-  |- daily paid pool        KV read + reserve logic; nightly job not built
+  |- daily paid pool        KV read + reserve logic; nightly cron job built
 D1 (users, devices, usage_ledger, ad_events, campaigns, daily_rollup)
 KV (config, kill-switch flags) - binding declared, no real namespace yet
 Durable Objects (per-user live budget) - class shell only
-Queues (async analytics) - binding declared, no consumer logic yet
+Queues (async analytics) - validated aggregate-counter consumer built
 ```
 
 ## Endpoints (plan 6.4)
@@ -42,7 +42,7 @@ Paid Free/Guest inference is bounded by a revenue-pegged daily pool
 credits allotted today + rollover (<= 7 days) - fixed infra/day,
 never negative, $0 until a sponsor/ad network has actually paid, and
 $0 whenever revenue/credit/pool data is missing, garbled, or stale
-(fail closed). A nightly job (not built yet) computes it from
+(fail closed). A nightly cron job (backend/src/nightly.ts) computes it from
 `revenue_ledger`/`credits` (migration 0002) and writes KV key
 `daily-paid-pool`; the request path only reads it. Enforcement is
 reserve-based (`backend/src/budget/pool-budget.ts`, `GlobalBudget`
@@ -59,9 +59,9 @@ redeploy: `wrangler kv key put --binding CONFIG kill-switch
 Fields: `paused` (hard stop, every tier), `signups_enabled` (defaults
 false), `model_routes_disabled`. wrangler.toml `[vars]` are bootstrap
 defaults only; garbled KV or a read error fails closed (paused).
-Pipeline enforcement and alerts are NOT built yet. Transparency:
-`/v1/config` and `/v1/usage` expose today's pool and yesterday's
-revenue; see docs/TRANSPARENCY.md.
+Alerts are NOT built yet. Transparency: `/v1/config`, `/v1/usage`
+and `/v1/transparency` (public aggregates) expose today's pool and
+yesterday's revenue; see docs/TRANSPARENCY.md.
 
 ## Prompt caching (B-018)
 

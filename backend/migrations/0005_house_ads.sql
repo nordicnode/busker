@@ -1,4 +1,4 @@
--- Busker house ads D1 migration 0004 (B-021, house-only launch).
+-- Busker house ads D1 migration 0005 (B-021, house-only launch).
 --
 -- Placeholder state serves NOTHING: the 4 seeded creatives are
 -- status='pending', destinations are busker.example placeholders, and
