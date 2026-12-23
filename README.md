@@ -26,15 +26,23 @@ line next to your prompt does.
 
 ## Why Busker
 
-- **Free, for real.** A generous daily allowance on strong open-weight models.
-  No card, no trial clock.
+- **Free, for real — and never at a loss.** Bring your own key (BYOK,
+  uncapped by us) or use free promo models from day one. Paid models
+  for Free accounts turn on only when sponsors have actually paid, and
+  the daily pool they fund is split across Free users. No card, no
+  trial clock.
 - **Your code stays yours.** Sponsors never see your code, prompts, file
   names or repo. Ads are picked from coarse tags computed on your machine
   (like `lang:gdscript`), and nothing else leaves it for ad purposes.
 - **Ads stay out of the answers.** Sponsors live in their own labelled line
   above your prompt. The model never writes, recommends or mentions them.
-- **Honest limits.** You always see how much of today's free budget is left
-  and when it resets.
+- **Honest limits, open books.** `/usage` shows today's sponsor-funded
+  pool, your share, yesterday's revenue, which provider serves you, and
+  what your last request really cost. A public Open Books page lists
+  revenue by source, inference spend by provider, infra cost, net,
+  current sponsors and what they paid, and every cap change with its
+  reason. If the pool is empty we say so, and you fall back to free
+  promo models or BYOK — never a silent hard stop.
 - **Made for game devs first.** First-class help for Godot and GDScript, then
   everything else.
 
@@ -62,11 +70,13 @@ Want more, or no ads? **Plus** lifts the daily cap and removes ads, and
 
 | Plan  | Price         | Daily allowance        | Ads |
 |-------|---------------|------------------------|-----|
-| Free  | $0            | Generous daily budget  | Yes |
+| Free  | $0            | Free promo models; paid models from the sponsor-funded daily pool once sponsors pay | House ads first |
 | Plus  | A few $ / mo  | Several times Free     | No  |
-| BYOK  | $0            | Your own key, no cap   | No  |
+| BYOK  | $0            | Your own key, no cap from us | No  |
 
-*Pricing and allowances are still being tuned during the beta.*
+*Busker never spends more than it earns: paid inference for Free
+accounts is funded only by revenue and credits already received. See
+docs/TRANSPARENCY.md.*
 
 ## Status
 
@@ -109,14 +119,27 @@ site.
 
 ### Hard rules
 
+- Never spend more than we earn. Paid-model inference for Free/Guest
+  users is funded only by actual revenue and credits already received,
+  never by Mikey. Hard out-of-pocket cap: **$10/month total**
+  (Cloudflare Workers Paid $5 + domain); nothing may be provisioned
+  that can exceed it without Mikey's written approval. No
+  auto-recharge, auto-scaling paid plan, or pay-as-you-go service that
+  can exceed the cap.
+- Fail closed: if spend or revenue data is missing or unreadable, the
+  daily paid pool is $0 for that day.
+- Radical transparency: users can always see today's pool, yesterday's
+  revenue, our costs, and which providers serve them (`/usage`, Open
+  Books).
 - Never expose an OpenAI-compatible endpoint third-party tools can use.
 - Never let the model generate, recommend or mention sponsors; ads render
   outside model output.
 - Never send user source code, prompts or file contents to an ad network.
 - Never commit secrets. Use Wrangler secrets / env vars (names below).
 - Never raise a free cap without `revenue_per_user_day > cost_per_user_day`.
-- The global daily spend kill-switch must exist before any external user
-  gets access.
+- The runtime kill-switch and the revenue-pegged daily paid pool must
+  exist before any external user gets access. Paid models for Free
+  users stay off until a sponsor or ad network has actually paid.
 - Pull requests open as drafts; HAL reviews and merges them (Mikey
   delegated merging 2026-12-23, superseding plan.md). Never push to
   `main` directly.
@@ -129,7 +152,7 @@ npm run lint
 npm run typecheck
 npm test
 # D1 migration syntax check without Wrangler:
-sqlite3 :memory: < backend/migrations/0001_init.sql
+cat backend/migrations/*.sql | sqlite3 :memory:
 # With Wrangler installed and real binding IDs filled in:
 cd backend && npx wrangler dev
 cd backend && npx wrangler d1 migrations apply busker --local

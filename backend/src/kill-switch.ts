@@ -11,13 +11,18 @@
 // KV key is seeded (local dev, first deploy). Once the key exists it
 // wins over vars entirely.
 //
+// The old GLOBAL_DAILY_SPEND_LIMIT_USD ($15/day, funded by Mikey) is
+// cancelled (ADR-0007). Paid Free/Guest inference is now bounded by the
+// revenue-pegged daily paid pool (src/pool.ts), enforced reserve-based
+// in src/budget/pool-budget.ts. This switch keeps only the emergency
+// pause, signups flag, and disabled routes.
+//
 // Enforcement in the request pipeline is still not built (no provider
 // calls exist yet); evaluateCapacity is the decision the pipeline will
 // call, and /v1/config already reads the live switch.
 export interface KillSwitchConfig {
   /** Hard stop: every tier, every route. The emergency switch. */
   paused: boolean;
-  globalDailySpendLimitUsd: number;
   signupsEnabled: boolean;
   disabledRoutes: ReadonlySet<string>;
 }
@@ -26,15 +31,11 @@ export const KILL_SWITCH_KV_KEY = "kill-switch";
 
 /** Bootstrap defaults from deploy-time vars. Not the live switch. */
 export function parseKillSwitchConfig(vars: {
-  GLOBAL_DAILY_SPEND_LIMIT_USD?: string;
   SIGNUPS_ENABLED?: string;
   MODEL_ROUTES_DISABLED?: string;
 }): KillSwitchConfig {
-  const limit = Number(vars.GLOBAL_DAILY_SPEND_LIMIT_USD ?? "15");
   return {
     paused: false,
-    // Fail closed: an unparseable limit means $0, not unlimited.
-    globalDailySpendLimitUsd: Number.isFinite(limit) && limit >= 0 ? limit : 0,
     signupsEnabled: vars.SIGNUPS_ENABLED === "true",
     disabledRoutes: new Set(
       (vars.MODEL_ROUTES_DISABLED ?? "")
@@ -47,7 +48,6 @@ export function parseKillSwitchConfig(vars: {
 
 const FAIL_CLOSED: KillSwitchConfig = {
   paused: true,
-  globalDailySpendLimitUsd: 0,
   signupsEnabled: false,
   disabledRoutes: new Set(),
 };
@@ -57,7 +57,6 @@ const FAIL_CLOSED: KillSwitchConfig = {
  * falls back to the bootstrap default, a present-but-invalid field
  * fails closed for that field):
  *   { "paused": true,
- *     "global_daily_spend_limit_usd": 15,
  *     "signups_enabled": false,
  *     "model_routes_disabled": ["fireworks-flex"] }
  * Anything that is not a plain object fails closed entirely: a
@@ -78,12 +77,6 @@ export function parseKillSwitchOverride(
     paused = raw.paused !== false;
   }
 
-  let limit = fallback.globalDailySpendLimitUsd;
-  if ("global_daily_spend_limit_usd" in raw) {
-    const n = raw.global_daily_spend_limit_usd;
-    limit = typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : 0;
-  }
-
   let signupsEnabled = fallback.signupsEnabled;
   if ("signups_enabled" in raw) {
     signupsEnabled = raw.signups_enabled === true;
@@ -99,7 +92,7 @@ export function parseKillSwitchOverride(
     );
   }
 
-  return { paused, globalDailySpendLimitUsd: limit, signupsEnabled, disabledRoutes };
+  return { paused, signupsEnabled, disabledRoutes };
 }
 
 /**
@@ -108,7 +101,6 @@ export function parseKillSwitchOverride(
  */
 export async function loadKillSwitchConfig(env: {
   CONFIG: KVNamespace;
-  GLOBAL_DAILY_SPEND_LIMIT_USD?: string;
   SIGNUPS_ENABLED?: string;
   MODEL_ROUTES_DISABLED?: string;
 }): Promise<KillSwitchConfig> {
@@ -131,13 +123,20 @@ export type CapacityDecision =
   | { allowed: true }
   | {
       allowed: false;
-      reason: "kill_switch_paused" | "global_daily_spend_limit" | "route_disabled";
+      reason: "kill_switch_paused" | "paid_pool_empty" | "paid_pool_exhausted" | "route_disabled";
     };
 
-/** Plus/BYOK bypass the global cap per plan 9.5, never the pause. */
+/** Plus/BYOK bypass the paid pool per plan 9.5, never the pause. */
 export function evaluateCapacity(
   config: KillSwitchConfig,
-  input: { tier: string; route: string; spentTodayUsd: number },
+  input: {
+    tier: string;
+    route: string;
+    /** Today's revenue-pegged pool (src/pool.ts); 0 = sponsor gate shut. */
+    poolUsdMicros: number;
+    /** Settled + reserved pool spend so far today. */
+    committedTodayUsdMicros: number;
+  },
 ): CapacityDecision {
   if (config.paused) {
     return { allowed: false, reason: "kill_switch_paused" };
@@ -145,9 +144,12 @@ export function evaluateCapacity(
   if (config.disabledRoutes.has(input.route)) {
     return { allowed: false, reason: "route_disabled" };
   }
-  const capped = input.tier === "free" || input.tier === "guest";
-  if (capped && input.spentTodayUsd >= config.globalDailySpendLimitUsd) {
-    return { allowed: false, reason: "global_daily_spend_limit" };
+  const pooled = input.tier === "free" || input.tier === "guest";
+  if (pooled && input.poolUsdMicros <= 0) {
+    return { allowed: false, reason: "paid_pool_empty" };
+  }
+  if (pooled && input.committedTodayUsdMicros >= input.poolUsdMicros) {
+    return { allowed: false, reason: "paid_pool_exhausted" };
   }
   return { allowed: true };
 }

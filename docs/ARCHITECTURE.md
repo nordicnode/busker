@@ -14,7 +14,8 @@ Cloudflare Worker (backend/, TypeScript)
   |- per-user budget        stub: UserBudget Durable Object shell
   |- model routing/proxy    stub: not implemented, no provider calls
   |- ad broker              stub: not implemented
-  '- usage ledger           schema only (D1 migration 0001)
+  '- usage ledger           schema only (D1 migrations 0001/0002)
+  |- daily paid pool        KV read + reserve logic; nightly job not built
 D1 (users, devices, usage_ledger, ad_events, campaigns, daily_rollup)
 KV (config, kill-switch flags) - binding declared, no real namespace yet
 Durable Objects (per-user live budget) - class shell only
@@ -32,19 +33,35 @@ nothing here may be exposed to external users.
 `backend/migrations/0001_init.sql` creates the section 7.1 tables verbatim.
 Prompts/completions are never stored server-side (plan 7.3).
 
-## Kill-switches (plan 9.5, must exist before beta)
+## Kill-switch and daily paid pool (plan 9.5, ADR-0007)
 
-The live switch is runtime state in KV (binding `CONFIG`, key
-`kill-switch`), read per request, so stopping spend never needs a
+Busker never loses money: the old $15/day spend limit and $300-500
+beta inference budget are cancelled; out-of-pocket cap is $10/month.
+Paid Free/Guest inference is bounded by a revenue-pegged daily pool
+(`backend/src/pool.ts`): yesterday's confirmed revenue + unspent
+credits allotted today + rollover (<= 7 days) - fixed infra/day,
+never negative, $0 until a sponsor/ad network has actually paid, and
+$0 whenever revenue/credit/pool data is missing, garbled, or stale
+(fail closed). A nightly job (not built yet) computes it from
+`revenue_ledger`/`credits` (migration 0002) and writes KV key
+`daily-paid-pool`; the request path only reads it. Enforcement is
+reserve-based (`backend/src/budget/pool-budget.ts`, `GlobalBudget`
+Durable Object): reserve max cost before routing, settle actual
+after, so concurrency overshoot is at most one request's max cost.
+Empty pool = Free/Guest fall back to $0 promo models (badge + opt-in)
+or BYOK with a clear message. BYOK goes CLI-direct and never touches
+the pool.
+
+The emergency kill-switch is still runtime state in KV (binding
+`CONFIG`, key `kill-switch`), read per request, flippable with no
 redeploy: `wrangler kv key put --binding CONFIG kill-switch
 '{"paused":true}' --env prod` (KV propagates in about a minute).
-Fields: `paused` (hard stop, every tier), `global_daily_spend_limit_usd`
-(beta $15/day), `signups_enabled` (defaults false),
-`model_routes_disabled`. The wrangler.toml `[vars]` of the same names
-are bootstrap defaults only, used until the KV key is seeded; a garbled
-KV value or a KV read error fails closed (paused, $0). Enforcement in
-the request pipeline and 50/80/100% alerts are NOT built yet; seed the
-KV key before beta so vars stop mattering.
+Fields: `paused` (hard stop, every tier), `signups_enabled` (defaults
+false), `model_routes_disabled`. wrangler.toml `[vars]` are bootstrap
+defaults only; garbled KV or a read error fails closed (paused).
+Pipeline enforcement and alerts are NOT built yet. Transparency:
+`/v1/config` and `/v1/usage` expose today's pool and yesterday's
+revenue; see docs/TRANSPARENCY.md.
 
 ## Prompt caching (B-018)
 
