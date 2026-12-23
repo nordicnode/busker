@@ -223,3 +223,41 @@ dirs, kept) — the report prints the system-prompt hash. Re-run of
 the 6-turn harness after the fix: canonical 91.1% cumulative
 including cold, 98.9% from request #8 onward (unchanged); raw
 69.2% cumulative.
+
+## SBOM licence inventory (2026-12-23)
+
+`cli/SBOM.json` inventories all 921 `bun.lock` entries (24 workspace,
+897 registry) but bun.lock states no per-package licence, so 899
+entries were UNKNOWN. `node cli/scripts/sbom-licences.mjs` queries
+the public npm registry document for each unique registry
+name@version (882 queried; 1 registry entry already had a manifest
+licence) and writes `cli/SBOM-licences.json`: licence known
+918/921, UNKNOWN 3. The output doubles as a resume cache
+(`--offline` rebuilds from cache, `--refresh` re-checks everything,
+`--check` fails if stale); CI runs fixture tests only, no network.
+Licences are recorded exactly as the registry states them, never
+guessed; registry metadata is a scan-time snapshot publishers can
+edit afterwards.
+
+Counts by licence (921 entries): MIT 626, Apache-2.0 117, ISC 77,
+BSD-2-Clause 15, BlueOak-1.0.0 15, MPL-2.0 12, LGPL-3.0-or-later 10,
+BSD-3-Clause 8, MIT AND LGPL-2.1-or-later 8, SEE LICENSE IN
+LICENSE.md 8, MIT OR Apache-2.0 5, apache-2.0 4 (lowercase as
+stated), Apache-2.0 AND LGPL-3.0-or-later 3, UNKNOWN 3, CC0-1.0 2,
+and 1 each of (AFL-2.1 OR BSD-3-Clause), (MIT OR CC0-1.0), 0BSD,
+Apache-2.0 AND LGPL-3.0-or-later AND MIT, CC-BY-3.0, CC-BY-4.0,
+SEE LICENSE IN README.md, Unlicense.
+
+Flagged for legal before distribution: no plain GPL/AGPL. LGPL:
+`@img/sharp-libvips-*` 1.2.4 (10 platform packages,
+LGPL-3.0-or-later), `@img/sharp-win32-*`/`@img/sharp-wasm32` 0.34.5
+(Apache-2.0 AND LGPL-3.0-or-later), `@opentui/core-*` 0.9.18
+(8 platform packages, MIT AND LGPL-2.1-or-later). MPL-2.0:
+`lightningcss` + 11 platform packages 1.33.0. Proprietary terms:
+`@anthropic-ai/claude-agent-sdk` + 8 platform packages 0.3.301 state
+only "SEE LICENSE IN README.md/LICENSE.md" — the actual terms still
+need reading. CC-BY: `caniuse-lite` (CC-BY-4.0), `spdx-exceptions`
+(CC-BY-3.0). The 3 remaining UNKNOWN are workspace packages whose
+manifests state no licence: `@opencode/httpapi-codegen`,
+`@opencode/latex`, `@opencode/merman`. Every registry entry
+(897/897) now has a stated licence.
