@@ -30,7 +30,7 @@ describe("placeholder journey nothing serves", () => {
   });
   test("CLI eligibility/render/usage/unlock/matrix zero", () => {
     assert.equal(houseAdEligibility({ enabled: false, tier: "guest", turnCount: 4 }).eligible, false);
-    assert.equal(houseAdEligibility({ enabled: true, tier: "guest", turnCount: 3 }).reason, "first_3_turns");
+    assert.equal(houseAdEligibility({ enabled: true, tier: "guest", turnCount: 3 }).reason, "first_turns_suppressed");
     assert.equal(houseAdEligibility({ enabled: true, tier: "plus", turnCount: 4 }).eligible, false);
     assert.equal(renderHouseAd({ type: "house", headline: "x", advertiser: "Busker", destinationUrl: "https://busker.example/waitlist" }), null);
     assert.equal(renderableHouseAd({ type: "direct", headline: "x", advertiser: "y", destinationUrl: "https://busker.dev/" }), null);
