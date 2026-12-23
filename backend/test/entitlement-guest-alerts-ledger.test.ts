@@ -159,15 +159,15 @@ test("alert store: dedupe/resolve per source, critical gate, ack", () => {
   const crit = alertsFromProviderCap({
     provider: "fireworks", cap_micro_usd: 100, spent_micro_usd: 200,
   });
-  store.observe("provider", crit);
-  store.observe("provider", crit);
+  store.observe("provider_fireworks", crit);
+  store.observe("provider_fireworks", crit);
   assert.equal(store.list().length, 1);
   assert.equal(store.paidGateBlocked(), true);
-  store.observe("provider", null); // malformed reconciles nothing
+  store.observe("provider_fireworks", null); // malformed reconciles nothing
   assert.equal(store.list().length, 1);
-  assert.equal(store.ack("provider:provider_cap_exceeded:fireworks", "hal", "seen"), true);
+  assert.equal(store.ack("provider_fireworks:provider_cap_exceeded:fireworks", "hal", "seen"), true);
   assert.equal(store.paidGateBlocked(), false);
-  store.observe("provider", []);
+  store.observe("provider_fireworks", []);
   assert.equal(store.list().length, 0);
 });
 
