@@ -30,6 +30,8 @@ import {
 } from "./entitlement.ts";
 import { createD1ActiveFreeCounter } from "./active-free.ts";
 import { loadRuntimeConfig, waitlistView } from "./runtime-config.ts";
+import { createGuestQuotaPort } from "./guest-quota.ts";
+import { createD1AlertStore } from "./alerts.ts";
 
 // House ads stay disabled until HAL flips this on approved
 // destinations/approver (Mikey's call). Placeholder creatives are
@@ -59,9 +61,12 @@ export { GuestQuota } from "./guest-quota.ts";
 // Entitlement (src/entitlement.ts, migration 0008): read-only
 // mock/operator-comp Plus, fail-closed free, signup always 501, no
 // spend authority. Guest quota DO (src/guest-quota.ts, exact 3/day,
-// pool-first, spend_authorized false), alerts adapters
-// (src/alerts.ts, pure/unwired, sink injected) and ledger events
-// (src/ledger.ts, audit-only) landed inert/fail-closed.
+// pool-first, spend_authorized false) is wired into paid guest
+// completions (HMAC-hashed JWT subject; absent DO/secret fails
+// closed), alerts (src/alerts.ts + migration 0010 D1 state) observe
+// real pool status and an unacked critical blocks paid Free/Guest,
+// and ledger events (src/ledger.ts, audit-only) stay inert. No
+// external alert delivery is configured.
 // Prepaid/active/config (src/prepaid.ts, src/active-free.ts,
 // src/runtime-config.ts, migration 0009): prepaid manual-only
 // caps ($1/day, $10/mo, auto-recharge unstoreable, frozen on
@@ -124,6 +129,12 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
     poolEnabled: runtime.valid && runtime.poolEnabled,
     loadActiveFreeUsers: () =>
       activeFree.countActiveFreeUsers(new Date().toISOString().slice(0, 10)),
+    guestQuota: createGuestQuotaPort({
+      namespace: env.GUEST_QUOTA,
+      hmacSecret: env.SESSION_JWT_SECRET || undefined,
+    }),
+    alerts: createD1AlertStore(env.DB),
+    dailyCapUsdMicros: runtime.valid ? runtime.dailyCapUsdMicros : 0,
   };
 }
 
