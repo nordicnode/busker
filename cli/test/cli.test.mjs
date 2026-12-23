@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { VERSION, byokStatus, detectGodotProject, run } from "../src/cli.mjs";
+import { byokConfig, forkInstalled } from "../src/busker/fork.mjs";
 
 function capture(argv, opts = {}) {
   const lines = [];
@@ -14,7 +15,7 @@ function capture(argv, opts = {}) {
 test("--version prints busker version", () => {
   const { code, text } = capture(["--version"]);
   assert.equal(code, 0);
-  assert.equal(text, `busker ${VERSION}`);
+  assert.match(text, new RegExp(`^busker ${VERSION} \\(opencode fork [0-9a-f]{7}\\)$`));
 });
 
 test("doctor reports key presence by name only, never the value", () => {
@@ -41,4 +42,21 @@ test("unknown command exits 1 with help hint", () => {
   const { code, text } = capture(["frobnicate"]);
   assert.equal(code, 1);
   assert.match(text, /--help/);
+});
+
+test("fork is imported and BYOK config references env names only", () => {
+  assert.equal(forkInstalled(), true);
+  const cfg = JSON.stringify(byokConfig());
+  assert.match(cfg, /ANTHROPIC_API_KEY/);
+  assert.match(cfg, /DEEPSEEK_API_KEY/);
+  assert.ok(!cfg.includes("sk-"), "no key values in config");
+});
+
+test("fork commands delegate to the OpenCode fork", () => {
+  let seen = null;
+  const { code } = capture(["run", "edit hello.txt"], {
+    fork: (argv) => { seen = argv; return 0; },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(seen, ["run", "edit hello.txt"]);
 });

@@ -117,3 +117,5 @@ Tests 31 backend + 5 cli.
 
 ## 2026-12-23 - Backend completions/usage/house-ad wiring
 POST /v1/agent/completions (own schema) enforces kill-switch pause + pool reserve/settle via GlobalBudget, pool $0 => promo/BYOK fallback, BYOK bypasses pool direct; GET /v1/usage pool/share/yesterday revenue/providers; GET /v1/ads/next static house Ad-Busker. No provider route/auth yet: admitted paid/promo settles $0 provider_not_configured.
+
+- 2026-12-23 fork slice: OpenCode pin 1b18877 subtree cli/upstream (6,076 files/72MB pruned, LICENSE kept), busker overlay delegation + BYOK Anthropic/DeepSeek direct (legal re-check pending), /v1/usage share server-only, Godot save-system headless PASS. Edit-a-file NOT proven: busker run hangs after server bootstrap, no mock provider request.
