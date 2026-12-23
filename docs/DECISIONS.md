@@ -109,3 +109,45 @@ Also: `GlobalBudget` gains a `release()` RPC, and reservations not settled
 or released within 10 minutes (`RESERVATION_TTL_MS`) are charged at their
 full max cost and dropped, so a crashed Worker can't leak pool or make a
 request look free.
+
+## ADR-0009: Unknown paid cost settles the full reservation (2026-12-23)
+
+PASS255 settled a paid Free/Guest request at $0 when the provider
+returned a junk/unparseable result or threw. But by then the request
+had reached the provider and may have been billed, so a $0 settle
+released pool money that might already be spent. That is fail-open
+for money and breaks ADR-0007 ("never spend more than earned; fail
+closed").
+
+Policy (backend/src/routes.ts paid dispatch):
+
+- **Pre-dispatch** (validation, kill-switch, pool $0/disabled, alert
+  gate, no provider configured, guest refusal, or a provider adapter
+  throwing `ProviderNotDispatchedError` because it provably sent
+  nothing): settle/release at **$0**, `cost_source=not_dispatched`.
+- **Post-dispatch, cost unknown** (junk or unparseable result, any
+  throw, timeout, network error or abort after `complete()` was
+  called): settle the **full reservation**,
+  `cost_source=reserved_unknown`. The response shows only our
+  reservation figure, never the junk numbers.
+- **Provider-reported cost above the reservation:** the completion is
+  refused (PASS278) and the **full reservation** is settled,
+  `cost_source=provider_over_cap`. The excess beyond the reservation
+  is outside the pool and must be capped by the provider's prepaid
+  limit (infra/README.md).
+- **Valid result:** settle the actual cost (never above the
+  reservation), `cost_source=provider_reported`. This includes a
+  model mismatch (#91), which is refused but charged its real cost.
+
+The worst-case settles are tracked separately:
+- `PoolBudget` state keeps `estimatedSpentUsdMicros` and
+  `estimatedSettles`.
+- Ledger settle events carry `reason="cost_source:<source>"`;
+  validation requires estimated settles to equal the ceiling.
+- `reconcileLedger` reports `paidEstimatedMicros`.
+
+Alerts see worst-case spend as used. Open Books' paid-inference
+totals include it, which is the conservative direction. Publishing it
+as its own Open Books line needs a schema version bump (follow-up).
+This mirrors ADR-0008's leaked-reservation rule: a request that might
+have run is never treated as free.
