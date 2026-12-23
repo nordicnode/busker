@@ -36,6 +36,10 @@
 // flipping messages getter cannot validate one list and run
 // another), promo config over the 64-model bound is off rather
 // than silently truncated, allowlist length checked pre-spread.
+// PASS 278 selective hardening (Space PASS 278 tar 699ac9e3 vs
+// 10e8616, repo-native): provider results are token-bounded and
+// completion text carrying terminal/control escapes (beyond
+// tab/newline/carriage-return) is refused, never echoed.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -103,8 +107,23 @@ export function validateProviderResult(
   for (const n of [cost, cached, input, output]) {
     if (!Number.isSafeInteger(n) || (n as number) < 0) return null;
   }
+  // Token figures beyond any request this backend admits
+  // (<=1M chars in) are garbled, not usage to record/echo.
+  if ((input as number) > 10_000_000 || (output as number) > 10_000_000) {
+    return null;
+  }
   if ((cached as number) > (input as number)) return null;
-  if (typeof text !== "string" || text.length > 1_000_000) return null;
+  if (
+    typeof text !== "string" ||
+    text.length > 1_000_000 ||
+    [...text].some((c) => {
+      const code = c.charCodeAt(0);
+      return (code < 32 && code !== 9 && code !== 10 && code !== 13) ||
+        code === 127;
+    })
+  ) {
+    return null;
+  }
   if (!isSaneProviderId(model) || !isSaneProviderId(provider, 128)) {
     return null;
   }
