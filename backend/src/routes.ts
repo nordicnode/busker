@@ -87,6 +87,14 @@ import {
 //   burn; promo cache stats record only after the $0 cost check;
 //   guest remaining above the daily max is junk, never echoed;
 //   echoed badge/reserve text rejects C1/bidi controls too.
+// - PASS 284 selective hardening (Space PASS 284 tar 855bd30a vs
+//   34ff94d, repo-native): a declared completions body over
+//   8 MiB is refused 413 before JSON parsing.
+// - PASS 287 selective hardening (Space PASS 287 tar 074a35c1 vs
+//   75aa311, repo-native): completions need a non-empty user
+//   turn before they can reserve/spend, and a missing budget
+//   settle port refuses before reserve/provider (unrecordable
+//   spend is never incurred).
 
 export interface BudgetPort {
   reserve(input: {
@@ -265,6 +273,11 @@ function parseCompletionRequestInner(value: unknown): CompletionRequest | null {
     totalContent += content.length;
     if (totalContent > 1_000_000) return null;
     messages.push({ role, content });
+  }
+  // No non-empty user turn = nothing to complete: system/tool/
+  // assistant-only or blank requests never reserve or spend.
+  if (!messages.some((m) => m.role === "user" && m.content.trim().length > 0)) {
+    return null;
   }
   const model = modelValue === undefined ? null : modelValue;
   if (model !== null && !isSaneProviderId(model)) return null;
@@ -553,6 +566,18 @@ export async function handleCompletions(
   const auth = await authenticateSafe(request, deps);
   if (auth instanceof Response) return auth;
   const claims: SessionClaims | null = auth;
+  // Declared body over the cap is refused before parsing: the
+  // schema admits at most 1M chars of content, so 8 MiB of JSON
+  // is already garbled/abusive, never a bigger prompt to admit.
+  try {
+    const declared = request.headers.get("content-length");
+    if (declared !== null && /^\d+$/.test(declared.trim()) &&
+        Number(declared) > 8 * 1024 * 1024) {
+      return json({ error: "request_too_large" }, 413);
+    }
+  } catch {
+    return json({ error: "invalid_request" }, 400);
+  }
   let body: unknown;
   try {
     body = await request.json();
@@ -984,6 +1009,14 @@ export async function handleCompletions(
     decisionBox.current = decision;
     return decision;
   };
+  if (!budgetReserve || !budgetSettle) {
+    // No settle port = spend could never be recorded/released:
+    // refuse before reserving or calling any provider.
+    return json(
+      { error: "budget_unavailable", fallback: ["promo", "byok"] },
+      503,
+    );
+  }
   // Settle is attempted exactly once per reservation: a failed
   // settle is never retried as $0 (that could release real spend).
   let settleAttempted = false;
