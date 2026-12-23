@@ -308,3 +308,41 @@ test("doctor reports prewarm status", async () => {
   const { text } = await capture(["doctor"], { env: { XDG_CACHE_HOME: dir }, cwd: tmpdir() });
   assert.match(text, /Fork prewarm: not done/);
 });
+
+test("forkEnv injects BYOK config, env references only, never key values", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "busker-byok-"));
+  const env = forkEnv({ ANTHROPIC_API_KEY: "sk-test-value", DEEPSEEK_API_KEY: "ds-test-value" }, { cwd: dir });
+  const cfg = JSON.parse(env.OPENCODE_CONFIG_CONTENT);
+  assert.equal(cfg.provider.anthropic.options.apiKey, "{env:ANTHROPIC_API_KEY}");
+  assert.equal(cfg.provider.deepseek.options.apiKey, "{env:DEEPSEEK_API_KEY}");
+  assert.ok(!env.OPENCODE_CONFIG_CONTENT.includes("sk-test-value"));
+  assert.ok(!env.OPENCODE_CONFIG_CONTENT.includes("ds-test-value"));
+  assert.equal(cfg.instructions, undefined, "no Godot pack outside a Godot project");
+});
+
+test("forkEnv user OPENCODE_CONFIG_CONTENT wins, opt-out disables injection", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "busker-byok-"));
+  assert.equal(forkEnv({ OPENCODE_CONFIG_CONTENT: "{}" }, { cwd: dir }).OPENCODE_CONFIG_CONTENT, "{}");
+  const opted = forkEnv({ BUSKER_DISABLE_BYOK_CONFIG: "1" }, { cwd: dir });
+  assert.equal("OPENCODE_CONFIG_CONTENT" in opted, false);
+});
+
+test("Godot project enables pack instructions, absent is no-op", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "busker-godot-pack-"));
+  writeFileSync(join(dir, "project.godot"), '[application]\nconfig/name="My Game"\n');
+  const cfg = JSON.parse(forkEnv({}, { cwd: dir }).OPENCODE_CONFIG_CONTENT);
+  assert.equal(cfg.instructions.length, 1);
+  assert.match(cfg.instructions[0], /godot\/pack\.md$/);
+  assert.equal(existsSync(cfg.instructions[0]), true);
+  const plain = mkdtempSync(join(tmpdir(), "busker-plain-"));
+  assert.equal(JSON.parse(forkEnv({}, { cwd: plain }).OPENCODE_CONFIG_CONTENT).instructions, undefined);
+});
+
+test("injection preserves OPENCODE_API_KEY strip and phone-home defaults", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "busker-byok-"));
+  const env = forkEnv({ OPENCODE_API_KEY: "secret" }, { cwd: dir });
+  assert.equal("OPENCODE_API_KEY" in env, false);
+  assert.equal(env.OPENCODE_DISABLE_AUTOUPDATE, "1");
+  assert.equal(env.OPENCODE_DISABLE_MODELS_FETCH, "1");
+  assert.ok(env.OPENCODE_CONFIG_CONTENT.includes("ANTHROPIC_API_KEY"));
+});
