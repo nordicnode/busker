@@ -13,8 +13,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 INSTALLER = HERE.parent / "install.py"
-REAL_TARBALL = HERE.parent.parent / "busker-consolidated-v1.tar.gz"
-PINNED = "0e793352b32816194a660e26884fd0563268a738a9d247abcc40d55e10e26601"
+REAL_TARBALL = HERE.parent.parent / "busker-consolidated-v5.tar.gz"
+PINNED = "9ae6edb502edb82f2aba2dab5f82dac2a60513170aaa449f57f6566e98a0254e"
 sys.path.insert(0, str(HERE.parent))
 import install as installer  # noqa: E402
 
@@ -168,6 +168,30 @@ class InstallTest(unittest.TestCase):
              str(self.target), "--expect-sha256", digest],
             capture_output=True, text=True)
         self.assertEqual(again.returncode, 5)
+
+    def test_pinned_hash_is_v5_everywhere(self):
+        # Stale-pin guard: installer, its README, and the loader README
+        # must all name the same consolidated-v5 tarball and hash.
+        self.assertEqual(installer.PINNED_SHA256, PINNED)
+        godot = HERE.parent.parent
+        for rel in ("installer/README.md", "loader/README.md",
+                    "installer/install.py", "loader/loader.py"):
+            text = (godot / rel).read_text()
+            self.assertIn("busker-consolidated-v5", text, rel)
+            self.assertNotIn("busker-consolidated-v1", text, rel)
+        for rel in ("installer/README.md", "loader/README.md"):
+            self.assertIn(PINNED, (godot / rel).read_text(), rel)
+
+    def test_default_expect_sha256_is_the_pin(self):
+        # The CLI default must be the pin, not a stale copy: a synthetic
+        # tarball without --expect-sha256 fails the checksum (exit 3).
+        self.build()
+        run = subprocess.run(
+            [sys.executable, str(INSTALLER), str(self.tarball),
+             str(self.target)], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 3, run.stdout + run.stderr)
+        self.assertIn(PINNED, run.stderr)
+        self.assertFalse(self.target.exists())
 
     @unittest.skipUnless(REAL_TARBALL.is_file(), "consolidated tarball absent")
     def test_real_consolidated_tarball(self):
