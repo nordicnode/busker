@@ -3,10 +3,9 @@
 //
 // Adapted from nordicnode009@gmail.com Space130
 // backend/src/ads/retention.mjs (9,359 B, sha256 31a451da…):
-// the four ads_abuse_* inventory rows are omitted because the
-// abuse migration has not landed on main yet (they join this
-// inventory with that migration), and migration references use
-// main's numbering (0005/0012/0013). Everything else verbatim.
+// migration references use main's numbering (0005/0012/0013/
+// 0014). Everything else verbatim, including the four
+// ads_abuse_* inventory rows (migration 0014 on main).
 //
 // The append-only house tables (migrations 0005/0012) abort
 // UPDATE and DELETE, so retention was left as "a deliberate
@@ -55,7 +54,7 @@ const DAY_MS = 86_400_000;
 // windows their modules already prune to; event/counter
 // horizons are proposals only.
 export const DEFAULT_RETENTION_POLICY = Object.freeze({
-  operationalDays: 1, // rate-limit stamps (already pruned)
+  operationalDays: 1, // rate-limit / abuse stamps (already pruned)
   impressionEventDays: 90, // house_impression_events (append-only)
   receiptRedemptionDays: 90, // house_receipt_redemptions
   dailyCounterDays: 400, // counters + creative stats (aggregates)
@@ -72,6 +71,10 @@ export const RETENTION_TABLES = Object.freeze([
   Object.freeze({ table: "house_daily_creative_stats", class: "aggregate", dateColumn: "local_date", policyKey: "dailyCounterDays" }),
   Object.freeze({ table: "house_receipt_daily_counters", class: "aggregate", dateColumn: "local_date", policyKey: "dailyCounterDays" }),
   Object.freeze({ table: "ads_rate_limit_events", class: "operational_pruned", dateColumn: "stamp_ms", policyKey: "operationalDays" }),
+  Object.freeze({ table: "ads_abuse_events", class: "operational_pruned", dateColumn: "stamp_ms", policyKey: "operationalDays" }),
+  Object.freeze({ table: "ads_abuse_signals", class: "operational_pruned", dateColumn: "stamp_ms", policyKey: "operationalDays" }),
+  Object.freeze({ table: "ads_abuse_impressions", class: "operational_pruned", dateColumn: "last_at_ms", policyKey: "operationalDays" }),
+  Object.freeze({ table: "ads_abuse_buckets", class: "operational_pruned", dateColumn: null, policyKey: "operationalDays" }),
   Object.freeze({ table: "house_creatives", class: "never_purge", dateColumn: null, policyKey: null }),
   Object.freeze({ table: "house_schema_meta", class: "never_purge", dateColumn: null, policyKey: null }),
 ]);

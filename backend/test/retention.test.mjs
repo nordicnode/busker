@@ -2,9 +2,9 @@
 // Adapted from nordicnode009@gmail.com Space130
 // backend/test/retention.test.mjs (7,621 B, sha256 8d00d1ec…):
 // inventory assertion scoped to the ads tables main's
-// migrations create (house_* + ads_rate_limit_events; the
-// ads_abuse_* tables join with the abuse migration), and the
-// real-schema dry-run applies main's full migration set.
+// migrations create (house_* + ads_rate_limit_events +
+// ads_abuse_*), and the real-schema dry-run applies main's
+// full migration set.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -44,6 +44,8 @@ describe("plan shape", () => {
     assert.equal(by.house_impression_events.note,
       "requires_future_migration_and_mikey_decision");
     assert.equal(by.ads_rate_limit_events.note, "pruned_by_owning_module");
+    assert.equal(by.ads_abuse_impressions.dateColumn, "last_at_ms");
+    assert.equal(by.ads_abuse_events.note, "pruned_by_owning_module");
   });
 
   test("inventory covers every ads table the migrations create", () => {

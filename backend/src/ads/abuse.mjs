@@ -42,8 +42,8 @@
 //   - in-memory state is single-isolate (distributed:false).
 //     Declaring multi-instance deployment refuses every check
 //     rather than splitting scores per isolate — multi-isolate
-//     hosts must front this with a shared (D1/KV) implementation
-//     of the same contract, as with the rate limiter;
+//     hosts use shared-abuse.mjs (D1, migration 0004), the same
+//     contract over the one database every isolate shares;
 //   - the guard wrapper never passes a request through when the
 //     guard is missing/forged: 503, handler not called.
 //
@@ -515,6 +515,18 @@ export function abuseResponse(result) {
 // handler only runs when allowed. Missing/forged guard fails
 // closed (503, handler not called) — no pass-through mode.
 // Handler errors propagate; the recorded event stands.
+// Shared with shared-abuse.mjs so the D1 guard resolves config,
+// validates keys, digests, and bounds identically to this one.
+export const resolveAbuseConfig = resolveConfig;
+export const isAbuseBucketKey = isBucketKey;
+export const isAbuseImpressionId = isImpressionId;
+export const abuseDigest = digest;
+export const MAX_ABUSE_EVENTS_PER_BUCKET = MAX_EVENTS_PER_BUCKET;
+export const MAX_ABUSE_IMPRESSIONS_PER_BUCKET =
+  MAX_IMPRESSIONS_PER_BUCKET;
+export const MAX_ABUSE_SIGNAL_CONTRIBUTIONS =
+  MAX_SIGNAL_CONTRIBUTIONS;
+
 export function withAdsAbuseGuard(guard, handler) {
   if (typeof handler !== "function")
     throw new TypeError("abuse guard handler invalid");
