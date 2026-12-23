@@ -114,3 +114,6 @@ launch allowlist OpenAI/Google/OpenRouter) + Godot detection/pack
 seed (B-035). Exact fork-import step in cli/README.md (upstream
 anomalyco/opencode, MIT, pin + git subtree + overlay rebrand).
 Tests 31 backend + 5 cli.
+
+## 2026-12-23 - Backend completions/usage/house-ad wiring
+POST /v1/agent/completions (own schema) enforces kill-switch pause + pool reserve/settle via GlobalBudget, pool $0 => promo/BYOK fallback, BYOK bypasses pool direct; GET /v1/usage pool/share/yesterday revenue/providers; GET /v1/ads/next static house Ad-Busker. No provider route/auth yet: admitted paid/promo settles $0 provider_not_configured.

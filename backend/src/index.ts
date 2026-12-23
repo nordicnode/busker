@@ -1,17 +1,41 @@
 import type { Env } from "./env.ts";
 import { loadKillSwitchConfig } from "./kill-switch.ts";
 import { loadDailyPaidPool } from "./pool.ts";
+import {
+  handleAdsNext,
+  handleCompletions,
+  handleUsage,
+  type BudgetPort,
+  type RouteDeps,
+} from "./routes.ts";
 
 export { UserBudget } from "./budget/user-budget.ts";
 export { GlobalBudget } from "./budget/global-budget.ts";
 
-// Phase 0 stub Worker. Only /health and /v1/config respond; no auth, no
-// provider calls, no budget enforcement. Do not expose to external users.
+// Backend Worker. Wired: /health, /v1/config, /v1/usage,
+// /v1/ads/next (static house ad), and POST /v1/agent/completions
+// enforcing the runtime kill-switch + daily paid pool reserve/settle
+// (src/routes.ts). No auth and no provider route yet, so admitted
+// paid/promo requests settle at $0 with provider_not_configured.
+// Do not expose to external users.
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json" },
   });
+}
+
+function routeDeps(env: Env): RouteDeps {
+  const stub = env.GLOBAL_BUDGET.get(
+    env.GLOBAL_BUDGET.idFromName("global"),
+  ) as unknown as BudgetPort;
+  return {
+    loadKillSwitch: () => loadKillSwitchConfig(env),
+    loadPool: () => loadDailyPaidPool(env),
+    budget: stub,
+    today: () => new Date().toISOString().slice(0, 10),
+    newReservationId: () => crypto.randomUUID(),
+  };
 }
 
 export default {
@@ -40,21 +64,14 @@ export default {
         models: [],
       });
     }
+    if (request.method === "POST" && url.pathname === "/v1/agent/completions") {
+      return handleCompletions(request, routeDeps(env));
+    }
     if (request.method === "GET" && url.pathname === "/v1/usage") {
-      // Transparency stub (docs/TRANSPARENCY.md). No auth exists yet, so
-      // per-user fields are null rather than faked; the public pool
-      // figures are real reads from KV ($0 until revenue exists).
-      const pool = await loadDailyPaidPool(env);
-      return json({
-        stub: true,
-        daily_paid_pool_usd_micros: pool.poolUsdMicros,
-        yesterday_revenue_usd_micros: pool.yesterdayRevenueUsdMicros,
-        paid_providers: pool.providers,
-        your_share_usd_micros: null,
-        model: null,
-        provider: null,
-        last_request_cost_usd_micros: null,
-      });
+      return handleUsage(request, routeDeps(env));
+    }
+    if (request.method === "GET" && url.pathname === "/v1/ads/next") {
+      return handleAdsNext();
     }
     return json({ error: "not_implemented", stub: true }, 501);
   },

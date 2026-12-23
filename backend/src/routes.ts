@@ -1,0 +1,243 @@
+import type { KillSwitchConfig } from "./kill-switch.ts";
+import { perUserShareUsdMicros, type DailyPaidPool } from "./pool.ts";
+import {
+  POOL_FALLBACK_MESSAGE,
+  type ReserveDecision,
+} from "./budget/pool-budget.ts";
+
+// Request handlers for the first wired backend slice. Kept free of
+// Cloudflare imports so they unit-test under Node; index.ts injects the
+// real KV reads and the GlobalBudget Durable Object stub.
+//
+// Zero-loss rules enforced here (ADR-0007/0008):
+// - runtime kill-switch paused stops every mode, BYOK included;
+// - paid Free/Guest reserves max cost against today's revenue-pegged
+//   pool before any provider work, pool $0 => promo/BYOK fallback;
+// - BYOK never touches the pool (it goes CLI -> provider directly, so
+//   this endpoint only confirms that routing, it never sees a key);
+// - no provider route is configured yet, so an admitted paid/promo
+//   request settles at $0 and returns provider_not_configured rather
+//   than inventing a completion or spending anything.
+
+export interface BudgetPort {
+  reserve(input: {
+    day: string;
+    poolUsdMicros: number;
+    reservationId: string;
+    tier: string;
+    maxCostUsdMicros: number;
+  }): Promise<ReserveDecision>;
+  settle(reservationId: string, actualCostUsdMicros: number): Promise<void>;
+}
+
+export interface RouteDeps {
+  loadKillSwitch(): Promise<KillSwitchConfig>;
+  loadPool(): Promise<DailyPaidPool>;
+  budget: BudgetPort;
+  today(): string;
+  newReservationId(): string;
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+type Mode = "byok" | "promo" | "paid";
+
+interface CompletionRequest {
+  sessionId: string;
+  mode: Mode;
+  tier: "free" | "guest";
+  route: string;
+  maxCostUsdMicros: number;
+}
+
+/**
+ * Busker's own completion schema (plan 6.4/6.5), deliberately not
+ * OpenAI-compatible: { session_id, mode, tier?, route?,
+ * max_cost_usd_micros?, messages: [{ role, content }] }.
+ * Returns null for anything malformed; message contents are validated
+ * for shape only and never stored or logged.
+ */
+export function parseCompletionRequest(value: unknown): CompletionRequest | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.session_id !== "string" || raw.session_id.length === 0) {
+    return null;
+  }
+  if (raw.mode !== "byok" && raw.mode !== "promo" && raw.mode !== "paid") {
+    return null;
+  }
+  const tier = raw.tier ?? "free";
+  if (tier !== "free" && tier !== "guest") return null;
+  const route = raw.route ?? "default";
+  if (typeof route !== "string" || route.length === 0) return null;
+  const maxCost = raw.max_cost_usd_micros ?? 0;
+  if (
+    typeof maxCost !== "number" ||
+    !Number.isInteger(maxCost) ||
+    maxCost < 0 ||
+    maxCost > 100_000_000
+  ) {
+    return null;
+  }
+  if (raw.mode === "paid" && maxCost === 0) return null;
+  if (!Array.isArray(raw.messages) || raw.messages.length === 0) return null;
+  for (const message of raw.messages) {
+    if (typeof message !== "object" || message === null) return null;
+    const m = message as Record<string, unknown>;
+    if (typeof m.role !== "string" || typeof m.content !== "string") {
+      return null;
+    }
+  }
+  return {
+    sessionId: raw.session_id,
+    mode: raw.mode,
+    tier,
+    route,
+    maxCostUsdMicros: maxCost,
+  };
+}
+
+export async function handleCompletions(
+  request: Request,
+  deps: RouteDeps,
+): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "invalid_request", detail: "body must be JSON" }, 400);
+  }
+  const parsed = parseCompletionRequest(body);
+  if (!parsed) {
+    return json(
+      {
+        error: "invalid_request",
+        detail:
+          "expected {session_id, mode: byok|promo|paid, messages:[{role,content}]}; paid also needs max_cost_usd_micros",
+      },
+      400,
+    );
+  }
+
+  const killSwitch = await deps.loadKillSwitch();
+  if (killSwitch.paused) {
+    return json(
+      {
+        error: "kill_switch_paused",
+        message: "Busker is paused by the operator kill-switch. Try again later.",
+      },
+      503,
+    );
+  }
+  if (killSwitch.disabledRoutes.has(parsed.route)) {
+    return json({ error: "route_disabled", route: parsed.route }, 503);
+  }
+
+  if (parsed.mode === "byok") {
+    // BYOK bypasses the pool entirely and never sends the user's key
+    // to Busker: the CLI talks to their provider directly.
+    return json({
+      status: "byok_direct",
+      session_id: parsed.sessionId,
+      message:
+        "BYOK requests go straight from the CLI to your provider; Busker does not proxy them or see your key.",
+    });
+  }
+
+  if (parsed.mode === "promo") {
+    return json(
+      {
+        error: "provider_not_configured",
+        mode: "promo",
+        message: "No $0 promo route is configured yet.",
+        fallback: ["byok"],
+      },
+      501,
+    );
+  }
+
+  const pool = await deps.loadPool();
+  const reservationId = deps.newReservationId();
+  const decision = await deps.budget.reserve({
+    day: pool.day || deps.today(),
+    poolUsdMicros: pool.poolUsdMicros,
+    reservationId,
+    tier: parsed.tier,
+    maxCostUsdMicros: parsed.maxCostUsdMicros,
+  });
+  if (!decision.allowed) {
+    return json(
+      {
+        error: decision.reason,
+        message: decision.message || POOL_FALLBACK_MESSAGE,
+        daily_paid_pool_usd_micros: pool.poolUsdMicros,
+        fallback: ["promo", "byok"],
+      },
+      402,
+    );
+  }
+
+  // Admitted by the pool, but no paid provider route exists yet.
+  // Settle at $0 so the reservation is released and nothing is spent.
+  if (decision.reservationId) {
+    await deps.budget.settle(decision.reservationId, 0);
+  }
+  return json(
+    {
+      error: "provider_not_configured",
+      mode: "paid",
+      message:
+        "Your request fits today's sponsor-funded pool, but no paid provider route is configured yet. Nothing was spent.",
+      daily_paid_pool_usd_micros: pool.poolUsdMicros,
+      fallback: ["promo", "byok"],
+    },
+    501,
+  );
+}
+
+export async function handleUsage(
+  request: Request,
+  deps: RouteDeps,
+): Promise<Response> {
+  const pool = await deps.loadPool();
+  const rawActive = new URL(request.url).searchParams.get("active_free_users");
+  const active =
+    rawActive !== null && /^\d+$/.test(rawActive) ? Number(rawActive) : null;
+  return json({
+    day: pool.day || deps.today(),
+    daily_paid_pool_usd_micros: pool.poolUsdMicros,
+    yesterday_revenue_usd_micros: pool.yesterdayRevenueUsdMicros,
+    credits_allotted_usd_micros: pool.creditsAllottedUsdMicros,
+    fixed_infra_usd_micros: pool.fixedInfraUsdMicros,
+    paid_providers: pool.providers,
+    active_free_users: active,
+    your_share_usd_micros:
+      active === null ? null : perUserShareUsdMicros(pool.poolUsdMicros, active),
+    // No auth/per-user ledger yet: null, never faked.
+    model: null,
+    provider: null,
+    last_request_cost_usd_micros: null,
+  });
+}
+
+/** Static house ad (plan 8): launch fill is Busker's own, labelled Ad. */
+export function handleAdsNext(): Response {
+  return json({
+    ad: {
+      id: "house-busker-sponsor",
+      kind: "house",
+      label: "Ad",
+      advertiser: "Busker",
+      headline:
+        "Busker's paid models are funded by sponsors, never by selling your code. Sponsor Busker to keep Free running.",
+      url: null,
+    },
+  });
+}
