@@ -35,6 +35,9 @@
 // runtime-config.ts, never resurrecting deploy-time vars),
 // fields are read once, bootstrap vars and evaluateCapacity are
 // junk-safe. Auth hardening from the same delta is PR #64.
+// PASS 269 selective hardening (Space PASS 269 tar 7573cf8e vs
+// d344f43, repo-native): route-list entries snapshotted once
+// before sizing, agreeing with runtime-config.ts.
 export interface KillSwitchConfig {
   /** Hard stop: every tier, every route. The emergency switch. */
   paused: boolean;
@@ -145,8 +148,12 @@ function parseKillSwitchOverrideInner(
   const poolValue = raw.pool_enabled;
   const adsValue = raw.ads_enabled;
   const cap = raw.global_daily_cap_micro_usd;
-  const disabledValue = raw.disabled_routes;
-  const legacyRoutesValue = raw.model_routes_disabled;
+  const disabledRaw = raw.disabled_routes;
+  const legacyRaw = raw.model_routes_disabled;
+  const disabledValue = Array.isArray(disabledRaw)
+    ? [...disabledRaw] : disabledRaw;
+  const legacyRoutesValue = Array.isArray(legacyRaw)
+    ? [...legacyRaw] : legacyRaw;
   // Byte bound agrees with runtime-config.ts, from the snapshot.
   let bytes: number;
   try {

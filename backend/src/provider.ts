@@ -27,10 +27,16 @@
 // 31fcc91, repo-native): promo allowlist entries are re-validated
 // at use, mock requests are role/total bounded, env getters fail
 // closed to no provider.
+// PASS 269 selective hardening (Space PASS 269 tar 7573cf8e vs
+// d344f43, repo-native): mock validates the whole request
+// envelope (session/route/mode/max-cost), promo max-cost must
+// be exactly $0.
 
 export interface ProviderRequest {
   sessionId: string;
   route: string;
+  /** Requested model id, when the client named one. */
+  model?: string | null;
   mode: "promo" | "paid";
   messages: { role: string; content: string }[];
   maxCostUsdMicros: number;
@@ -114,9 +120,23 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
   return {
     async complete(request) {
       let messages: { role: string; content: string }[];
+      let resultModel = safeModel;
       try {
+        const sessionId = request?.sessionId;
+        const route = request?.route;
+        const mode = request?.mode;
+        const maxCost = request?.maxCostUsdMicros;
+        const reqModel = request?.model;
+        if (typeof reqModel === "string") resultModel = reqModel;
         if (
-          !request ||
+          !isSaneProviderId(sessionId, 128) ||
+          !isSaneProviderId(route, 128) ||
+          (mode !== "promo" && mode !== "paid") ||
+          !Number.isSafeInteger(maxCost) ||
+          (maxCost as number) < 0 ||
+          (mode === "promo" && maxCost !== 0) ||
+          (reqModel !== undefined && reqModel !== null &&
+            !isSaneProviderId(reqModel)) ||
           !Array.isArray(request.messages) ||
           request.messages.length === 0 ||
           request.messages.length > 256
@@ -148,7 +168,7 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
       );
       return {
         text: "[mock completion]",
-        model: safeModel,
+        model: resultModel,
         provider: "mock",
         costUsdMicros: 0,
         cachedTokens: 0,
