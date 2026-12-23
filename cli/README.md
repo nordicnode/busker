@@ -67,6 +67,16 @@ Re-sync must re-apply these removals. LGPL components remain and are
 not removed: `@opentui/core-*` is the TUI core and `@img/sharp-*`
 image handling — isolate as separately-licensed native components
 with source offer before distribution; ship stays NO-GO.
+`cli/scripts/lgpl-isolation.mjs` gates this: every LGPL row in the
+SBOM must be sharp/libvips (14, remove-or-isolate) or
+`@opentui/core-*` (8, isolate-notice-gated); a new LGPL family
+fails, and `--strict` fails while any LGPL row remains.
+`cli/scripts/asset-provenance.mjs` requires a complete
+source/licence/holder record before any font/audio asset ships
+(census: font 2, audio 91, cleared 0, all excluded).
+`cli/scripts/deps-prune.mjs` plans single-target packaging prune
+(linux-x64: keep 691, prune 149 incl. sharp whole, flag 3 UNKNOWN);
+plan only, packaging decision still open.
 
 Patched after import (2026-12-23, caching shared head,
 docs/CACHING.md rule 2): the system prompt embedded absolute paths,
