@@ -8,12 +8,20 @@ import {
   type RouteDeps,
 } from "./routes.ts";
 import { createAdsNextHandler } from "./ads/next.mjs";
+import { createD1HouseCounters } from "./ads/counters.mjs";
+
+// House ads stay disabled until HAL flips this on approved
+// destinations/approver (Mikey's call). Placeholder creatives are
+// pending/.example and serve nothing either way; the kill switch
+// overrides this flag. Query/body can never enable ads.
+const HOUSE_ADS_ENABLED = false;
 
 export { UserBudget } from "./budget/user-budget.ts";
 export { GlobalBudget } from "./budget/global-budget.ts";
 
 // Backend Worker. Wired: /health, /v1/config, /v1/usage,
-// /v1/ads/next (house-only, disabled, placeholder serves nothing),
+// /v1/ads/next + POST /v1/ads/impression (house-only, disabled,
+// placeholder serves nothing, D1 counters in migrations/0004),
 // and POST /v1/agent/completions
 // enforcing the runtime kill-switch + daily paid pool reserve/settle
 // (src/routes.ts). No auth and no provider route yet, so admitted
@@ -80,7 +88,7 @@ export default {
       // creatives. Ad is a separate JSON field, outside model output.
       const killSwitch = await loadKillSwitchConfig(env);
       const handler = createAdsNextHandler({
-        enabled: false,
+        enabled: HOUSE_ADS_ENABLED,
         killSwitch: killSwitch.paused,
       });
       const result = handler({
@@ -90,6 +98,55 @@ export default {
       return new Response(JSON.stringify(result.body), {
         status: result.status,
         headers: result.headers,
+      });
+    }
+    if (url.pathname === "/v1/ads/impression") {
+      // House impression counting (B-021): D1 counters enforce cap
+      // 6 viewable/day/user total, dedupe, and allowlisted fields in
+      // SQL (migrations/0004_house_ads.sql). Disabled by default and
+      // kill-switch overrides; while disabled nothing is parsed or
+      // stored, and the body can never enable ads or lift the kill
+      // switch. Placeholder events grant no eligibility/revenue.
+      const headers = {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+      };
+      if (request.method !== "POST") {
+        return new Response(
+          JSON.stringify({ counted: false, errors: ["method_not_allowed"] }),
+          { status: 405, headers: { ...headers, allow: "POST" } },
+        );
+      }
+      const killSwitch = await loadKillSwitchConfig(env);
+      if (killSwitch.paused) {
+        return new Response(
+          JSON.stringify({ counted: false, errors: ["kill_switch"] }),
+          { status: 200, headers },
+        );
+      }
+      if (!HOUSE_ADS_ENABLED) {
+        return new Response(
+          JSON.stringify({ counted: false, errors: ["ads_disabled"] }),
+          { status: 200, headers },
+        );
+      }
+      let body: unknown;
+      try {
+        body = await request.json();
+      } catch {
+        return new Response(
+          JSON.stringify({ counted: false, errors: ["event_invalid"] }),
+          { status: 422, headers },
+        );
+      }
+      const counters = createD1HouseCounters(env.DB);
+      const result = await counters.recordEvent(
+        body as Record<string, unknown>,
+        { now: Date.now() },
+      );
+      return new Response(JSON.stringify(result), {
+        status: result.status,
+        headers,
       });
     }
     return json({ error: "not_implemented", stub: true }, 501);
