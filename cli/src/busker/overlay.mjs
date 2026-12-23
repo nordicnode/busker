@@ -129,7 +129,8 @@ export function houseAdEligibility({
 } = {}) {
   if (killSwitch) return { eligible: false, reason: "kill_switch" };
   if (enabled !== true) return { eligible: false, reason: "ads_disabled" };
-  if (!ELIGIBLE_TIERS.has(String(tier ?? "").trim().toLowerCase())) {
+  if (typeof tier !== "string" ||
+      !ELIGIBLE_TIERS.has(tier.trim().toLowerCase())) {
     return { eligible: false, reason: "plan_not_free_or_guest" };
   }
   if (!Number.isInteger(turnCount) || turnCount <= HOUSE_AD_FIRST_TURNS_SUPPRESSED) {
