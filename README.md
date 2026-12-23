@@ -32,8 +32,12 @@ line next to your prompt does.
   the daily pool they fund is split across Free users. No card, no
   trial clock.
 - **Your code stays yours.** Sponsors never see your code, prompts, file
-  names or repo. Ads are picked from coarse tags computed on your machine
-  (like `lang:gdscript`), and nothing else leaves it for ad purposes.
+  names or repo — no exceptions, no toggle. Ads are picked from coarse
+  tags computed on your machine (like `lang:gdscript`), and nothing else
+  leaves it for ad purposes. Separately, and off by default, you may one
+  day be able to donate agent traces from a repo you choose to model labs
+  (never advertisers) for more free usage; until that ships, nothing is
+  collected.
 - **Ads stay out of the answers.** Sponsors live in their own labelled line
   above your prompt. The model never writes, recommends or mentions them.
 - **Honest limits, open books.** `/usage` shows today's sponsor-funded

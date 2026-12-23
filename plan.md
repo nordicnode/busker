@@ -2,7 +2,7 @@
 
 > Product name: **Busker** — a busker plays for free and is paid by the crowd; Busker is a free coding agent paid for by sponsors.
 > Owner: Mikey Bailey (GitHub: nordicnode), Chico, California
-> Version: 1.2 — 2026-12-23 (zero-loss ADR-0007; flat community sponsorship, Godot tooling at launch, docs freeze; overrides earlier versions wherever they conflict)
+> Version: 1.3 — 2026-12-23 (zero-loss ADR-0007; flat community sponsorship, Godot tooling at launch, docs freeze, data opt-in to labs never sponsors; overrides earlier versions wherever they conflict)
 > Audience: an autonomous agent team. Read Sections 0–2 fully before picking up any task. Every task in Section 13 has an ID, an owner lane, dependencies and acceptance criteria.
 
 ---
@@ -120,7 +120,7 @@ Day one is otherwise promo models + BYOK, which plain OpenCode already gives peo
 3. **Dev ad networks as backfill:** EthicalAds (~$2.50 per 1,000 views to publisher; requires 50K+ monthly pageviews to join), Carbon ($1.50–2.30 publisher eCPM).
 4. **Affiliates** (contextual, only when relevant, e.g. user deploys something): DigitalOcean 10% of referral spend for 12 months; Railway 15% of invoices for 12 months; Hostinger up to 40% of first purchase (no paid traffic, no renewals).
 5. **Plus subscriptions** and **BYOK** small fee.
-6. **Model-lab partnerships:** labs pay (in free tokens) for distribution of new/stealth models. Only accept with clear user disclosure and opt-in for any data retention.
+6. **Model-lab partnerships:** labs pay cash or free tokens for distribution of new/stealth models and, separately, for opted-in agent traces (4.5). Only with clear disclosure; never via sponsors/advertisers.
 
 ### 4.2 Revenue assumptions (per daily active user per day)
 Internal economics only — these CPM figures size the pool; they are never quoted to sponsors as a price or an impression guarantee (4.4).
@@ -146,6 +146,14 @@ Internal economics only — these CPM figures size the pool; they are never quot
 - Internal CPM targets ($8 general dev / $12 game-dev / $15 targeted) remain **sizing maths only** for 4.2/5.x — not a rate card, not quoted, not guaranteed.
 - Network/remnant (Gravity/EthicalAds/Carbon): whatever they pay, if/when Mikey approves signup; their reporting is theirs, not our impression guarantee.
 - **Future option, not a launch build:** binding the session token to a signed ad-render receipt per N requests could make impressions verifiable enough to revisit CPM pricing. Do not build it for launch; revisit only if sponsors demand verified delivery.
+
+### 4.5 Data opt-in: donate traces to labs, never to sponsors (decided 2026-12-23, not a launch build)
+- Agent traces (prompt, tool calls, diffs, whether tests passed) are valuable training data; model labs may pay cash or free tokens for them. That deal belongs with labs only — **never sponsors/advertisers** (they cannot use diffs, and "sponsors never see your code" is a headline promise that must stand unqualified).
+- Pitch: "Donate your traces to open models, get more free usage." Opted-in users may get a larger pool share (e.g. 3×), funded **only** by lab revenue/credits actually received (zero-loss, 5.6); no larger share promised before payment lands. This could ease the thin free tier, it does not fund it in advance.
+- **Off by default, opt in per repo (not per account), revocable with deletion.** Public repos with permissive licences only at first. Secrets/PII scrubbed on the user's machine before anything uploads.
+- Only route opted-in traffic through models whose terms allow training use (candidates: DeepSeek, open-weight models on Fireworks — verify per route). Traces contain model outputs; some providers (e.g. OpenAI) forbid training competing models on outputs, and labs will care which model wrote it.
+- Risks, stated plainly: traces may not be the user's to give (employer/client code, other people's GPL code, secrets in `.env`); one leaked key or angry employer can kill the project. California: data-for-service is a "financial incentive" needing its own notice and easy opt-out. EU: consent tied to service is shaky. Lawyer review before any launch of this.
+- Open Books shows who bought data, how much they paid, and how it funded the pool.
 
 ---
 
@@ -638,7 +646,7 @@ Nothing may be provisioned that can exceed the cap without Mikey's written appro
 3. ~~Godot-first niche launch, or general launch with Godot as a feature?~~ **Decided 2026-12-23: Godot tooling at launch (3.5/B-035) — it is the reason to switch from plain OpenCode.**
 4. Plus price point: $5 vs $8.
 5. GPT‑6 Luna as fallback — keep only if M-002 confirms terms.
-6. Will we ever offer opt-in "agentic ads" or data-sharing for higher caps? (Default: no.)
+6. ~~Opt-in data-sharing for higher caps?~~ **Decided 2026-12-23: yes, labs only, per 4.5 — off by default, per-repo, never sponsors. "Agentic ads" still default no.**
 7. Entity and business-banking path.
 8. EU: block, BYOK-only, or full GDPR compliance at launch?
 

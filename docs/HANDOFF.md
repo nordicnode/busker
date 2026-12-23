@@ -84,3 +84,24 @@ hands, (2) $0 promo-model routing + house ads, (3) revenue-pegged
 pool before any paid provider key, (4) flat community-sponsorship
 pitch (10 dev-tool sponsors, transparency angle, no CPM/verified
 claims) as top BIZ task. No spend, signups, or outreach without Mikey.
+
+## 2026-12-23 - Data opt-in: labs only, never sponsors
+
+Mikey's summary, recorded in plan.md v1.3 (4.5): agent traces
+(prompt/tool calls/diffs/test outcome) are sought-after training data
+labs pay cash/free tokens for, and opted-in users could get a larger
+pool share (e.g. 3x) — easing the thin free tier. But never "send it
+to sponsors": traces often are not the user's to give (employer/client
+code, others' GPL code, secrets in .env), it would break the headline
+"sponsors never see your code" promise, advertisers cannot use diffs,
+provider terms may ban training on outputs, and CA financial-incentive
+/ EU consent rules need lawyer review.
+
+Shape if built (NOT a launch build; docs freeze otherwise): off by
+default, per-repo opt-in, revocable with deletion, public
+permissive-licence repos only first, local secret/PII scrub before
+upload, only models whose terms allow training use (DeepSeek /
+open-weight Fireworks candidates, verify), Open Books shows buyer,
+amount, pool funding. Larger share funded only by lab revenue/credits
+actually received (zero-loss); no promise before payment. Pitch:
+"donate your traces to open models, get more free usage."
