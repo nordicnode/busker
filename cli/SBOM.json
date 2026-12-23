@@ -4,15 +4,15 @@
   "lockfileVersion": 1,
   "note": "Licence is UNKNOWN unless the lockfile or an in-tree package.json states it; see licenceSource. Registry licences are not in bun.lock and must be filled by a metadata scan before distribution.",
   "counts": {
-    "total": 921,
-    "uniqueNameVersions": 907,
+    "total": 843,
+    "uniqueNameVersions": 832,
     "workspace": 24,
-    "registry": 897,
+    "registry": 819,
     "licenceKnown": 22,
-    "licenceUnknown": 899,
+    "licenceUnknown": 821,
     "byLicence": {
       "MIT": 22,
-      "UNKNOWN": 899
+      "UNKNOWN": 821
     }
   },
   "packages": [
@@ -121,81 +121,9 @@
       "licenceSource": null
     },
     {
-      "key": "@anthropic-ai/claude-agent-sdk",
-      "name": "@anthropic-ai/claude-agent-sdk",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-darwin-arm64",
-      "name": "@anthropic-ai/claude-agent-sdk-darwin-arm64",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-darwin-x64",
-      "name": "@anthropic-ai/claude-agent-sdk-darwin-x64",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-linux-arm64",
-      "name": "@anthropic-ai/claude-agent-sdk-linux-arm64",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-linux-arm64-musl",
-      "name": "@anthropic-ai/claude-agent-sdk-linux-arm64-musl",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-linux-x64",
-      "name": "@anthropic-ai/claude-agent-sdk-linux-x64",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-linux-x64-musl",
-      "name": "@anthropic-ai/claude-agent-sdk-linux-x64-musl",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-win32-arm64",
-      "name": "@anthropic-ai/claude-agent-sdk-win32-arm64",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-win32-x64",
-      "name": "@anthropic-ai/claude-agent-sdk-win32-x64",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "@anthropic-ai/sdk",
       "name": "@anthropic-ai/sdk",
-      "version": "1.3.0",
+      "version": "0.71.2",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -1305,14 +1233,6 @@
       "licenceSource": null
     },
     {
-      "key": "@hono/node-server",
-      "name": "@hono/node-server",
-      "version": "2.1.5",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "@img/colour",
       "name": "@img/colour",
       "version": "1.1.0",
@@ -1700,22 +1620,6 @@
       "key": "@modelcontextprotocol/core",
       "name": "@modelcontextprotocol/core",
       "version": "2.4.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "@modelcontextprotocol/sdk",
-      "name": "@modelcontextprotocol/sdk",
-      "version": "1.32.2",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "@modelcontextprotocol/sdk/jose",
-      "name": "jose",
-      "version": "6.2.9",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -2223,14 +2127,6 @@
       "source": "workspace",
       "licence": "MIT",
       "licenceSource": "upstream/packages/util/package.json"
-    },
-    {
-      "key": "@opentelemetry/api",
-      "name": "@opentelemetry/api",
-      "version": "1.9.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
     },
     {
       "key": "@opentui/core",
@@ -3289,14 +3185,6 @@
       "licenceSource": null
     },
     {
-      "key": "@stablelib/base64",
-      "name": "@stablelib/base64",
-      "version": "1.0.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "@standard-schema/spec",
       "name": "@standard-schema/spec",
       "version": "1.1.0",
@@ -3889,14 +3777,6 @@
       "licenceSource": null
     },
     {
-      "key": "accepts",
-      "name": "accepts",
-      "version": "2.0.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "acorn",
       "name": "acorn",
       "version": "8.15.0",
@@ -3908,22 +3788,6 @@
       "key": "agent-base",
       "name": "agent-base",
       "version": "7.1.4",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "ajv",
-      "name": "ajv",
-      "version": "8.20.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "ajv-formats",
-      "name": "ajv-formats",
-      "version": "3.0.1",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -4025,22 +3889,6 @@
       "licenceSource": null
     },
     {
-      "key": "body-parser",
-      "name": "body-parser",
-      "version": "2.4.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "body-parser/content-type",
-      "name": "content-type",
-      "version": "2.1.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "boolbase",
       "name": "boolbase",
       "version": "1.0.0",
@@ -4121,14 +3969,6 @@
       "licenceSource": null
     },
     {
-      "key": "bytes",
-      "name": "bytes",
-      "version": "3.1.2",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "cacache",
       "name": "cacache",
       "version": "20.0.4",
@@ -4140,14 +3980,6 @@
       "key": "call-bind-apply-helpers",
       "name": "call-bind-apply-helpers",
       "version": "1.0.2",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "call-bound",
-      "name": "call-bound",
-      "version": "1.0.4",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -4257,22 +4089,6 @@
       "licenceSource": null
     },
     {
-      "key": "content-disposition",
-      "name": "content-disposition",
-      "version": "2.0.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "content-type",
-      "name": "content-type",
-      "version": "1.0.5",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "convert-source-map",
       "name": "convert-source-map",
       "version": "2.0.0",
@@ -4284,22 +4100,6 @@
       "key": "cookie",
       "name": "cookie",
       "version": "1.1.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "cookie-signature",
-      "name": "cookie-signature",
-      "version": "1.2.2",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "cors",
-      "name": "cors",
-      "version": "2.8.6",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -4425,14 +4225,6 @@
       "licenceSource": null
     },
     {
-      "key": "depd",
-      "name": "depd",
-      "version": "2.0.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "dequal",
       "name": "dequal",
       "version": "2.0.3",
@@ -4537,14 +4329,6 @@
       "licenceSource": null
     },
     {
-      "key": "ee-first",
-      "name": "ee-first",
-      "version": "1.1.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "effect",
       "name": "effect",
       "version": "4.1.0",
@@ -4564,14 +4348,6 @@
       "key": "emoji-regex",
       "name": "emoji-regex",
       "version": "10.6.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "encodeurl",
-      "name": "encodeurl",
-      "version": "2.0.0",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -4665,25 +4441,9 @@
       "licenceSource": null
     },
     {
-      "key": "escape-html",
-      "name": "escape-html",
-      "version": "1.0.3",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "esprima",
       "name": "esprima",
       "version": "4.0.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "etag",
-      "name": "etag",
-      "version": "1.8.1",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -4713,38 +4473,6 @@
       "licenceSource": null
     },
     {
-      "key": "express",
-      "name": "express",
-      "version": "5.3.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "express-rate-limit",
-      "name": "express-rate-limit",
-      "version": "8.7.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "express/content-type",
-      "name": "content-type",
-      "version": "2.1.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "express/cookie",
-      "name": "cookie",
-      "version": "0.7.2",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "extend",
       "name": "extend",
       "version": "3.0.2",
@@ -4764,30 +4492,6 @@
       "key": "fast-check",
       "name": "fast-check",
       "version": "4.9.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "fast-deep-equal",
-      "name": "fast-deep-equal",
-      "version": "3.1.3",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "fast-sha256",
-      "name": "fast-sha256",
-      "version": "1.3.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "fast-uri",
-      "name": "fast-uri",
-      "version": "3.1.5",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -4865,14 +4569,6 @@
       "licenceSource": null
     },
     {
-      "key": "finalhandler",
-      "name": "finalhandler",
-      "version": "2.1.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "foreground-child",
       "name": "foreground-child",
       "version": "3.3.1",
@@ -4916,22 +4612,6 @@
       "key": "formdata-polyfill",
       "name": "formdata-polyfill",
       "version": "4.0.10",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "forwarded",
-      "name": "forwarded",
-      "version": "0.2.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "fresh",
-      "name": "fresh",
-      "version": "2.0.0",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -5036,14 +4716,6 @@
       "key": "gitlab-ai-provider",
       "name": "gitlab-ai-provider",
       "version": "6.25.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "gitlab-ai-provider/@anthropic-ai/sdk",
-      "name": "@anthropic-ai/sdk",
-      "version": "0.71.2",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -5169,14 +4841,6 @@
       "licenceSource": null
     },
     {
-      "key": "hono",
-      "name": "hono",
-      "version": "4.13.13",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "hosted-git-info",
       "name": "hosted-git-info",
       "version": "9.0.3",
@@ -5220,14 +4884,6 @@
       "key": "http-cache-semantics",
       "name": "http-cache-semantics",
       "version": "4.3.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "http-errors",
-      "name": "http-errors",
-      "version": "2.0.1",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -5281,14 +4937,6 @@
       "licenceSource": null
     },
     {
-      "key": "inherits",
-      "name": "inherits",
-      "version": "2.0.4",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "ini",
       "name": "ini",
       "version": "6.0.0",
@@ -5300,14 +4948,6 @@
       "key": "ip-address",
       "name": "ip-address",
       "version": "10.7.4",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "ipaddr.js",
-      "name": "ipaddr.js",
-      "version": "1.9.1",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -5364,14 +5004,6 @@
       "key": "is-number",
       "name": "is-number",
       "version": "7.0.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "is-promise",
-      "name": "is-promise",
-      "version": "4.0.0",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -5492,22 +5124,6 @@
       "key": "json-schema-to-ts",
       "name": "json-schema-to-ts",
       "version": "3.1.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "json-schema-traverse",
-      "name": "json-schema-traverse",
-      "version": "1.0.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "json-schema-typed",
-      "name": "json-schema-typed",
-      "version": "8.0.2",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -5761,25 +5377,9 @@
       "licenceSource": null
     },
     {
-      "key": "media-typer",
-      "name": "media-typer",
-      "version": "1.1.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "merge-anything",
       "name": "merge-anything",
       "version": "5.1.7",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "merge-descriptors",
-      "name": "merge-descriptors",
-      "version": "2.0.0",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -6145,38 +5745,6 @@
       "licenceSource": null
     },
     {
-      "key": "object-assign",
-      "name": "object-assign",
-      "version": "4.1.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "object-inspect",
-      "name": "object-inspect",
-      "version": "1.13.4",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "on-finished",
-      "name": "on-finished",
-      "version": "2.4.2",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "once",
-      "name": "once",
-      "version": "1.4.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "oniguruma-parser",
       "name": "oniguruma-parser",
       "version": "0.12.2",
@@ -6265,14 +5833,6 @@
       "licenceSource": null
     },
     {
-      "key": "parseurl",
-      "name": "parseurl",
-      "version": "1.3.3",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "path-key",
       "name": "path-key",
       "version": "3.1.1",
@@ -6284,14 +5844,6 @@
       "key": "path-scurry",
       "name": "path-scurry",
       "version": "2.0.2",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "path-to-regexp",
-      "name": "path-to-regexp",
-      "version": "8.4.2",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -6401,14 +5953,6 @@
       "licenceSource": null
     },
     {
-      "key": "proxy-addr",
-      "name": "proxy-addr",
-      "version": "2.0.8",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "psychoscript",
       "name": "psychoscript",
       "version": "0.21.0",
@@ -6428,30 +5972,6 @@
       "key": "pure-rand",
       "name": "pure-rand",
       "version": "8.4.2",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "qs",
-      "name": "qs",
-      "version": "6.16.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "range-parser",
-      "name": "range-parser",
-      "version": "1.3.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "raw-body",
-      "name": "raw-body",
-      "version": "3.0.2",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -6505,14 +6025,6 @@
       "licenceSource": null
     },
     {
-      "key": "require-from-string",
-      "name": "require-from-string",
-      "version": "2.0.2",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "resolve-pkg-maps",
       "name": "resolve-pkg-maps",
       "version": "1.0.0",
@@ -6532,14 +6044,6 @@
       "key": "rollup",
       "name": "rollup",
       "version": "4.62.4",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "router",
-      "name": "router",
-      "version": "2.2.0",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -6593,14 +6097,6 @@
       "licenceSource": null
     },
     {
-      "key": "send",
-      "name": "send",
-      "version": "1.2.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "seroval",
       "name": "seroval",
       "version": "1.6.11",
@@ -6612,22 +6108,6 @@
       "key": "seroval-plugins",
       "name": "seroval-plugins",
       "version": "1.6.11",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "serve-static",
-      "name": "serve-static",
-      "version": "2.2.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "setprototypeof",
-      "name": "setprototypeof",
-      "version": "1.2.0",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -6660,38 +6140,6 @@
       "key": "shiki",
       "name": "shiki",
       "version": "4.4.3",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "side-channel",
-      "name": "side-channel",
-      "version": "1.1.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "side-channel-list",
-      "name": "side-channel-list",
-      "version": "1.0.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "side-channel-map",
-      "name": "side-channel-map",
-      "version": "1.0.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "side-channel-weakmap",
-      "name": "side-channel-weakmap",
-      "version": "1.0.2",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -6865,22 +6313,6 @@
       "licenceSource": null
     },
     {
-      "key": "standardwebhooks",
-      "name": "standardwebhooks",
-      "version": "1.1.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "statuses",
-      "name": "statuses",
-      "version": "2.0.2",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "string-width",
       "name": "string-width",
       "version": "7.2.0",
@@ -6961,14 +6393,6 @@
       "licenceSource": null
     },
     {
-      "key": "toidentifier",
-      "name": "toidentifier",
-      "version": "1.0.1",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "tr46",
       "name": "tr46",
       "version": "0.0.3",
@@ -7028,22 +6452,6 @@
       "key": "type-fest",
       "name": "type-fest",
       "version": "4.41.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "type-is",
-      "name": "type-is",
-      "version": "2.1.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "type-is/content-type",
-      "name": "content-type",
-      "version": "2.1.0",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -7113,14 +6521,6 @@
       "licenceSource": null
     },
     {
-      "key": "unpipe",
-      "name": "unpipe",
-      "version": "1.0.0",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "update-browserslist-db",
       "name": "update-browserslist-db",
       "version": "1.3.1",
@@ -7148,14 +6548,6 @@
       "key": "validate-npm-package-name",
       "name": "validate-npm-package-name",
       "version": "7.0.2",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "vary",
-      "name": "vary",
-      "version": "1.1.2",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null
@@ -7281,14 +6673,6 @@
       "licenceSource": null
     },
     {
-      "key": "wrappy",
-      "name": "wrappy",
-      "version": "1.0.2",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
       "key": "write-file-atomic",
       "name": "write-file-atomic",
       "version": "7.0.1",
@@ -7364,14 +6748,6 @@
       "key": "zod",
       "name": "zod",
       "version": "4.6.7",
-      "source": "registry",
-      "licence": "UNKNOWN",
-      "licenceSource": null
-    },
-    {
-      "key": "zod-to-json-schema",
-      "name": "zod-to-json-schema",
-      "version": "3.25.2",
       "source": "registry",
       "licence": "UNKNOWN",
       "licenceSource": null

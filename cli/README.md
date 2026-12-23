@@ -50,6 +50,24 @@ Figma-terms adjacent; Busker does not offer Figma integration. The
 row was also dropped from `packages/plugins/README.md`. Re-sync must
 re-apply this removal too.
 
+Also removed after import (2026-12-23, legal): the whole
+`packages/core/src/plugin/provider/claude-agent/` plugin (57 files
+with its tests, plus `packages/cli/src/claude-folder-worker.ts`).
+It depended on the proprietary `@anthropic-ai/claude-agent-sdk`
+("SEE LICENSE" terms) and ran the local `claude` binary — a
+subscription-auth path Busker must not ship; Anthropic access is
+BYOK direct API only. Unregistered from `plugin/provider.ts`, its
+web-search node dropped from `plugin/internal.ts`, SDK dropped from
+core dev/peer dependencies and the `#claude-agent-sdk` import map,
+lockfile regenerated (921 -> 843 entries). The `@sentry/solid` /
+`@sentry/vite-plugin` catalog entries were dropped in the same pass
+(no package imported them; Busker ships no telemetry SDK).
+`cli/scripts/check-removed-proprietary.mjs` gates both in CI.
+Re-sync must re-apply these removals. LGPL components remain and are
+not removed: `@opentui/core-*` is the TUI core and `@img/sharp-*`
+image handling — isolate as separately-licensed native components
+with source offer before distribution; ship stays NO-GO.
+
 Patched after import (2026-12-23, caching shared head,
 docs/CACHING.md rule 2): the system prompt embedded absolute paths,
 so the head differed per user/project and provider prefix caches
@@ -230,41 +248,38 @@ including cold, 98.9% from request #8 onward (unchanged); raw
 
 ## SBOM licence inventory (2026-12-23)
 
-`cli/SBOM.json` inventories all 921 `bun.lock` entries (24 workspace,
-897 registry) but bun.lock states no per-package licence, so 899
-entries were UNKNOWN. `node cli/scripts/sbom-licences.mjs` queries
+`cli/SBOM.json` inventories all 843 `bun.lock` entries (24 workspace,
+819 registry) but bun.lock states no per-package licence, so most
+entries start UNKNOWN. `node cli/scripts/sbom-licences.mjs` queries
 the public npm registry document for each unique registry
-name@version (882 queried; 1 registry entry already had a manifest
-licence) and writes `cli/SBOM-licences.json`: licence known
-918/921, UNKNOWN 3. The output doubles as a resume cache
+name@version and writes `cli/SBOM-licences.json`: licence known
+840/843, UNKNOWN 3. The output doubles as a resume cache
 (`--offline` rebuilds from cache, `--refresh` re-checks everything,
 `--check` fails if stale); CI runs fixture tests only, no network.
 Licences are recorded exactly as the registry states them, never
 guessed; registry metadata is a scan-time snapshot publishers can
 edit afterwards.
 
-Counts by licence (921 entries): MIT 626, Apache-2.0 117, ISC 77,
-BSD-2-Clause 15, BlueOak-1.0.0 15, MPL-2.0 12, LGPL-3.0-or-later 10,
-BSD-3-Clause 8, MIT AND LGPL-2.1-or-later 8, SEE LICENSE IN
-LICENSE.md 8, MIT OR Apache-2.0 5, apache-2.0 4 (lowercase as
-stated), Apache-2.0 AND LGPL-3.0-or-later 3, UNKNOWN 3, CC0-1.0 2,
-and 1 each of (AFL-2.1 OR BSD-3-Clause), (MIT OR CC0-1.0), 0BSD,
-Apache-2.0 AND LGPL-3.0-or-later AND MIT, CC-BY-3.0, CC-BY-4.0,
-SEE LICENSE IN README.md, Unlicense.
+Counts by licence (843 entries): MIT 568, Apache-2.0 115, ISC 72,
+BlueOak-1.0.0 15, BSD-2-Clause 14, MPL-2.0 12, LGPL-3.0-or-later 10,
+MIT AND LGPL-2.1-or-later 8, BSD-3-Clause 6, MIT OR Apache-2.0 5,
+apache-2.0 4 (lowercase as stated), Apache-2.0 AND
+LGPL-3.0-or-later 3, UNKNOWN 3, CC0-1.0 2, and 1 each of
+(AFL-2.1 OR BSD-3-Clause), (MIT OR CC0-1.0), 0BSD, Apache-2.0 AND
+LGPL-3.0-or-later AND MIT, CC-BY-3.0, CC-BY-4.0. No SEE LICENSE
+entries remain after the claude-agent-sdk removal above.
 
 Flagged for legal before distribution: no plain GPL/AGPL. LGPL:
 `@img/sharp-libvips-*` 1.2.4 (10 platform packages,
 LGPL-3.0-or-later), `@img/sharp-win32-*`/`@img/sharp-wasm32` 0.34.5
 (Apache-2.0 AND LGPL-3.0-or-later), `@opentui/core-*` 0.9.18
 (8 platform packages, MIT AND LGPL-2.1-or-later). MPL-2.0:
-`lightningcss` + 11 platform packages 1.33.0. Proprietary terms:
-`@anthropic-ai/claude-agent-sdk` + 8 platform packages 0.3.301 state
-only "SEE LICENSE IN README.md/LICENSE.md" — the actual terms still
-need reading. CC-BY: `caniuse-lite` (CC-BY-4.0), `spdx-exceptions`
+`lightningcss` + 11 platform packages 1.33.0. Proprietary `@anthropic-ai/claude-agent-sdk` was
+removed entirely (above). CC-BY: `caniuse-lite` (CC-BY-4.0), `spdx-exceptions`
 (CC-BY-3.0). The 3 remaining UNKNOWN are workspace packages whose
 manifests state no licence: `@opencode/httpapi-codegen`,
 `@opencode/latex`, `@opencode/merman`. Every registry entry
-(897/897) now has a stated licence.
+(819/819) now has a stated licence.
 
 ## Upstream asset inventory (2026-12-23)
 
@@ -401,7 +416,7 @@ attribution text: independent fork of OpenCode, non-affiliation
 adjacent, upstream MIT text verbatim, fork base
 `1b18877181a7c61336769ab1ee4e189403096872`, third-party rows via
 THIRD_PARTY_NOTICES/in-CLI licences, unknown = exclude, SBOM flags
-recorded (918/921 known, UNKNOWN 3, LGPL/MPL/proprietary-SDK/CC-BY
+recorded (840/843 known, UNKNOWN 3, LGPL/MPL/CC-BY
 flags above). No Busker licence is granted by the notice and no
 licence file is added by assumption: licence/D1 remains Mikey's
 decision. Census, not clearance; ship stays NO-GO.

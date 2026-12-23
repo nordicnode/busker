@@ -18,6 +18,8 @@ jobs:
       - run: npm test
       - name: Asset build allowlist gate (uncleared artefacts = 0)
         run: node cli/scripts/asset-gate.mjs --check
+      - name: Removed proprietary/telemetry components stay removed
+        run: node cli/scripts/check-removed-proprietary.mjs --check
       - name: Third-party notices freshness (inventory, not clearance)
         run: node cli/scripts/generate-notices.mjs --check
       - name: Telemetry SDK absence (own code)
