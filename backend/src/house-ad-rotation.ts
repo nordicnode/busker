@@ -84,7 +84,7 @@ export function chooseRotationAd(
   return [...eligible].sort((x, y) =>
     (ctx.shown_total?.[x.ad_id] ?? 0) - (ctx.shown_total?.[y.ad_id] ?? 0)
     || (ctx.shown_today?.[x.ad_id] ?? 0) - (ctx.shown_today?.[y.ad_id] ?? 0)
-    || x.ad_id.localeCompare(y.ad_id))[0].ad_id;
+    || x.ad_id.localeCompare(y.ad_id))[0]!.ad_id;
 }
 export function recordRotation(
   ctx: RotationContext, adId: string,

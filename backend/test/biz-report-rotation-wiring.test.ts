@@ -121,7 +121,7 @@ test("credits wiring happy, unknown, mixed fail-closed spendable", () => {
   const unknown = checkCreditsExpiryWiring(
     payload({ grants: [grant({ expires_on: null })] }));
   assert.equal(unknown.ok, true); assert.equal(unknown.spendable_cents, 0);
-  assert.equal(unknown.alerts[0].level, "UNKNOWN_DATA");
+  assert.equal(unknown.alerts[0]!.level, "UNKNOWN_DATA");
   const mixed = checkCreditsExpiryWiring(payload({ grants: [
     grant({ grant_id: "live" }),
     grant({ grant_id: "soon", expires_on: "2026-12-30",
@@ -166,7 +166,7 @@ test("credits wiring invalid input and drift fail closed", () => {
     { ...wiringSummary, spendable_cents: 4000 }, grants,
     "2026-12-23").length, 0);
   const key = checkCreditsExpiryWiring(payload({
-    grants: [grant({ expires_on: "2026-12-30" })] })).alerts[0].key;
+    grants: [grant({ expires_on: "2026-12-30" })] })).alerts[0]!.key;
   const seen = checkCreditsExpiryWiring(payload({
     grants: [grant({ expires_on: "2026-12-30" })], seen_keys: [key] }));
   assert.deepEqual(seen.alerts, []); assert.equal(seen.spendable_cents, 40000);
