@@ -5,6 +5,12 @@ import {
   POOL_FALLBACK_MESSAGE,
   type ReserveDecision,
 } from "./budget/pool-budget.ts";
+import {
+  isPromoModel,
+  SessionRoutePins,
+  type PromoConfig,
+  type ProviderPort,
+} from "./provider.ts";
 
 // Request handlers for the first wired backend slice. Kept free of
 // Cloudflare imports so they unit-test under Node; index.ts injects the
@@ -16,9 +22,11 @@ import {
 //   pool before any provider work, pool $0 => promo/BYOK fallback;
 // - BYOK never touches the pool (it goes CLI -> provider directly, so
 //   this endpoint only confirms that routing, it never sees a key);
-// - no provider route is configured yet, so an admitted paid/promo
-//   request settles at $0 and returns provider_not_configured rather
-//   than inventing a completion or spending anything.
+// - provider/promo (src/provider.ts, selective port of the backend
+//   Space delta): no provider configured => admitted paid/promo
+//   settles at $0 with provider_not_configured; promo is $0-only,
+//   allowlisted models, badge + explicit opt-in required; paid
+//   settles actual cost capped at the reservation.
 
 export interface BudgetPort {
   reserve(input: {
@@ -46,6 +54,12 @@ export interface RouteDeps {
    * claims, or a Response to send as-is.
    */
   authenticate?(request: Request): Promise<SessionClaims | Response>;
+  /** Mock/real provider; null/absent = provider_not_configured. */
+  provider?: ProviderPort | null;
+  /** $0 promo allowlist; absent/empty = promo off. */
+  promo?: PromoConfig;
+  /** Session route pins for cache stability. */
+  routePins?: SessionRoutePins;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -63,6 +77,9 @@ interface CompletionRequest {
   tier: "free" | "guest";
   route: string;
   maxCostUsdMicros: number;
+  model: string | null;
+  promoOptIn: boolean;
+  messages: { role: string; content: string }[];
 }
 
 /**
@@ -105,12 +122,21 @@ export function parseCompletionRequest(value: unknown): CompletionRequest | null
       return null;
     }
   }
+  const model = raw.model ?? null;
+  if (model !== null && (typeof model !== "string" || model.length === 0)) {
+    return null;
+  }
   return {
     sessionId: raw.session_id,
     mode: raw.mode,
     tier,
     route,
     maxCostUsdMicros: maxCost,
+    model,
+    promoOptIn: raw.promo_opt_in === true,
+    messages: (raw.messages as { role: string; content: string }[]).map(
+      (m) => ({ role: m.role, content: m.content }),
+    ),
   };
 }
 
@@ -175,31 +201,108 @@ export async function handleCompletions(
     });
   }
 
+  const pins = deps.routePins ?? new SessionRoutePins();
+  const pinnedRoute = pins.pin(parsed.sessionId, parsed.route);
+
   if (parsed.mode === "promo") {
-    return json(
-      {
-        error: "provider_not_configured",
-        mode: "promo",
-        message: "No $0 promo route is configured yet.",
-        fallback: ["byok"],
+    const promo = deps.promo;
+    if (!promo || promo.models.length === 0 || !deps.provider) {
+      return json(
+        {
+          error: "provider_not_configured",
+          mode: "promo",
+          message: "No $0 promo route is configured yet.",
+          fallback: ["byok"],
+        },
+        501,
+      );
+    }
+    if (!parsed.promoOptIn) {
+      return json(
+        {
+          error: "promo_opt_in_required",
+          mode: "promo",
+          badge: promo.badge,
+          message: "Promo models need explicit opt-in: " + promo.badge,
+          fallback: ["byok"],
+        },
+        403,
+      );
+    }
+    const model = parsed.model ?? promo.models[0] as string;
+    if (!isPromoModel(promo, model)) {
+      return json(
+        { error: "promo_model_not_allowed", model, fallback: ["byok"] },
+        403,
+      );
+    }
+    const result = await deps.provider.complete({
+      sessionId: parsed.sessionId,
+      route: pinnedRoute,
+      mode: "promo",
+      messages: parsed.messages,
+      maxCostUsdMicros: 0,
+    });
+    if (result.costUsdMicros !== 0) {
+      // A promo route that reports cost is a bug/config error: refuse
+      // rather than spend outside the pool.
+      return json({ error: "promo_cost_nonzero", fallback: ["byok"] }, 502);
+    }
+    return json({
+      status: "ok",
+      mode: "promo",
+      session_id: parsed.sessionId,
+      route: pinnedRoute,
+      model: result.model,
+      provider: result.provider,
+      badge: promo.badge,
+      cost_usd_micros: 0,
+      usage: {
+        input_tokens: result.inputTokens,
+        output_tokens: result.outputTokens,
+        cached_tokens: result.cachedTokens,
       },
-      501,
-    );
+      completion: { role: "assistant", content: result.text },
+    });
   }
 
   if (claims?.tier === "plus") {
-    // Plus pays its own way and never draws the sponsor pool; no
-    // provider route exists yet, so nothing is spent.
-    return json(
-      {
-        error: "provider_not_configured",
-        mode: "paid",
-        tier: "plus",
-        message: "No paid provider route is configured yet. Nothing was spent.",
-        fallback: ["byok"],
+    // Plus pays its own way and never draws the sponsor pool.
+    if (!deps.provider) {
+      return json(
+        {
+          error: "provider_not_configured",
+          mode: "paid",
+          tier: "plus",
+          message: "No paid provider route is configured yet. Nothing was spent.",
+          fallback: ["byok"],
+        },
+        501,
+      );
+    }
+    const result = await deps.provider.complete({
+      sessionId: parsed.sessionId,
+      route: pinnedRoute,
+      mode: "paid",
+      messages: parsed.messages,
+      maxCostUsdMicros: parsed.maxCostUsdMicros,
+    });
+    return json({
+      status: "ok",
+      mode: "paid",
+      tier: "plus",
+      session_id: parsed.sessionId,
+      route: pinnedRoute,
+      model: result.model,
+      provider: result.provider,
+      cost_usd_micros: result.costUsdMicros,
+      usage: {
+        input_tokens: result.inputTokens,
+        output_tokens: result.outputTokens,
+        cached_tokens: result.cachedTokens,
       },
-      501,
-    );
+      completion: { role: "assistant", content: result.text },
+    });
   }
 
   const pool = await deps.loadPool();
@@ -223,22 +326,66 @@ export async function handleCompletions(
     );
   }
 
-  // Admitted by the pool, but no paid provider route exists yet.
-  // Settle at $0 so the reservation is released and nothing is spent.
-  if (decision.reservationId) {
-    await deps.budget.settle(decision.reservationId, 0);
+  if (!deps.provider) {
+    // Admitted by the pool, but no paid provider route configured.
+    // Settle at $0 so the reservation is released, nothing spent.
+    if (decision.reservationId) {
+      await deps.budget.settle(decision.reservationId, 0);
+    }
+    return json(
+      {
+        error: "provider_not_configured",
+        mode: "paid",
+        message:
+          "Your request fits today's sponsor-funded pool, but no paid provider route is configured yet. Nothing was spent.",
+        daily_paid_pool_usd_micros: pool.poolUsdMicros,
+        fallback: ["promo", "byok"],
+      },
+      501,
+    );
   }
-  return json(
-    {
-      error: "provider_not_configured",
+  let actual = 0;
+  try {
+    const result = await deps.provider.complete({
+      sessionId: parsed.sessionId,
+      route: pinnedRoute,
       mode: "paid",
-      message:
-        "Your request fits today's sponsor-funded pool, but no paid provider route is configured yet. Nothing was spent.",
+      messages: parsed.messages,
+      maxCostUsdMicros: parsed.maxCostUsdMicros,
+    });
+    // Never settle above the reservation (zero overshoot, ADR-0008).
+    actual = Math.min(
+      Math.max(0, Math.floor(result.costUsdMicros)),
+      parsed.maxCostUsdMicros,
+    );
+    if (decision.reservationId) {
+      await deps.budget.settle(decision.reservationId, actual);
+    }
+    return json({
+      status: "ok",
+      mode: "paid",
+      session_id: parsed.sessionId,
+      route: pinnedRoute,
+      model: result.model,
+      provider: result.provider,
+      cost_usd_micros: actual,
       daily_paid_pool_usd_micros: pool.poolUsdMicros,
-      fallback: ["promo", "byok"],
-    },
-    501,
-  );
+      usage: {
+        input_tokens: result.inputTokens,
+        output_tokens: result.outputTokens,
+        cached_tokens: result.cachedTokens,
+      },
+      completion: { role: "assistant", content: result.text },
+    });
+  } catch {
+    if (decision.reservationId) {
+      await deps.budget.settle(decision.reservationId, 0);
+    }
+    return json(
+      { error: "provider_error", message: "Provider failed; nothing was spent.", fallback: ["promo", "byok"] },
+      502,
+    );
+  }
 }
 
 export async function handleUsage(

@@ -16,10 +16,11 @@
 // - the GitHub access token is used once to read /user and is never
 //   stored, returned, or logged. Secrets arrive via env only.
 //
-// Honest limits: refresh JWTs are stateless (no revocation store yet),
-// so a leaked refresh token works until expiry; rotation issues a new
-// pair but cannot invalidate the old one. Add a hashed-token table
-// before external users.
+// Refresh revocation (migration 0007): refresh JWTs carry a jti;
+// only its SHA-256 hash is stored. Rotation revokes the old jti, so
+// replaying a rotated/leaked refresh token fails. When no store is
+// wired (unit tests) refresh stays stateless — index.ts always
+// wires the D1 store, and a store error fails closed.
 
 import type { KillSwitchConfig } from "../kill-switch.ts";
 
@@ -36,6 +37,25 @@ export interface SessionClaims {
   typ: "session" | "refresh";
   iat: number;
   exp: number;
+  /** Refresh-token id (refresh typ only); hash stored, never raw. */
+  jti?: string;
+}
+
+export interface RefreshStore {
+  record(jtiHash: string, userId: string, expiresAt: number): Promise<void>;
+  /** True only if present, unrevoked, unexpired. */
+  isActive(jtiHash: string, nowSeconds: number): Promise<boolean>;
+  revoke(jtiHash: string): Promise<void>;
+}
+
+export async function hashJti(jti: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(jti),
+  );
+  return [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 export interface StoredUser {
@@ -66,6 +86,9 @@ export interface AuthDeps {
   /** Seconds since epoch. */
   nowSeconds(): number;
   newUserId(): string;
+  /** Refresh revocation store; wired in index.ts (migration 0007). */
+  refreshStore?: RefreshStore;
+  newJti?: () => string;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -176,6 +199,7 @@ export async function verifyJwt(
     typ: expectedTyp,
     iat: c.iat,
     exp: c.exp,
+    ...(typeof c.jti === "string" && c.jti.length > 0 ? { jti: c.jti } : {}),
   };
 }
 
@@ -295,9 +319,21 @@ async function issueSession(
 ): Promise<Response> {
   const now = deps.nowSeconds();
   const secret = deps.jwtSecret as string;
+  const jti = (deps.newJti ?? (() => crypto.randomUUID()))();
+  if (deps.refreshStore) {
+    try {
+      await deps.refreshStore.record(
+        await hashJti(jti),
+        user.id,
+        now + REFRESH_TTL_SECONDS,
+      );
+    } catch {
+      return json({ error: "auth_unavailable" }, 503);
+    }
+  }
   const [sessionToken, refreshToken] = await Promise.all([
     signJwt(secret, { sub: user.id, tier: user.tier, typ: "session" }, now, SESSION_TTL_SECONDS),
-    signJwt(secret, { sub: user.id, tier: user.tier, typ: "refresh" }, now, REFRESH_TTL_SECONDS),
+    signJwt(secret, { sub: user.id, tier: user.tier, typ: "refresh", jti }, now, REFRESH_TTL_SECONDS),
   ]);
   return json({
     session_token: sessionToken,
@@ -454,6 +490,22 @@ export async function handleRefresh(
   if (!claims || claims.tier === "banned") {
     return json({ error: "invalid_refresh_token" }, 401);
   }
+  if (deps.refreshStore) {
+    if (!claims.jti) {
+      return json({ error: "invalid_refresh_token" }, 401);
+    }
+    const jtiHash = await hashJti(claims.jti);
+    let active = false;
+    try {
+      active = await deps.refreshStore.isActive(jtiHash, deps.nowSeconds());
+      if (active) await deps.refreshStore.revoke(jtiHash);
+    } catch {
+      return json({ error: "auth_unavailable" }, 503);
+    }
+    if (!active) {
+      return json({ error: "invalid_refresh_token" }, 401);
+    }
+  }
   return issueSession(deps, { id: claims.sub, tier: claims.tier });
 }
 
@@ -529,6 +581,37 @@ export function createD1UserStore(db: D1Database): UserStore {
         .first<{ id: string; tier: string }>();
       if (!row) throw new Error("user upsert returned no row");
       return { id: row.id, tier: row.tier as Tier };
+    },
+  };
+}
+
+/** D1 refresh revocation store (migration 0007_refresh_tokens.sql). */
+export function createD1RefreshStore(db: D1Database): RefreshStore {
+  return {
+    async record(jtiHash, userId, expiresAt) {
+      await db
+        .prepare(
+          "INSERT INTO refresh_tokens (jti_hash, user_id, expires_at, revoked_at) VALUES (?, ?, ?, NULL)",
+        )
+        .bind(jtiHash, userId, expiresAt)
+        .run();
+    },
+    async isActive(jtiHash, nowSeconds) {
+      const row = await db
+        .prepare(
+          "SELECT jti_hash FROM refresh_tokens WHERE jti_hash = ? AND revoked_at IS NULL AND expires_at > ?",
+        )
+        .bind(jtiHash, nowSeconds)
+        .first<{ jti_hash: string }>();
+      return row !== null;
+    },
+    async revoke(jtiHash) {
+      await db
+        .prepare(
+          "UPDATE refresh_tokens SET revoked_at = ? WHERE jti_hash = ? AND revoked_at IS NULL",
+        )
+        .bind(Math.floor(Date.now() / 1000), jtiHash)
+        .run();
     },
   };
 }
