@@ -18,7 +18,8 @@ interface Json {
   message?: string;
   fallback?: string[];
   daily_paid_pool_usd_micros?: number;
-  your_share_usd_micros?: number;
+  your_share_usd_micros?: number | null;
+  active_free_users?: number | null;
   yesterday_revenue_usd_micros?: number;
   paid_providers?: string[];
   last_request_cost_usd_micros?: number | null;
@@ -133,7 +134,7 @@ test("malformed / OpenAI-shaped bodies are rejected", async () => {
   }
 });
 
-test("usage shows pool, share, yesterday revenue, providers", async () => {
+test("usage share from server count only; client cannot inflate", async () => {
   const pool: DailyPaidPool = {
     ...EMPTY_POOL,
     day: TODAY,
@@ -143,7 +144,10 @@ test("usage shows pool, share, yesterday revenue, providers", async () => {
   };
   const res = await handleUsage(
     new Request("https://busker.test/v1/usage?active_free_users=4"),
-    deps({ loadPool: async () => pool }),
+    deps({
+      loadPool: async () => pool,
+      loadActiveFreeUsers: async () => 4,
+    }),
   );
   assert.equal(res.status, 200);
   const body = (await res.json()) as Json;
@@ -162,4 +166,17 @@ test("house ad is static, labelled Ad, advertiser Busker", async () => {
   assert.equal(body.ad.label, "Ad");
   assert.equal(body.ad.advertiser, "Busker");
   assert.ok(body.ad.headline.length > 0 && body.ad.headline.length <= 160);
+});
+
+test("usage ignores client active_free_users when no server count", async () => {
+  const pool: DailyPaidPool = { ...EMPTY_POOL, day: TODAY, poolUsdMicros: 1_000_000 };
+  for (const q of ["1", "4", "999999"]) {
+    const res = await handleUsage(
+      new Request(`https://busker.test/v1/usage?active_free_users=${q}`),
+      deps({ loadPool: async () => pool }),
+    );
+    const body = (await res.json()) as Json;
+    assert.equal(body.active_free_users, null);
+    assert.equal(body.your_share_usd_micros, null);
+  }
 });

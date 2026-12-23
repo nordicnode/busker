@@ -7,11 +7,15 @@
 
 - `busker --version` / `--help`
 - `busker doctor` — BYOK key presence by env-var name only (values
-  never printed/logged), launch allowlist OpenAI paid / Google paid /
-  OpenRouter pinned (legal re-verify 2026-12-23; Anthropic, DeepSeek,
-  Fireworks and unpaid routes excluded at launch), Godot detection
-- `busker godot` — Godot launch-wedge pack status (B-035 seed in
-  `cli/godot/pack.md`)
+  never printed/logged). Direct user-key providers include Anthropic
+  and DeepSeek (terms risk is Busker reselling access, not a user
+  plugging their own key straight to the provider; legal re-check
+  pending 2026-12-23), plus OpenAI paid / Google paid / OpenRouter
+  pinned. Fireworks/unpaid Busker-routed routes remain excluded.
+- `busker godot` — Godot launch-wedge pack status (B-035 in
+  `cli/godot/pack.md`), with one real task proven end to end:
+  `cli/godot/sample-save/` "add a save system" passes
+  `godot --headless --path cli/godot/sample-save --script tests/test_save_system.gd`
 
 Run it: `node cli/bin/busker.js --version` (or `npm link` in `cli/`).
 Tests: `npm test --workspace cli`.

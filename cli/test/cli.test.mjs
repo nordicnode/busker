@@ -27,7 +27,7 @@ test("doctor reports key presence by name only, never the value", () => {
 
 test("byokStatus covers the launch allowlist only", () => {
   const ids = byokStatus({}).map((p) => p.id);
-  assert.deepEqual(ids, ["openai", "google", "openrouter"]);
+  assert.deepEqual(ids, ["anthropic", "deepseek", "openai", "google", "openrouter"]);
 });
 
 test("godot detection reads project.godot name", () => {

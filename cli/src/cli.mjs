@@ -5,17 +5,20 @@
 // the launch wedge exists as code, not docs, while the fork import is
 // done properly. See cli/README.md for the exact next fork step.
 //
-// BYOK rules (plan B-033, legal allowlist 2026-12-23): direct
-// CLI-to-provider only, no pooling, key never printed/logged/sent to
-// Busker. Launch allowlist: OpenAI paid, Google paid, OpenRouter
-// pinned. Anthropic/DeepSeek/Fireworks/unpaid routes excluded at
-// launch pending terms.
+// BYOK rules (plan B-033): direct CLI-to-provider only, no pooling,
+// key never printed/logged/sent to Busker. Anthropic + DeepSeek are
+// included for direct user-key use: terms risk is Busker reselling
+// access, not a user plugging their own key straight to the provider
+// (as plain OpenCode allows). Legal re-check pending (2026-12-23);
+// Fireworks/unpaid Busker-routed routes remain excluded.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const VERSION = "0.1.0";
 
 export const BYOK_PROVIDERS = [
+  { id: "anthropic", env: "ANTHROPIC_API_KEY", label: "Anthropic (direct user key)" },
+  { id: "deepseek", env: "DEEPSEEK_API_KEY", label: "DeepSeek (direct user key)" },
   { id: "openai", env: "OPENAI_API_KEY", label: "OpenAI (paid)" },
   { id: "google", env: "GOOGLE_API_KEY", label: "Google (paid)" },
   { id: "openrouter", env: "OPENROUTER_API_KEY", label: "OpenRouter (pinned routes)" },
