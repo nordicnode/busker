@@ -18,4 +18,20 @@ export interface Env {
   GITHUB_OAUTH_CLIENT_ID?: string;
   /** Session JWT HMAC secret, set via `wrangler secret put`. */
   SESSION_JWT_SECRET?: string;
+  /** Abuse limits (src/abuse/rate-limit.ts): HAL-SET, no defaults.
+   * Missing/invalid => params_unset, admission denies everything. */
+  ABUSE_DEVICE_REQ_PER_MIN?: string;
+  ABUSE_ACCOUNT_REQ_PER_MIN?: string;
+  ABUSE_NETWORK_LAYER_ENABLED?: string;
+  ABUSE_NETWORK_REQ_PER_MIN?: string;
+  ABUSE_DEVICE_CONCURRENCY?: string;
+  ABUSE_ACCOUNT_CONCURRENCY?: string;
+  ABUSE_ACCOUNT_DAILY_COST_MICROS?: string;
+  ABUSE_COHORT_PROBATIONARY_DAILY_MICROS?: string;
+  ABUSE_COHORT_ESTABLISHED_DAILY_MICROS?: string;
+  ABUSE_COHORT_RESTRICTED_DAILY_MICROS?: string;
+  ABUSE_TIGHTEN_BPS_THROTTLED?: string;
+  ABUSE_TIGHTEN_BPS_DEGRADED?: string;
+  ABUSE_WATCH_BPS?: string;
+  ABUSE_LEASE_TTL_MS?: string;
 }
