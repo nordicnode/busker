@@ -77,6 +77,14 @@
 // format characters (soft hyphen, zero-width space, LRM/RLM,
 // word joiner, BOM) are unsafe in echoed text, matching the ADS
 // bidi-parity set; ZWJ/ZWNJ stay allowed for real scripts.
+// PASS 307 selective hardening (Space 54 files PASS 307 tar
+// da729e42 vs de2c0f5, repo-native): promo-shaped means a real
+// "promo" segment, not any id containing the substring —
+// "vendor/promotional-1" is a paid model and must never enter
+// the $0 allowlist by config, nor be refused on the paid route.
+// Invisible tag/format characters (Unicode tags, interlinear
+// annotation, invisible operators) are unsafe echoed text too:
+// they can hide instructions in a terminal or log.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -99,7 +107,41 @@ export interface ProviderResult {
 }
 
 export interface ProviderPort {
+  /**
+   * Zero-loss contract (settle policy, ADR-0007): once complete() is
+   * called the paid route assumes the request MAY have reached the
+   * provider and been billed. Any throw, timeout or junk result is
+   * then settled at the FULL reservation (cost_source
+   * reserved_unknown). The only way to get a $0 settle is to throw
+   * a ProviderNotDispatchedError, and an adapter may throw it ONLY
+   * when it provably sent nothing (it failed validation/serialisation
+   * before opening any connection).
+   */
   complete(request: ProviderRequest): Promise<ProviderResult>;
+}
+
+const NOT_DISPATCHED = Symbol.for("busker.provider.not_dispatched");
+
+/** Thrown by a provider adapter only when the request provably never
+ * left Busker (pre-send validation). See ProviderPort. */
+export class ProviderNotDispatchedError extends Error {
+  readonly [NOT_DISPATCHED] = true;
+  constructor(message = "provider request not dispatched") {
+    super(message);
+    this.name = "ProviderNotDispatchedError";
+  }
+}
+
+/** True only for a real ProviderNotDispatchedError (instance AND own
+ * brand). Anything else thrown after dispatch is unknown cost. */
+export function isProviderNotDispatched(err: unknown): boolean {
+  try {
+    return err instanceof ProviderNotDispatchedError &&
+      Object.prototype.hasOwnProperty.call(err, NOT_DISPATCHED) &&
+      (err as unknown as Record<symbol, unknown>)[NOT_DISPATCHED] === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -119,13 +161,19 @@ export function hasUnsafeControls(text: string): boolean {
       (code >= 127 && code <= 159) ||
       code === 0x061c ||
       code === 0x00ad ||
+      code === 0x034f ||
+      code === 0x180e ||
       code === 0x200b ||
       code === 0x200e ||
       code === 0x200f ||
       code === 0x2060 ||
       code === 0xfeff ||
       (code >= 0x202a && code <= 0x202e) ||
-      (code >= 0x2066 && code <= 0x2069) ||
+      (code >= 0x2061 && code <= 0x2064) ||
+      (code >= 0x2066 && code <= 0x206f) ||
+      (code >= 0xfff9 && code <= 0xfffb) ||
+      code === 0xe0001 ||
+      (code >= 0xe0020 && code <= 0xe007f) ||
       (code >= 0xd800 && code <= 0xdfff)
     );
   });
@@ -152,7 +200,10 @@ export function isSaneProviderId(v: unknown, max = 256): v is string {
  * logging/training, with no badge ever shown.
  */
 export function isPromoShapedModel(model: string): boolean {
-  return model.endsWith(":free") || model.includes("/promo");
+  // Segment-boundary match: "acme/promo/model" and "x/promo-y"
+  // are promo-shaped; "vendor/promotional-1" merely contains
+  // the substring and is an ordinary paid model.
+  return model.endsWith(":free") || /\/promo($|[-/])/.test(model);
 }
 
 /**
@@ -285,7 +336,8 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
           throw new Error("invalid provider request");
         }
       } catch {
-        throw new Error("invalid provider request");
+        // The mock validates before "sending": nothing left Busker.
+        throw new ProviderNotDispatchedError("invalid provider request");
       }
       const inputTokens = Math.max(
         1,
@@ -335,7 +387,7 @@ export function parsePromoConfig(raw: string | undefined): PromoConfig {
             s.length >= 3 &&
             s.includes("/") &&
             isSaneProviderId(s) &&
-            (s.endsWith(":free") || s.includes("/promo")),
+            isPromoShapedModel(s),
         ),
     ),
   ];
@@ -372,7 +424,7 @@ export function isPromoModel(config: PromoConfig, model: string): boolean {
           m.length >= 3 &&
           m.includes("/") &&
           isSaneProviderId(m) &&
-          (m.endsWith(":free") || m.includes("/promo")),
+          isPromoShapedModel(m),
       ) &&
       isSaneProviderId(model) &&
       models.includes(model)
