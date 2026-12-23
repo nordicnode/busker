@@ -9,7 +9,13 @@
 // (name, version, licence as stated, source) and lists blockers —
 // UNKNOWN licences and "SEE LICENSE ..." rows whose terms have not
 // been extracted — at the top. Rows that do carry noticeText (and
-// copyright) have it included verbatim.
+// copyright) have it included, with control/escape characters
+// stripped and markdown headings defanged so a hostile or corrupt
+// inventory row cannot forge sections (e.g. a fake empty Blockers
+// list) in the generated file. Hardened 2026-12-23 selective
+// landing of nordicnode008@gmail.com's notices module (reported
+// 11,528 B sha256 f27b79cc..., ok23; exact paste not received
+// HAL-side, rules implemented repo-natively, not verbatim).
 //
 // This is an inventory, not licence texts and not legal clearance.
 // Ship stays NO-GO while blockers exist; --strict exits 1 then.
@@ -33,19 +39,61 @@ export const DEFAULT_OUTPUT = join(cliDir, "THIRD_PARTY_NOTICES.md");
 // disposition, only shipped rows are noticed; SBOM rows state none,
 // so every inventoried package is listed.
 export function shippedRows(inv) {
-  const rows = Array.isArray(inv) ? inv : (inv.packages ?? inv.rows ?? []);
+  const rows = Array.isArray(inv)
+    ? inv
+    : inv && typeof inv === "object"
+      ? (inv.packages ?? inv.rows ?? [])
+      : [];
+  if (!Array.isArray(rows)) return [];
   return rows.filter(
     (r) =>
       r &&
+      typeof r === "object" &&
       (r.disposition === undefined && r.shipped === undefined
         ? true
         : r.disposition === "shipped" || r.shipped === true),
   );
 }
 
+// Single-line fields (name, version, licence, source, copyright):
+// strings only, control/escape characters stripped, whitespace
+// collapsed so no field can break out of its line or forge a
+// heading, length capped.
+export function singleLine(value, cap = 300) {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, cap);
+}
+
+// Multi-line notice text: keep the words, strip control/escape
+// characters, defang markdown headings, cap the size.
+export function noticeBody(value, cap = 20000) {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+    .replace(/^(\s*)#/gm, "$1\\#")
+    .slice(0, cap)
+    .trim();
+}
+
 export function licenceOf(row) {
-  const licence = row.licence ?? row.concludedSpdx ?? null;
-  return typeof licence === "string" && licence.trim() ? licence.trim() : null;
+  if (!row || typeof row !== "object") return null;
+  const licence = singleLine(row.licence ?? row.concludedSpdx ?? "", 200);
+  return licence ? licence : null;
+}
+
+function labelOf(row) {
+  const name = singleLine(row.name) || "(unnamed package)";
+  const version = singleLine(
+    typeof row.version === "number" && Number.isFinite(row.version)
+      ? String(row.version)
+      : row.version,
+    100,
+  );
+  return version ? `${name} ${version}` : name;
 }
 
 export function isBlocker(row) {
@@ -76,15 +124,18 @@ export function renderNotices(inv) {
   if (blockers.length > 0) {
     out += "\n## Blockers\n";
     for (const r of blockers) {
-      out += `- ${r.name} ${r.version ?? ""} — ${licenceOf(r) ?? "UNKNOWN"}\n`;
+      out += `- ${labelOf(r)} — ${licenceOf(r) ?? "UNKNOWN"}\n`;
     }
   }
   out += "\n## Packages\n";
   for (const r of rows) {
-    out += `\n### ${r.name} ${r.version ?? ""} — ${licenceOf(r) ?? "UNKNOWN"}\n`;
-    if (r.licenceSource) out += `Source: ${r.licenceSource}\n`;
-    if (r.copyright) out += `${r.copyright}\n`;
-    if (r.noticeText) out += `\n${r.noticeText}\n`;
+    out += `\n### ${labelOf(r)} — ${licenceOf(r) ?? "UNKNOWN"}\n`;
+    const source = singleLine(r.licenceSource, 500);
+    if (source) out += `Source: ${source}\n`;
+    const copyright = singleLine(r.copyright, 500);
+    if (copyright) out += `${copyright}\n`;
+    const body = noticeBody(r.noticeText);
+    if (body) out += `\n${body}\n`;
   }
   return { text: out, count: rows.length, blockers: blockers.length };
 }

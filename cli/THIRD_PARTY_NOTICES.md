@@ -776,7 +776,7 @@ Source: registry.npmjs.org @opencode/pty-win32-x64@0.6.1
 ### @opencode/schema 2.6.7 — MIT
 Source: upstream/packages/schema/package.json
 
-### @opencode/script  — MIT
+### @opencode/script — MIT
 Source: upstream/packages/script/package.json
 
 ### @opencode/sdk 2.6.7 — MIT

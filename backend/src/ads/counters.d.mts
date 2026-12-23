@@ -28,8 +28,38 @@ export interface D1HouseCounters {
     Array<{ creativeId: string } & HouseCounters>
   >;
   servableCreatives(): Promise<Array<Record<string, unknown>>>;
+  schemaInfo(): Promise<{
+    schemaVersion: number | null;
+    houseDailyViewableCap: number | null;
+    multiIsolateReady: boolean;
+  }>;
 }
 export declare function createD1HouseCounters(
   db: D1Database,
   options?: { creatives?: unknown[] },
 ): D1HouseCounters;
+export declare function d1Session(
+  db: D1Database,
+  constraint?: string,
+): D1Database;
+export declare function isD1HouseCounters(value: unknown): boolean;
+export declare function isD1ReceiptRedemptions(value: unknown): boolean;
+export interface D1ReceiptRedemptions {
+  recordRedemption(input?: Record<string, unknown>): Promise<{
+    status: number;
+    counted: boolean;
+    duplicate?: boolean;
+    value: number;
+    credit: number;
+    errors?: string[];
+    counters?: { viewable: number; clicked: number };
+  }>;
+  counters(bucket: {
+    bucketHash: string;
+    localDate: string;
+  }): Promise<{ viewable: number; clicked: number }>;
+}
+export declare function createD1ReceiptRedemptions(
+  db: D1Database,
+  options?: { creatives?: unknown[] },
+): D1ReceiptRedemptions;

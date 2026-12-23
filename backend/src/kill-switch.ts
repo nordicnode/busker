@@ -21,6 +21,12 @@
 // calls exist yet); evaluateCapacity is the decision the pipeline will
 // call, and /v1/config already reads the live switch.
 //
+// PASS 266 selective hardening (Space 52 files PASS 266 tar
+// b127a497 vs 31fcc91, repo-native, not verbatim): junk bootstrap
+// route vars fail closed instead of silently enabling routes,
+// evaluateCapacity requires a strict-boolean has(), and the KV
+// size snapshot is byte-identical to runtime-config.ts so the
+// two parsers cannot disagree at the 16 KiB boundary.
 // PASS 260 selective hardening (nordicnode0012@gmail.com Space 52
 // files PASS 260 tar b67e8386 vs ba8a9a2; Space publishes no
 // read/download actions, so repo-native port, not verbatim): a
@@ -52,8 +58,15 @@ export function parseKillSwitchConfig(vars: {
     return { paused: true, signupsEnabled: false, disabledRoutes: new Set() };
   }
   const routes = new Set<string>();
-  if (typeof routesRaw === "string" && routesRaw.length <= 16_384) {
-    for (const part of routesRaw.split(",")) {
+  if (routesRaw !== undefined) {
+    // A present-but-junk route var is an operator disable that
+    // cannot be read: fail closed, never silently enable routes.
+    if (typeof routesRaw !== "string" || routesRaw.length > 16_384) {
+      return FAIL_CLOSED;
+    }
+    const parts = routesRaw.split(",");
+    if (parts.length > 128) return FAIL_CLOSED;
+    for (const part of parts) {
       const route = part.trim();
       if (
         route.length >= 1 &&
@@ -61,7 +74,6 @@ export function parseKillSwitchConfig(vars: {
         ![...route].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127)
       ) {
         routes.add(route);
-        if (routes.size >= 128) break;
       }
     }
   }
@@ -140,7 +152,8 @@ function parseKillSwitchOverrideInner(
   try {
     bytes = new TextEncoder().encode(
       JSON.stringify({
-        pausedValue, signupsValue, poolValue, adsValue, cap,
+        paused: pausedValue, signups: signupsValue, poolFlag: poolValue,
+        adsFlag: adsValue, capValue: cap,
         disabledValue, legacyRoutesValue,
       }),
     ).length;
@@ -277,10 +290,13 @@ export function evaluateCapacity(
   ) {
     return { allowed: false, reason: "capacity_unknown" };
   }
-  let routeDisabled: boolean;
+  let routeDisabled: unknown;
   try {
     routeDisabled = (disabledRoutes as Set<string>).has(route);
   } catch {
+    return { allowed: false, reason: "capacity_unknown" };
+  }
+  if (typeof routeDisabled !== "boolean") {
     return { allowed: false, reason: "capacity_unknown" };
   }
   if (routeDisabled) {
