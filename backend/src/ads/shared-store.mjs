@@ -91,7 +91,11 @@ const unavailable = () => ({
 // Create the one shared store. `counters` is the D1 adapter from
 // createD1HouseCounters(db); omit it for the in-memory backend.
 // A malformed counters backend throws at wiring time (host bug,
-// loud) rather than degrading to per-request counting.
+// loud) rather than degrading to per-request counting. The D1
+// schema fixes the cap at 6 in its trigger/CHECK, so a lower cap
+// config with a D1 backend also throws (Space107): a descriptor
+// claiming cap 3 while the database counts to 6 would be a silent
+// lie, and a pre-read check here would race across isolates.
 export function createSharedHouseStore({
   cap = DAILY_VIEWABLE_CAP,
   creatives = PLACEHOLDER_HOUSE_CREATIVES,
@@ -110,6 +114,11 @@ export function createSharedHouseStore({
       throw new TypeError(
         "createSharedHouseStore counters backend invalid: " +
         "pass createD1HouseCounters(db) or omit for memory");
+    if (storeCap !== DAILY_VIEWABLE_CAP)
+      throw new TypeError(
+        "createSharedHouseStore cap with D1 backend must be " +
+        `${DAILY_VIEWABLE_CAP} (schema trigger/CHECK); ` +
+        "a lower cap is memory-backend only");
     backend = "d1";
   } else {
     endpoint = createImpressionEndpoint({
