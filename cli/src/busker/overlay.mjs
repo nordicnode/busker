@@ -15,21 +15,31 @@
 // placeholder/.example destination renders nothing — no destination
 // is ever invented client-side.
 import { readFileSync } from "node:fs";
+import {
+  buildAdRequestQuery,
+  resolveBuskerConfig,
+  validateAdCreative,
+  validateApiBase,
+} from "./env-config-ad.mjs";
 
 export const HOUSE_AD_DAILY_CAP = 6;
 export const HOUSE_AD_FIRST_TURNS_SUPPRESSED = 3;
 export const HOUSE_AD_LABEL = "Sponsored";
 const ELIGIBLE_TIERS = new Set(["free", "guest"]);
 
-const truthy = (v) => ["1", "true", "yes"].includes(String(v ?? "").trim().toLowerCase());
 
 // Session token by reference only: BUSKER_SESSION_TOKEN, else the
 // file named by BUSKER_SESSION_TOKEN_FILE. Returns null when unset
 // or unreadable. Callers must never print the return value.
 export function resolveSessionToken(env = process.env, readFile = readFileSync) {
-  const direct = env.BUSKER_SESSION_TOKEN;
+  let direct, file;
+  try {
+    direct = env.BUSKER_SESSION_TOKEN;
+    file = env.BUSKER_SESSION_TOKEN_FILE;
+  } catch {
+    return null;
+  }
   if (typeof direct === "string" && direct.trim()) return direct.trim();
-  const file = env.BUSKER_SESSION_TOKEN_FILE;
   if (typeof file === "string" && file.trim()) {
     try {
       const token = readFile(file.trim(), "utf8").trim();
@@ -45,17 +55,13 @@ export function resolveSessionToken(env = process.env, readFile = readFileSync) 
 // http for local/mock backends. Null when unset/invalid: fail closed,
 // never guess a destination.
 export function resolveApiBase(env = process.env) {
-  const raw = env.BUSKER_API_URL;
-  if (typeof raw !== "string" || !raw.trim()) return null;
-  let url;
+  // Strict gate in env-config-ad.mjs: https or loopback http, no
+  // userinfo/query/fragment.
   try {
-    url = new URL(raw.trim());
+    return validateApiBase(env.BUSKER_API_URL);
   } catch {
     return null;
   }
-  const loopback = ["localhost", "127.0.0.1", "::1"].includes(url.hostname);
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) return null;
-  return url.origin + url.pathname.replace(/\/$/, "");
 }
 
 async function getJson(path, { env, fetchFn, readFile }) {
@@ -159,34 +165,28 @@ const FORMAT_CONTROLS = new Set([
   0x00ad, 0x061c, 0x200b, 0x200e, 0x200f, 0x2060, 0xfeff,
 ]);
 const hasFormatControls = (v) =>
-  [...v].some((ch) => {
+  typeof v === "string" && [...v].some((ch) => {
     const cp = ch.codePointAt(0);
     return (cp >= 127 && cp <= 159) || FORMAT_CONTROLS.has(cp) ||
       (cp >= 0x202a && cp <= 0x202e) ||
       (cp >= 0x2066 && cp <= 0x2069);
   });
 
-const cleanText = (v, max) =>
-  typeof v === "string" && !hasFormatControls(v)
-    ? v.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max)
-    : "";
-
 // A creative is renderable only with a real https destination.
-// Placeholder/.example destinations serve nothing, ever.
+// Placeholder/reserved destinations, userinfo, mimicry text and
+// bidi controls serve nothing, ever (env-config-ad.mjs). Format
+// controls in headline/advertiser reject the whole creative
+// (Space134), stricter than env-config-ad's strip-to-space.
 export function renderableHouseAd(ad) {
-  if (!ad || typeof ad !== "object" || ad.type !== "house") return null;
-  const headline = cleanText(ad.headline, 80);
-  const advertiser = cleanText(ad.advertiser, 40);
-  if (!headline || !advertiser) return null;
-  let dest;
   try {
-    dest = new URL(ad.destinationUrl);
+    if (ad && typeof ad === "object" &&
+        (hasFormatControls(ad.headline) || hasFormatControls(ad.advertiser))) {
+      return null;
+    }
   } catch {
     return null;
   }
-  if (dest.protocol !== "https:") return null;
-  if (dest.hostname === "example" || dest.hostname.endsWith(".example")) return null;
-  return { headline, advertiser, destinationUrl: dest.href, displayDomain: dest.hostname };
+  return validateAdCreative(ad);
 }
 
 // Labelled Sponsored line with an OSC8 hyperlink (plain fallback
@@ -211,21 +211,25 @@ export async function fetchHouseAdLine({
   tier,
   turnCount = 0,
   viewableToday = 0,
+  tags,
   link = true,
 } = {}) {
+  // Strict switches: junk ads flag stays off, junk kill-switch
+  // value pauses (fail closed, env-config-ad.mjs).
+  const config = resolveBuskerConfig(env);
   const { eligible } = houseAdEligibility({
-    enabled: truthy(env.BUSKER_HOUSE_ADS_ENABLED),
-    killSwitch: truthy(env.BUSKER_KILL_SWITCH),
+    enabled: config.houseAdsEnabled,
+    killSwitch: config.killSwitch,
     tier,
     turnCount,
     viewableToday,
   });
   if (!eligible) return null;
-  const q = new URLSearchParams({
-    plan: String(tier).toLowerCase(),
-    turn_count: String(turnCount),
-    viewable_today_house_total: String(viewableToday),
-  });
+  // Query carries only plan/counters plus coarse context tags
+  // re-validated through closed vocabularies — never prompt, code,
+  // paths, or identity.
+  const q = buildAdRequestQuery({ tier, turnCount, viewableToday, tags });
+  if (!q) return null;
   const { body, error } = await getJson(`/v1/ads/next?${q}`, { env, fetchFn, readFile });
   if (error || !body?.ad) return null;
   return renderHouseAd(body.ad, { link, env });
