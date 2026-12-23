@@ -3,8 +3,8 @@
 // busker-lab-deletion-queue-20261223-v1.py (11,843 B, sha256
 // fdb4bc3b…) + tests (5,825 B, 30085121…, 38 passed). Inert,
 // bookkeeping only, sends nothing: revoke drops queued, one deletion
-// request per (lab,scope,epoch) for sent, strict lifecycle, draft
-// 30d SLA, aggregate counts only. Labs never sponsors. Complements
+// request per (lab,scope,epoch) per revoke for not-yet-covered sent
+// batches, strict lifecycle, draft 30d SLA, aggregate counts only. Labs never sponsors. Complements
 // lab-consent.ts (consent/scrub), does not duplicate it.
 export class DeletionError extends Error {}
 export const SCOPES = ["session_traces", "tool_calls", "outcomes"] as const;
@@ -57,6 +57,11 @@ export class DeletionQueue {
   requests = new Map<string, DeletionRequest>();
   epochs = new Map<string, number>();
   revoked_epochs = new Set<string>(); // `${repo}\0${epoch}`
+  // Sent batches already covered by a deletion request. Coverage is
+  // per batch, not per (lab, scope, epoch): a batch sent after an
+  // earlier scoped revoke for the same key still needs its own
+  // deletion request.
+  #covered_batches = new Set<string>();
   #seq = 0;
   grant(repoRef: string): number {
     id("repo_ref", repoRef);
@@ -119,13 +124,10 @@ export class DeletionQueue {
     const dropped = mine.filter((b) => b.state === "queued");
     for (const b of dropped) b.dropped_day = day;
     const sent = mine.filter((b) => b.state === "sent");
-    const covered = new Set([...this.requests.values()]
-      .filter((r) => r.repo_ref === repoRef)
-      .map((r) => `${r.lab_ref}\0${r.scope}\0${r.epoch}`));
     const groups = new Map<string, Batch[]>();
     for (const b of sent) {
+      if (this.#covered_batches.has(b.batch_id)) continue;
       const key = `${b.lab_ref}\0${b.scope}\0${epoch}`;
-      if (covered.has(key)) continue;
       groups.set(key, [...(groups.get(key) ?? []), b]);
     }
     const newIds: string[] = [];
@@ -137,6 +139,7 @@ export class DeletionQueue {
         first.lab_ref, first.scope, epoch, group.length,
         group.reduce((s, b) => s + b.record_count, 0),
         day, day + DELETION_SLA_DAYS));
+      for (const b of group) this.#covered_batches.add(b.batch_id);
       newIds.push(requestId);
     }
     if (scopes === null) this.revoked_epochs.add(`${repoRef}\0${epoch}`);
