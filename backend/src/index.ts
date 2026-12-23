@@ -2,18 +2,19 @@ import type { Env } from "./env.ts";
 import { loadKillSwitchConfig } from "./kill-switch.ts";
 import { loadDailyPaidPool } from "./pool.ts";
 import {
-  handleAdsNext,
   handleCompletions,
   handleUsage,
   type BudgetPort,
   type RouteDeps,
 } from "./routes.ts";
+import { createAdsNextHandler } from "./ads/next.mjs";
 
 export { UserBudget } from "./budget/user-budget.ts";
 export { GlobalBudget } from "./budget/global-budget.ts";
 
 // Backend Worker. Wired: /health, /v1/config, /v1/usage,
-// /v1/ads/next (static house ad), and POST /v1/agent/completions
+// /v1/ads/next (house-only, disabled, placeholder serves nothing),
+// and POST /v1/agent/completions
 // enforcing the runtime kill-switch + daily paid pool reserve/settle
 // (src/routes.ts). No auth and no provider route yet, so admitted
 // paid/promo requests settle at $0 with provider_not_configured.
@@ -70,8 +71,26 @@ export default {
     if (request.method === "GET" && url.pathname === "/v1/usage") {
       return handleUsage(request, routeDeps(env));
     }
-    if (request.method === "GET" && url.pathname === "/v1/ads/next") {
-      return handleAdsNext();
+    if (url.pathname === "/v1/ads/next") {
+      // House-only ads (plan 8, B-021): disabled until HAL flips the
+      // flag on approved destinations/approver; placeholder creatives
+      // are pending/not_approved and serve nothing. Kill switch
+      // overrides. No session/counter context yet, so plan/turn/cap
+      // come from query only and can never enable ads or inject
+      // creatives. Ad is a separate JSON field, outside model output.
+      const killSwitch = await loadKillSwitchConfig(env);
+      const handler = createAdsNextHandler({
+        enabled: false,
+        killSwitch: killSwitch.paused,
+      });
+      const result = handler({
+        method: request.method,
+        query: Object.fromEntries(url.searchParams),
+      });
+      return new Response(JSON.stringify(result.body), {
+        status: result.status,
+        headers: result.headers,
+      });
     }
     return json({ error: "not_implemented", stub: true }, 501);
   },

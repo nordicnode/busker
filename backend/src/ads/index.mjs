@@ -1,0 +1,8 @@
+// Backend ads entry point (house-only launch). Drop this directory
+// into backend/src/ads/ and wire GET /v1/ads/next to
+// createAdsNextHandler; see ../../PATCH.md. Placeholder creatives are
+// pending/not_approved and serve nothing; no network anywhere here.
+export * from "./house.mjs";
+export * from "./next.mjs";
+export * from "./ad-command.mjs";
+export * from "./rotation-store.mjs";

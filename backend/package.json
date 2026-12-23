@@ -7,7 +7,7 @@
     "dev": "wrangler dev",
     "lint": "eslint src test",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts test/*.test.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20251201.0",
