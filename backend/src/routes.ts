@@ -112,6 +112,11 @@ import {
 //   the authenticated subject, so one user cannot pin another
 //   user's session id to a route or pollute its cache stats.
 
+// - PASS 296 selective hardening (Space PASS 296 tar 3ba64153 vs
+//   e1b3402, repo-native): the body stream decodes as fatal
+//   UTF-8 — invalid bytes refuse instead of silently mutating
+//   the prompt with replacement characters.
+
 export interface BudgetPort {
   reserve(input: {
     day: string;
@@ -659,7 +664,12 @@ async function readCompletionsJson(
         bytes.set(chunk, offset);
         offset += chunk.byteLength;
       }
-      return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) };
+      return {
+        ok: true,
+        value: JSON.parse(
+          new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+        ),
+      };
     }
     const text = await request.text();
     if (new TextEncoder().encode(text).length > COMPLETIONS_BODY_MAX_BYTES) {

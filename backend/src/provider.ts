@@ -59,6 +59,12 @@
 // request with a $0 ceiling, agreeing with routes.ts; session
 // route pins can be bound to an authenticated owner.
 
+// PASS 296 selective hardening (Space PASS 296 tar 3ba64153 vs
+// e1b3402, repo-native): result cost above the $100 ceiling
+// parseCompletionRequest admits can never be covered by a
+// reservation here and is garbled; the mock envelope refuses
+// the same ceiling, agreeing with routes.ts.
+
 export interface ProviderRequest {
   sessionId: string;
   route: string;
@@ -143,6 +149,7 @@ export function validateProviderResult(
   for (const n of [cost, cached, input, output]) {
     if (!Number.isSafeInteger(n) || (n as number) < 0) return null;
   }
+  if ((cost as number) > 100_000_000) return null;
   // Token figures beyond any request this backend admits
   // (<=1M chars in) are garbled, not usage to record/echo.
   if ((input as number) > 10_000_000 || (output as number) > 10_000_000) {
@@ -197,6 +204,7 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
           (mode !== "promo" && mode !== "paid") ||
           !Number.isSafeInteger(maxCost) ||
           (maxCost as number) < 0 ||
+          (maxCost as number) > 100_000_000 ||
           (mode === "promo" && maxCost !== 0) ||
           // Paid with a $0 ceiling is incoherent (routes.ts
           // refuses it at parse); promo naming a non-promo
