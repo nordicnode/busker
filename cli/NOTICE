@@ -1,0 +1,69 @@
+# Notices
+
+Busker is an independent fork of OpenCode. Busker is not affiliated with,
+sponsored by, or endorsed by Anomaly or OpenCode.
+
+Upstream: https://github.com/anomalyco/opencode
+Fork base: anomalyco/opencode commit
+`1b18877181a7c61336769ab1ee4e189403096872` (Busker PR #10, pruned import;
+if the tree's copyright line differs from below, the tree wins).
+
+OpenCode and its logo are trademarks of Anomaly. No trademark rights
+granted.
+
+## OpenCode (MIT License)
+
+MIT License
+
+Copyright (c) 2025 opencode
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+## Busker additions
+
+Busker additions: no licence terms stated. Licence/D1 decision pending
+Michael; no Busker licence granted by this notice. Do not ship a
+placeholder licence file by assumption.
+
+## Third-party components
+
+Third-party components: see THIRD_PARTY_NOTICES and in-CLI licences.
+Unknown exclude. Root MIT does not clear dependencies/assets: every
+shipped component needs its own licence/notice row; unknown = exclude.
+
+Recorded inventory (2026-12-23, census not clearance; ship NO-GO):
+`cli/SBOM.json` + `cli/SBOM-licences.json` (921 bun.lock entries,
+licence known 918/921, UNKNOWN 3 workspace packages
+`@opencode/httpapi-codegen`, `@opencode/latex`, `@opencode/merman`)
+and `cli/ASSETS.json` (1,345 assets, provenance unknown for every
+asset). SBOM flags for legal before distribution: no plain GPL/AGPL;
+LGPL `@img/sharp-libvips-*` 1.2.4, `@img/sharp-win32-*`/`@img/sharp-wasm32`
+0.34.5, `@opentui/core-*` 0.9.18; MPL-2.0 `lightningcss` + 11 platform
+packages 1.33.0; proprietary `@anthropic-ai/claude-agent-sdk` + 8
+platform packages 0.3.301 ("SEE LICENSE IN README.md/LICENSE.md", terms
+still to read); CC-BY `caniuse-lite`, `spdx-exceptions`. Figma skills
+are not MIT and are excluded from the artefact (PR #14/#15).
+
+Peer legal review hashes (nordicnode008@gmail.com, 2026-12-23):
+FORK-GATE complete, SBOM review
+`8cad112a7190f9bca2ae7c302780c441a5ab931606ea24cc0e0801b91da42769`,
+NOTICE attribution
+`10454f045a09ae9a25b6b6f05d63818387612ea5b3421e7374c1ea37f5c3b7cc`,
+egress
+`f3440c6f4c7093fc7ef1928a91b87e79bb5fda4eab887940fa95f37e21ff30ca`.
