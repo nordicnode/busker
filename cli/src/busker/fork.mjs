@@ -100,23 +100,64 @@ export function runFork(
     killGroup = defaultKillGroup,
     graceMs = 5000,
     proc = process,
+    heartbeatMs,
+    out = process.stdout,
+    err = process.stderr,
   } = {},
 ) {
   if (!forkInstalled()) return Promise.resolve(null);
+  // Startup heartbeat: fork boot is CPU-bound TS transpile/import and
+  // produces no output until the first model response. Warm mock runs
+  // measured 2026-12-23 took ~13s to first output at load ~6 on a
+  // 1.5-CPU VM, and a real Gemini Godot run sat silent ~14.5 minutes
+  // under contention before location boot (log 20:45:49 serve start,
+  // 21:00:12 boot) — indistinguishable from hung. For non-interactive
+  // `run`, pipe output through and report elapsed silence on stderr
+  // every heartbeatMs so a slow start is visible as slow, not dead.
+  // Interactive commands (mini) keep inherited stdio/TTY untouched.
+  // BUSKER_HEARTBEAT_MS=0 disables; default 15000.
+  const envHeartbeat = Number(env.BUSKER_HEARTBEAT_MS);
+  const heartbeat =
+    heartbeatMs ?? (Number.isFinite(envHeartbeat) && env.BUSKER_HEARTBEAT_MS !== undefined ? envHeartbeat : 15000);
+  const watchSilence = argv[0] === "run" && heartbeat > 0;
   return new Promise((resolve) => {
     const child = spawnFn("bun", [forkEntryPath(), ...argv], {
       cwd,
-      stdio: "inherit",
+      stdio: watchSilence ? ["inherit", "pipe", "pipe"] : "inherit",
       env: forkEnv(env),
       detached: process.platform !== "win32",
     });
     let forwarded = null;
     let graceTimer = null;
+    let heartbeatTimer = null;
     const handlers = new Map();
     const cleanup = () => {
       if (graceTimer) clearTimeout(graceTimer);
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
       for (const [signal, handler] of handlers) proc.removeListener(signal, handler);
     };
+    if (watchSilence) {
+      const started = Date.now();
+      let lastOutput = started;
+      const forward = (sink) => (chunk) => {
+        lastOutput = Date.now();
+        sink?.write?.(chunk);
+      };
+      child.stdout?.on("data", forward(out));
+      child.stderr?.on("data", forward(err));
+      heartbeatTimer = setInterval(() => {
+        const silentMs = Date.now() - lastOutput;
+        if (silentMs >= heartbeat) {
+          err?.write?.(
+            `busker: fork still starting/working — ${Math.round((Date.now() - started) / 1000)}s elapsed, ` +
+              `no output for ${Math.round(silentMs / 1000)}s. Boot is CPU-bound; ` +
+              `this is slow, not necessarily hung. Ctrl-C stops it.\n`,
+          );
+          lastOutput = Date.now();
+        }
+      }, heartbeat);
+      heartbeatTimer.unref?.();
+    }
     for (const signal of FORWARDED_SIGNALS) {
       const handler = () => {
         if (forwarded) {

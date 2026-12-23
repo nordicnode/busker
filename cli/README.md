@@ -132,6 +132,15 @@ Real Gemini BYOK test found 2 warts, fixed overlay-only in
   from a temp dir with `--model`), `busker doctor` reports prewarm
   status, and a successful fork run marks
   `$XDG_CACHE_HOME/busker/prewarmed` (default `~/.cache/busker/`).
+- Even warm, fork boot is CPU-bound TS transpile/import with no
+  output until the first model response: warm mock runs measured
+  2026-12-23 took ~13 s to first output at load ~6 on a 1.5-CPU VM
+  (fresh HOME ~15.6 s to first request), and a real Gemini Godot
+  run sat silent ~14.5 minutes under contention before location
+  boot. Non-interactive `busker run` therefore heartbeats on
+  stderr every 15 s of silence (elapsed + silent time;
+  `BUSKER_HEARTBEAT_MS=0` disables) so slow reads as slow, not
+  hung. Interactive `mini` keeps inherited stdio/TTY.
 
 ## Cache prefix-stability harness (B-018, 2026-12-23)
 
