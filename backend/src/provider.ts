@@ -71,6 +71,12 @@
 // parseCompletionRequest admits can never be covered by a
 // reservation here and is garbled; the mock envelope refuses
 // the same ceiling, agreeing with routes.ts.
+// PASS 302 selective hardening (Space PASS 302 tar af4e297e vs
+// 2b88fdb, repo-native): a promo-shaped model never runs on the
+// paid route (mock agrees with routes.ts parse), and invisible
+// format characters (soft hyphen, zero-width space, LRM/RLM,
+// word joiner, BOM) are unsafe in echoed text, matching the ADS
+// bidi-parity set; ZWJ/ZWNJ stay allowed for real scripts.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -99,8 +105,11 @@ export interface ProviderPort {
 /**
  * Text unsafe to echo to a terminal/log: C0 (except tab/newline/
  * CR), DEL, C1 controls (0x80-0x9f, incl. CSI 0x9b), bidi
- * override/isolate marks that can visually reorder a line, and
- * lone surrogates (garbled encoding that JSON/terminals mangle).
+ * override/isolate marks that can visually reorder a line, lone
+ * surrogates (garbled encoding that JSON/terminals mangle), and
+ * invisible format characters (soft hyphen, zero-width space,
+ * LRM/RLM, word joiner, BOM) that hide content in a terminal or
+ * log. ZWJ/ZWNJ are legitimate in real scripts and stay allowed.
  */
 export function hasUnsafeControls(text: string): boolean {
   return [...text].some((c) => {
@@ -109,6 +118,12 @@ export function hasUnsafeControls(text: string): boolean {
       (code < 32 && code !== 9 && code !== 10 && code !== 13) ||
       (code >= 127 && code <= 159) ||
       code === 0x061c ||
+      code === 0x00ad ||
+      code === 0x200b ||
+      code === 0x200e ||
+      code === 0x200f ||
+      code === 0x2060 ||
+      code === 0xfeff ||
       (code >= 0x202a && code <= 0x202e) ||
       (code >= 0x2066 && code <= 0x2069) ||
       (code >= 0xd800 && code <= 0xdfff)
@@ -127,6 +142,17 @@ export function isSaneProviderId(v: unknown, max = 256): v is string {
     !v.endsWith("/") &&
     !v.endsWith(":")
   );
+}
+
+/**
+ * Promo-shaped model id: $0 promo naming (":free" suffix or
+ * "/promo" segment). Such a model may only run on the promo
+ * route, with allowlist + badge + opt-in; naming one on the
+ * paid route would spend the pool on a model whose terms are
+ * logging/training, with no badge ever shown.
+ */
+export function isPromoShapedModel(model: string): boolean {
+  return model.endsWith(":free") || model.includes("/promo");
 }
 
 /**
@@ -220,8 +246,13 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
           // model must never run at $0 under a paid name.
           (mode === "paid" && maxCost === 0) ||
           (mode === "promo" && typeof reqModel === "string" &&
-            !(reqModel.endsWith(":free") ||
-              reqModel.includes("/promo"))) ||
+            !isPromoShapedModel(reqModel)) ||
+          // Paid naming a promo-shaped model is the mirror
+          // incoherence: pool spend on logging/training terms
+          // with no badge/opt-in. Routes.ts parse refuses it;
+          // the mock agrees.
+          (mode === "paid" && typeof reqModel === "string" &&
+            isPromoShapedModel(reqModel)) ||
           (reqModel !== undefined && reqModel !== null &&
             !isSaneProviderId(reqModel)) ||
           !Array.isArray(messagesRaw) ||
