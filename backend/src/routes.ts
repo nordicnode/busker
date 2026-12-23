@@ -8,6 +8,7 @@ import {
 } from "./budget/pool-budget.ts";
 import {
   authorizeGuestPoolRequest,
+  GUEST_DAILY_MAX,
   type GuestQuotaPort,
 } from "./guest-quota.ts";
 import {
@@ -17,6 +18,7 @@ import {
 } from "./alerts.ts";
 import type { SessionTracker } from "./session.ts";
 import {
+  hasUnsafeControls,
   isPromoModel,
   isSaneProviderId,
   SessionRoutePins,
@@ -65,6 +67,50 @@ import {
 //   pool never funds spend, reserve decisions are single-read,
 //   and a provider result for a different model than requested
 //   is refused in promo/Plus/paid.
+// - PASS 272 selective hardening (Space PASS 272 tar df2eb319
+//   vs 426cc23, repo-native): session claims must be live,
+//   not future-dated, and within the 15-minute session TTL;
+//   a pool above the $1/day hard cap never funds spend;
+//   budget reserve/settle and guest-quota reserve are
+//   snapshotted once (flipping getters cannot swap the port
+//   between check and call); guest authz fields single-read.
+// - PASS 278 selective hardening (Space PASS 278 tar 699ac9e3 vs
+//   10e8616, repo-native): a reserve decision must name the exact
+//   reservation id requested (a hold under another id is not this
+//   request's hold), a paid provider cost above the reservation
+//   is refused and settled $0 instead of clamped into validity,
+//   and a promo badge must carry the log/train + opt-in warning.
+// - PASS 281 selective hardening (Space PASS 281 tar 85917fc9 vs
+//   a3fc477, repo-native): future-dated session claims (iat
+//   beyond clock skew) never admit spend; a paid max-cost above
+//   today's whole pool is refused before any reserve/guest-quota
+//   burn; promo cache stats record only after the $0 cost check;
+//   guest remaining above the daily max is junk, never echoed;
+//   echoed badge/reserve text rejects C1/bidi controls too.
+// - PASS 284 selective hardening (Space PASS 284 tar 855bd30a vs
+//   34ff94d, repo-native): a declared completions body over
+//   8 MiB is refused 413 before JSON parsing.
+// - PASS 287 selective hardening (Space PASS 287 tar 074a35c1 vs
+//   75aa311, repo-native): completions need a non-empty user
+//   turn before they can reserve/spend, and a missing budget
+//   settle port refuses before reserve/provider (unrecordable
+//   spend is never incurred).
+// - PASS 290 selective hardening (Space PASS 290 tar 70f2e555 vs
+//   d265dbf, repo-native): the 8 MiB cap binds the actual body
+//   stream too (chunked/no-length bodies are not read unbounded
+//   into JSON parsing, junk declared length refuses), and an
+//   empty-day pool record is the $0 EMPTY_POOL shape only — a
+//   dateless record carrying money/providers never funds spend;
+//   pool figures are capped and provider lists deduplicated by
+//   refusal, agreeing with src/pool.ts.
+// - PASS 293 selective hardening (Space PASS 293 tar a030b982 vs
+//   2268295, config 459ad37e / provider 1b81f483 / completions
+//   6015d915, repo-native): the runtime daily cap binds the
+//   effective pool completions reserve against (and usage
+//   reports), not just the /v1/config display and alert ceiling;
+//   a junk cap fails closed. Session route pins are bound to
+//   the authenticated subject, so one user cannot pin another
+//   user's session id to a route or pollute its cache stats.
 
 export interface BudgetPort {
   reserve(input: {
@@ -244,6 +290,11 @@ function parseCompletionRequestInner(value: unknown): CompletionRequest | null {
     if (totalContent > 1_000_000) return null;
     messages.push({ role, content });
   }
+  // No non-empty user turn = nothing to complete: system/tool/
+  // assistant-only or blank requests never reserve or spend.
+  if (!messages.some((m) => m.role === "user" && m.content.trim().length > 0)) {
+    return null;
+  }
   const model = modelValue === undefined ? null : modelValue;
   if (model !== null && !isSaneProviderId(model)) return null;
   return {
@@ -327,10 +378,18 @@ function validClaims(value: unknown): SessionClaims | null {
     // admit spend. (Undated claims occur only in unit fixtures;
     // the real auth dep always issues iat/exp, PASS 258.)
     if (iat !== undefined || exp !== undefined) {
+      const now = Math.floor(Date.now() / 1000);
       if (
         !Number.isSafeInteger(iat) || !Number.isSafeInteger(exp) ||
         (iat as number) < 0 || (exp as number) <= (iat as number) ||
-        (exp as number) <= Math.floor(Date.now() / 1000)
+        (exp as number) <= now ||
+        // Not yet issued (beyond 60s clock skew) is not a live
+        // session, however sane its expiry looks.
+        (iat as number) > now + 60 ||
+        // Session JWTs live 15 minutes (auth SESSION_TTL_SECONDS);
+        // a long-lived "session" claim is not one the auth dep
+        // issued, however it arrived here.
+        (exp as number) - (iat as number) > 15 * 60 + 60
       ) {
         return null;
       }
@@ -395,11 +454,21 @@ function validPool(value: unknown): DailyPaidPool | null {
     const infra = pool.fixedInfraUsdMicros;
     const providers = pool.providers;
     if (day !== "" && !isValidDay(day)) return null;
-    for (const n of [poolUsdMicros]) {
-      if (!Number.isSafeInteger(n) || (n as number) < 0) return null;
+    // Above the $1/day hard cap (runtime-config) a pool record
+    // is garbled, never a bigger budget: refuse, do not clamp.
+    if (
+      !Number.isSafeInteger(poolUsdMicros) ||
+      (poolUsdMicros as number) < 0 ||
+      (poolUsdMicros as number) > 1_000_000
+    ) {
+      return null;
     }
     for (const n of [yesterday, credits, infra]) {
-      if (n !== null && (!Number.isSafeInteger(n) || (n as number) < 0)) {
+      if (
+        n !== null &&
+        (!Number.isSafeInteger(n) || (n as number) < 0 ||
+          (n as number) > 1_000_000_000)
+      ) {
         return null;
       }
     }
@@ -408,7 +477,19 @@ function validPool(value: unknown): DailyPaidPool | null {
     const providerList = [...providers];
     if (
       providerList.length > 64 ||
-      providerList.some((provider) => !isSaneProviderId(provider, 128))
+      providerList.some((provider) => !isSaneProviderId(provider, 128)) ||
+      new Set(providerList).size !== providerList.length
+    ) {
+      return null;
+    }
+    // Empty day is EMPTY_POOL (src/pool.ts): $0, no figures, no
+    // providers. A dateless record carrying money is garbled,
+    // never today's pool by adoption.
+    if (
+      day === "" &&
+      (poolUsdMicros !== 0 ||
+        [yesterday, credits, infra].some((n) => n !== null && n !== 0) ||
+        providerList.length !== 0)
     ) {
       return null;
     }
@@ -443,6 +524,35 @@ function poolDay(pool: DailyPaidPool, deps: RouteDeps): string | null {
   return pool.day === "" || pool.day === today ? today : null;
 }
 
+/** The runtime daily cap (KV global_daily_cap_micro_usd, wired
+ * from runtime-config) binds spend, not just display: the
+ * effective pool is min(pool, cap). Absent cap = $1 hard cap
+ * (unit tests); a present junk cap (NaN/negative/fractional/
+ * above hard cap/throwing getter) is garbled config and fails
+ * closed, never ignored into a bigger pool. */
+function effectivePool(
+  deps: RouteDeps,
+  pool: DailyPaidPool,
+): DailyPaidPool | null {
+  let cap: unknown;
+  try {
+    cap = deps.dailyCapUsdMicros;
+  } catch {
+    return null;
+  }
+  if (cap === undefined) return pool;
+  if (
+    !Number.isSafeInteger(cap) ||
+    (cap as number) < 0 ||
+    (cap as number) > 1_000_000
+  ) {
+    return null;
+  }
+  return pool.poolUsdMicros <= (cap as number)
+    ? pool
+    : { ...pool, poolUsdMicros: cap as number };
+}
+
 function todaySafe(deps: RouteDeps): string | null {
   try {
     const today = deps.today;
@@ -456,7 +566,10 @@ function todaySafe(deps: RouteDeps): string | null {
 
 /** A reserve decision is re-validated: allowed without a sane
  * reservation id is not an admission (no hold = unreserved spend). */
-function validReserveDecision(value: unknown): ReserveDecision | null {
+function validReserveDecision(
+  value: unknown,
+  expectedReservationId: string,
+): ReserveDecision | null {
   try {
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       return null;
@@ -468,7 +581,7 @@ function validReserveDecision(value: unknown): ReserveDecision | null {
     const reasonValue = d.reason;
     const messageValue = d.message;
     if (allowed === true) {
-      return isSaneProviderId(reservationId, 128)
+      return reservationId === expectedReservationId
         ? { allowed: true, reservationId }
         : null;
     }
@@ -482,9 +595,7 @@ function validReserveDecision(value: unknown): ReserveDecision | null {
         typeof messageValue === "string" &&
         messageValue.length >= 1 &&
         messageValue.length <= 512 &&
-        ![...messageValue].some(
-          (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
-        )
+        !hasUnsafeControls(messageValue)
           ? messageValue
           : POOL_FALLBACK_MESSAGE;
       return { allowed: false, reason, message };
@@ -509,6 +620,57 @@ function providerComplete(
   }
 }
 
+const COMPLETIONS_BODY_MAX_BYTES = 8 * 1024 * 1024;
+
+/** Read + parse the completions body under a hard byte cap on the
+ * actual stream, not just the declared length: a chunked or
+ * length-less body is cut off at the cap, never buffered whole
+ * into JSON parsing. */
+async function readCompletionsJson(
+  request: Request,
+): Promise<
+  | { ok: true; value: unknown }
+  | { ok: false; tooLarge: boolean }
+> {
+  try {
+    const stream = request.body;
+    if (stream && typeof stream.getReader === "function") {
+      const reader = stream.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > COMPLETIONS_BODY_MAX_BYTES) {
+          try {
+            await reader.cancel();
+          } catch {
+            // Already over the cap; refusal stands either way.
+          }
+          return { ok: false, tooLarge: true };
+        }
+        chunks.push(value);
+      }
+      const bytes = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) };
+    }
+    const text = await request.text();
+    if (new TextEncoder().encode(text).length > COMPLETIONS_BODY_MAX_BYTES) {
+      return { ok: false, tooLarge: true };
+    }
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    return { ok: false, tooLarge: false };
+  }
+}
+
 export async function handleCompletions(
   request: Request,
   deps: RouteDeps,
@@ -516,12 +678,35 @@ export async function handleCompletions(
   const auth = await authenticateSafe(request, deps);
   if (auth instanceof Response) return auth;
   const claims: SessionClaims | null = auth;
-  let body: unknown;
+  // Declared body over the cap is refused before parsing: the
+  // schema admits at most 1M chars of content, so 8 MiB of JSON
+  // is already garbled/abusive, never a bigger prompt to admit.
   try {
-    body = await request.json();
+    const declared = request.headers.get("content-length");
+    if (declared !== null) {
+      // A declared length that is not a plain non-negative
+      // integer is garbled framing, never ignored into an
+      // unbounded read.
+      if (!/^\d+$/.test(declared.trim())) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      if (Number(declared) > COMPLETIONS_BODY_MAX_BYTES) {
+        return json({ error: "request_too_large" }, 413);
+      }
+    }
   } catch {
-    return json({ error: "invalid_request", detail: "body must be JSON" }, 400);
+    return json({ error: "invalid_request" }, 400);
   }
+  const read = await readCompletionsJson(request);
+  if (!read.ok) {
+    return read.tooLarge
+      ? json({ error: "request_too_large" }, 413)
+      : json(
+          { error: "invalid_request", detail: "body must be JSON" },
+          400,
+        );
+  }
+  const body: unknown = read.value;
   const parsed = parseCompletionRequest(body);
   if (!parsed) {
     return json(
@@ -602,10 +787,14 @@ export async function handleCompletions(
     });
   }
 
+  // Pins are bound to the authenticated subject: session_id is
+  // client-chosen, so an unbound pin lets one user pin another
+  // user's session to a route / pollute its cache stats.
+  const pinOwner = claims?.sub;
   let pinnedRoute = parsed.route;
   try {
     const pins = deps.routePins ?? new SessionRoutePins();
-    const pinned = pins.pin(parsed.sessionId, parsed.route);
+    const pinned = pins.pin(parsed.sessionId, parsed.route, pinOwner);
     if (isSaneProviderId(pinned, 128)) pinnedRoute = pinned;
   } catch {
     pinnedRoute = parsed.route;
@@ -618,6 +807,7 @@ export async function handleCompletions(
         session_id: parsed.sessionId,
         route: pinnedRoute,
         now: Date.now(),
+        ...(pinOwner !== undefined ? { owner: pinOwner } : {}),
       });
       if (pinned?.ok && isSaneProviderId(pinned.pin?.route, 128)) {
         pinnedRoute = pinned.pin.route;
@@ -637,7 +827,7 @@ export async function handleCompletions(
     if (!sessionTracker || !alertsDep) return;
     try {
       const rec = sessionTracker.recordUsage(
-        parsed.sessionId, inputTokens, cachedTokens,
+        parsed.sessionId, inputTokens, cachedTokens, pinOwner,
       );
       if (rec.ok) {
         await observeCacheAlerts({ alerts: alertsDep, stats: rec.stats });
@@ -667,9 +857,9 @@ export async function handleCompletions(
       promoModels.length === 0 ||
       promoBadge.length === 0 ||
       promoBadge.length > 512 ||
-      [...promoBadge].some(
-        (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
-      ) ||
+      hasUnsafeControls(promoBadge) ||
+      !/log\/train/i.test(promoBadge) ||
+      !/opt-in/i.test(promoBadge) ||
       !promoComplete
     ) {
       return json(
@@ -719,12 +909,12 @@ export async function handleCompletions(
     if (!result || result.model !== model) {
       return json({ error: "provider_error", fallback: ["byok"] }, 502);
     }
-    await recordCacheTurn(result.inputTokens, result.cachedTokens);
     if (result.costUsdMicros !== 0) {
       // A promo route that reports cost is a bug/config error: refuse
       // rather than spend outside the pool.
       return json({ error: "promo_cost_nonzero", fallback: ["byok"] }, 502);
     }
+    await recordCacheTurn(result.inputTokens, result.cachedTokens);
     return json({
       status: "ok",
       mode: "promo",
@@ -821,8 +1011,12 @@ export async function handleCompletions(
       503,
     );
   }
-  const pool = await loadPoolSafe(deps);
-  const day = pool ? poolDay(pool, deps) : null;
+  const loadedPool = await loadPoolSafe(deps);
+  const day = loadedPool ? poolDay(loadedPool, deps) : null;
+  // Daily cap binds the reserve below: an operator lowering
+  // global_daily_cap_micro_usd in KV shrinks today's spendable
+  // pool immediately, whatever the pool record says.
+  const pool = loadedPool ? effectivePool(deps, loadedPool) : null;
   if (!pool || !day) {
     return json(
       {
@@ -832,6 +1026,20 @@ export async function handleCompletions(
         fallback: ["promo", "byok"],
       },
       503,
+    );
+  }
+  if (parsed.maxCostUsdMicros > pool.poolUsdMicros) {
+    // A hold larger than today's whole pool can never be
+    // admitted: refuse before burning a reserve or guest quota.
+    return json(
+      {
+        error: pool.poolUsdMicros <= 0
+          ? "paid_pool_empty" : "paid_pool_exhausted",
+        message: POOL_FALLBACK_MESSAGE,
+        daily_paid_pool_usd_micros: pool.poolUsdMicros,
+        fallback: ["promo", "byok"],
+      },
+      402,
     );
   }
   // Unacked critical alert blocks paid Free/Guest (never BYOK/Plus/
@@ -895,24 +1103,52 @@ export async function handleCompletions(
   const decisionBox: { current: ReserveDecision | null } = { current: null };
   let guestRemaining: number | null = null;
   let budget: BudgetPort | null = null;
-  try { budget = deps.budget ?? null; } catch { budget = null; }
+  let budgetReserve: BudgetPort["reserve"] | null = null;
+  let budgetSettle: BudgetPort["settle"] | null = null;
+  try {
+    budget = deps.budget ?? null;
+    // Snapshot reserve/settle once, bound: a flipping getter
+    // cannot pass the typeof check with one function and run
+    // another at call time.
+    const reserveFn: unknown = budget?.reserve;
+    const settleFn: unknown = budget?.settle;
+    if (typeof reserveFn === "function") {
+      budgetReserve = (reserveFn as BudgetPort["reserve"]).bind(budget);
+    }
+    if (typeof settleFn === "function") {
+      budgetSettle = (settleFn as BudgetPort["settle"]).bind(budget);
+    }
+  } catch {
+    budget = null;
+    budgetReserve = null;
+    budgetSettle = null;
+  }
   const reservePool = async (): Promise<ReserveDecision> => {
-    if (!budget || typeof budget.reserve !== "function") {
+    if (!budgetReserve) {
       throw new Error("junk budget");
     }
     const decision = validReserveDecision(
-      await budget.reserve({
+      await budgetReserve({
         day,
         poolUsdMicros: pool.poolUsdMicros,
         reservationId,
         tier: effectiveTier,
         maxCostUsdMicros: parsed.maxCostUsdMicros,
       }),
+      reservationId,
     );
     if (!decision) throw new Error("junk reserve decision");
     decisionBox.current = decision;
     return decision;
   };
+  if (!budgetReserve || !budgetSettle) {
+    // No settle port = spend could never be recorded/released:
+    // refuse before reserving or calling any provider.
+    return json(
+      { error: "budget_unavailable", fallback: ["promo", "byok"] },
+      503,
+    );
+  }
   // Settle is attempted exactly once per reservation: a failed
   // settle is never retried as $0 (that could release real spend).
   let settleAttempted = false;
@@ -920,8 +1156,8 @@ export async function handleCompletions(
     if (settleAttempted) return false;
     settleAttempted = true;
     try {
-      if (!budget || typeof budget.settle !== "function") return false;
-      await budget.settle(reservationId, amount);
+      if (!budgetSettle) return false;
+      await budgetSettle(reservationId, amount);
       return true;
     } catch {
       return false;
@@ -945,11 +1181,17 @@ export async function handleCompletions(
           };
         },
         reserveGuest: async () => {
-          let guestQuota: RouteDeps["guestQuota"];
-          try { guestQuota = deps.guestQuota; } catch { guestQuota = undefined; }
-          return guestQuota && claims?.sub &&
-            typeof guestQuota.reserve === "function"
-            ? guestQuota.reserve({
+          let guestReserve: GuestQuotaPort["reserve"] | null = null;
+          try {
+            const guestQuota = deps.guestQuota;
+            const reserveFn: unknown = guestQuota?.reserve;
+            if (typeof reserveFn === "function") {
+              guestReserve =
+                (reserveFn as GuestQuotaPort["reserve"]).bind(guestQuota);
+            }
+          } catch { guestReserve = null; }
+          return guestReserve && claims?.sub
+            ? guestReserve({
                 subject: claims.sub,
                 requestId: reservationId,
                 day,
@@ -964,18 +1206,36 @@ export async function handleCompletions(
       );
     }
     await observePoolAlerts(deps, pool, day);
-    if (!authz || typeof authz.allowed !== "boolean") {
+    // Single-read snapshot: authz getters cannot flip allowed
+    // after the check or smuggle a junk reason/status/remaining.
+    let authzAllowed: unknown, authzReason: unknown;
+    let authzStatus: unknown, authzRemaining: unknown;
+    try {
+      const authzRaw = authz as unknown as
+        Record<string, unknown> | null | undefined;
+      authzAllowed = authzRaw?.allowed;
+      authzReason = authzRaw?.reason;
+      authzStatus = authzRaw?.status;
+      const guest: unknown = authzRaw?.guest;
+      authzRemaining =
+        guest && typeof guest === "object"
+          ? (guest as Record<string, unknown>).remaining
+          : undefined;
+    } catch {
+      authzAllowed = undefined;
+    }
+    if (typeof authzAllowed !== "boolean") {
       return json(
         { error: "budget_unavailable", fallback: ["promo", "byok"] },
         503,
       );
     }
-    if (!authz.allowed) {
+    if (!authzAllowed) {
       const poolDecision = decisionBox.current;
       return json(
         {
-          error: isSaneProviderId(authz.reason, 128)
-            ? authz.reason
+          error: isSaneProviderId(authzReason, 128)
+            ? authzReason
             : "budget_unavailable",
           message:
             poolDecision && !poolDecision.allowed
@@ -984,17 +1244,18 @@ export async function handleCompletions(
           daily_paid_pool_usd_micros: pool.poolUsdMicros,
           fallback: ["promo", "byok"],
         },
-        Number.isSafeInteger(authz.status) &&
-          authz.status >= 400 &&
-          authz.status <= 599
-          ? authz.status
+        Number.isSafeInteger(authzStatus) &&
+          (authzStatus as number) >= 400 &&
+          (authzStatus as number) <= 599
+          ? (authzStatus as number)
           : 503,
       );
     }
     guestRemaining =
-      Number.isSafeInteger(authz.guest?.remaining) &&
-      (authz.guest.remaining as number) >= 0
-        ? authz.guest.remaining
+      Number.isSafeInteger(authzRemaining) &&
+      (authzRemaining as number) >= 0 &&
+      (authzRemaining as number) <= GUEST_DAILY_MAX
+        ? (authzRemaining as number)
         : null;
   } else {
     let freeDecision: ReserveDecision;
@@ -1082,6 +1343,12 @@ export async function handleCompletions(
         502,
       );
     }
+    if (result.costUsdMicros > parsed.maxCostUsdMicros) {
+      // Cost above the reservation is provider overspend, not a
+      // figure to clamp: refuse, settle $0 in the catch below.
+      throw new Error("invalid provider result");
+    }
+    actual = result.costUsdMicros;
     if (!(await settleOnce(actual))) {
       // Settle failed: never retry as $0, never echo the completion
       // as paid-for. Reservation expiry reconciles the hold.
@@ -1127,8 +1394,11 @@ export async function handleUsage(
   const auth = await authenticateSafe(request, deps);
   if (auth instanceof Response) return auth;
   const claims: SessionClaims | null = auth;
-  const pool = await loadPoolSafe(deps);
-  const day = pool ? poolDay(pool, deps) : null;
+  const loadedPool = await loadPoolSafe(deps);
+  const day = loadedPool ? poolDay(loadedPool, deps) : null;
+  // Usage agrees with completions and /v1/config: the reported
+  // pool/share are capped at the runtime daily cap.
+  const pool = loadedPool ? effectivePool(deps, loadedPool) : null;
   if (!pool || !day) {
     return json({ error: "usage_unavailable" }, 503);
   }

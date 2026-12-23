@@ -205,7 +205,7 @@ test("reserve decision and provider complete are single-read", async () => {
 
 test("provider model mismatch refused in promo and paid", async () => {
   const promo = makeDeps({
-    promo: { models: ["a/b:free"], badge: "Promo: may log/train." },
+    promo: { models: ["a/b:free"], badge: "Promo: may log/train. Opt-in only." },
   });
   const resPromo = await handleCompletions(
     req({ ...base, mode: "promo", promo_opt_in: true, model: "a/b:free" }),
