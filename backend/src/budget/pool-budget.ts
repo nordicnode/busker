@@ -33,6 +33,39 @@ export const POOL_FALLBACK_MESSAGE =
 
 const POOL_TIERS = new Set(["free", "guest"]);
 
+/**
+ * Where a settled amount came from (zero-loss settle policy):
+ * - provider_reported: a validated provider cost, <= the reservation;
+ * - reserved_unknown: the request left Busker (any response or error
+ *   after dispatch) but no trustworthy cost came back, so the FULL
+ *   reservation is charged as the worst case (the provider may have
+ *   billed it), never $0;
+ * - provider_over_cap: the provider reported more than the
+ *   reservation; the full reservation is charged (zero overshoot,
+ *   ADR-0008) and the completion is refused;
+ * - not_dispatched: provably never left Busker (pre-dispatch
+ *   validation, no provider configured, guest refusal): $0.
+ */
+export type CostSource =
+  | "provider_reported"
+  | "reserved_unknown"
+  | "provider_over_cap"
+  | "not_dispatched";
+
+export const COST_SOURCES: readonly CostSource[] = [
+  "provider_reported", "reserved_unknown", "provider_over_cap", "not_dispatched",
+];
+
+/** Worst-case (estimated, not provider-reported) cost sources. */
+export const ESTIMATED_COST_SOURCES: ReadonlySet<CostSource> = new Set([
+  "reserved_unknown", "provider_over_cap",
+]);
+
+export function isCostSource(value: unknown): value is CostSource {
+  return typeof value === "string" &&
+    (COST_SOURCES as readonly string[]).includes(value);
+}
+
 export interface PoolBudgetState {
   day: string;
   poolUsdMicros: number;
@@ -40,6 +73,14 @@ export interface PoolBudgetState {
   reservations: Record<string, number>;
   /** Epoch ms each reservation was taken (for leak expiry). */
   reservedAt?: Record<string, number>;
+  /**
+   * Portion of spentUsdMicros that is a worst-case estimate
+   * (reserved_unknown / provider_over_cap settles), and how many
+   * settles it came from, so Open Books/alerts can show it honestly.
+   * Absent on state persisted before this field existed (= 0).
+   */
+  estimatedSpentUsdMicros?: number;
+  estimatedSettles?: number;
 }
 
 export class PoolBudget {
@@ -59,6 +100,12 @@ export class PoolBudget {
     budget.state.spentUsdMicros = state.spentUsdMicros;
     budget.state.reservations = { ...state.reservations };
     if (state.reservedAt) budget.state.reservedAt = { ...state.reservedAt };
+    if (state.estimatedSpentUsdMicros !== undefined) {
+      budget.state.estimatedSpentUsdMicros = state.estimatedSpentUsdMicros;
+    }
+    if (state.estimatedSettles !== undefined) {
+      budget.state.estimatedSettles = state.estimatedSettles;
+    }
     return budget;
   }
 
@@ -124,15 +171,33 @@ export class PoolBudget {
     return { allowed: true, reservationId: input.reservationId };
   }
 
-  /** Settle a reservation at its actual cost, releasing the remainder. */
-  settle(reservationId: string, actualCostUsdMicros: number): void {
+  /**
+   * Settle a reservation at its actual cost, releasing the remainder.
+   * `costSource` flags worst-case settles (see CostSource); an
+   * estimated settle is recorded at the full reservation whatever
+   * amount the caller passed, never less. Spend never exceeds the
+   * reservation (zero overshoot, ADR-0008).
+   */
+  settle(
+    reservationId: string,
+    actualCostUsdMicros: number,
+    costSource?: CostSource,
+  ): void {
     if (!(reservationId in this.state.reservations)) return;
+    const reserved = this.state.reservations[reservationId] ?? 0;
     delete this.state.reservations[reservationId];
     if (this.state.reservedAt) delete this.state.reservedAt[reservationId];
-    this.state.spentUsdMicros += Math.max(
-      0,
-      Math.floor(actualCostUsdMicros) || 0,
-    );
+    const estimated =
+      costSource !== undefined && ESTIMATED_COST_SOURCES.has(costSource);
+    const amount = estimated
+      ? reserved
+      : Math.min(reserved, Math.max(0, Math.floor(actualCostUsdMicros) || 0));
+    this.state.spentUsdMicros += amount;
+    if (estimated) {
+      this.state.estimatedSpentUsdMicros =
+        (this.state.estimatedSpentUsdMicros ?? 0) + amount;
+      this.state.estimatedSettles = (this.state.estimatedSettles ?? 0) + 1;
+    }
   }
 
   /** Release a reservation without spending (request failed pre-route). */
