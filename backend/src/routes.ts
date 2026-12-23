@@ -95,6 +95,22 @@ import {
 //   turn before they can reserve/spend, and a missing budget
 //   settle port refuses before reserve/provider (unrecordable
 //   spend is never incurred).
+// - PASS 290 selective hardening (Space PASS 290 tar 70f2e555 vs
+//   d265dbf, repo-native): the 8 MiB cap binds the actual body
+//   stream too (chunked/no-length bodies are not read unbounded
+//   into JSON parsing, junk declared length refuses), and an
+//   empty-day pool record is the $0 EMPTY_POOL shape only — a
+//   dateless record carrying money/providers never funds spend;
+//   pool figures are capped and provider lists deduplicated by
+//   refusal, agreeing with src/pool.ts.
+// - PASS 293 selective hardening (Space PASS 293 tar a030b982 vs
+//   2268295, config 459ad37e / provider 1b81f483 / completions
+//   6015d915, repo-native): the runtime daily cap binds the
+//   effective pool completions reserve against (and usage
+//   reports), not just the /v1/config display and alert ceiling;
+//   a junk cap fails closed. Session route pins are bound to
+//   the authenticated subject, so one user cannot pin another
+//   user's session id to a route or pollute its cache stats.
 
 export interface BudgetPort {
   reserve(input: {
@@ -448,7 +464,11 @@ function validPool(value: unknown): DailyPaidPool | null {
       return null;
     }
     for (const n of [yesterday, credits, infra]) {
-      if (n !== null && (!Number.isSafeInteger(n) || (n as number) < 0)) {
+      if (
+        n !== null &&
+        (!Number.isSafeInteger(n) || (n as number) < 0 ||
+          (n as number) > 1_000_000_000)
+      ) {
         return null;
       }
     }
@@ -457,7 +477,19 @@ function validPool(value: unknown): DailyPaidPool | null {
     const providerList = [...providers];
     if (
       providerList.length > 64 ||
-      providerList.some((provider) => !isSaneProviderId(provider, 128))
+      providerList.some((provider) => !isSaneProviderId(provider, 128)) ||
+      new Set(providerList).size !== providerList.length
+    ) {
+      return null;
+    }
+    // Empty day is EMPTY_POOL (src/pool.ts): $0, no figures, no
+    // providers. A dateless record carrying money is garbled,
+    // never today's pool by adoption.
+    if (
+      day === "" &&
+      (poolUsdMicros !== 0 ||
+        [yesterday, credits, infra].some((n) => n !== null && n !== 0) ||
+        providerList.length !== 0)
     ) {
       return null;
     }
@@ -490,6 +522,35 @@ function poolDay(pool: DailyPaidPool, deps: RouteDeps): string | null {
   const today = todaySafe(deps);
   if (!today) return null;
   return pool.day === "" || pool.day === today ? today : null;
+}
+
+/** The runtime daily cap (KV global_daily_cap_micro_usd, wired
+ * from runtime-config) binds spend, not just display: the
+ * effective pool is min(pool, cap). Absent cap = $1 hard cap
+ * (unit tests); a present junk cap (NaN/negative/fractional/
+ * above hard cap/throwing getter) is garbled config and fails
+ * closed, never ignored into a bigger pool. */
+function effectivePool(
+  deps: RouteDeps,
+  pool: DailyPaidPool,
+): DailyPaidPool | null {
+  let cap: unknown;
+  try {
+    cap = deps.dailyCapUsdMicros;
+  } catch {
+    return null;
+  }
+  if (cap === undefined) return pool;
+  if (
+    !Number.isSafeInteger(cap) ||
+    (cap as number) < 0 ||
+    (cap as number) > 1_000_000
+  ) {
+    return null;
+  }
+  return pool.poolUsdMicros <= (cap as number)
+    ? pool
+    : { ...pool, poolUsdMicros: cap as number };
 }
 
 function todaySafe(deps: RouteDeps): string | null {
@@ -559,6 +620,57 @@ function providerComplete(
   }
 }
 
+const COMPLETIONS_BODY_MAX_BYTES = 8 * 1024 * 1024;
+
+/** Read + parse the completions body under a hard byte cap on the
+ * actual stream, not just the declared length: a chunked or
+ * length-less body is cut off at the cap, never buffered whole
+ * into JSON parsing. */
+async function readCompletionsJson(
+  request: Request,
+): Promise<
+  | { ok: true; value: unknown }
+  | { ok: false; tooLarge: boolean }
+> {
+  try {
+    const stream = request.body;
+    if (stream && typeof stream.getReader === "function") {
+      const reader = stream.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > COMPLETIONS_BODY_MAX_BYTES) {
+          try {
+            await reader.cancel();
+          } catch {
+            // Already over the cap; refusal stands either way.
+          }
+          return { ok: false, tooLarge: true };
+        }
+        chunks.push(value);
+      }
+      const bytes = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) };
+    }
+    const text = await request.text();
+    if (new TextEncoder().encode(text).length > COMPLETIONS_BODY_MAX_BYTES) {
+      return { ok: false, tooLarge: true };
+    }
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    return { ok: false, tooLarge: false };
+  }
+}
+
 export async function handleCompletions(
   request: Request,
   deps: RouteDeps,
@@ -571,19 +683,30 @@ export async function handleCompletions(
   // is already garbled/abusive, never a bigger prompt to admit.
   try {
     const declared = request.headers.get("content-length");
-    if (declared !== null && /^\d+$/.test(declared.trim()) &&
-        Number(declared) > 8 * 1024 * 1024) {
-      return json({ error: "request_too_large" }, 413);
+    if (declared !== null) {
+      // A declared length that is not a plain non-negative
+      // integer is garbled framing, never ignored into an
+      // unbounded read.
+      if (!/^\d+$/.test(declared.trim())) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      if (Number(declared) > COMPLETIONS_BODY_MAX_BYTES) {
+        return json({ error: "request_too_large" }, 413);
+      }
     }
   } catch {
     return json({ error: "invalid_request" }, 400);
   }
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return json({ error: "invalid_request", detail: "body must be JSON" }, 400);
+  const read = await readCompletionsJson(request);
+  if (!read.ok) {
+    return read.tooLarge
+      ? json({ error: "request_too_large" }, 413)
+      : json(
+          { error: "invalid_request", detail: "body must be JSON" },
+          400,
+        );
   }
+  const body: unknown = read.value;
   const parsed = parseCompletionRequest(body);
   if (!parsed) {
     return json(
@@ -664,10 +787,14 @@ export async function handleCompletions(
     });
   }
 
+  // Pins are bound to the authenticated subject: session_id is
+  // client-chosen, so an unbound pin lets one user pin another
+  // user's session to a route / pollute its cache stats.
+  const pinOwner = claims?.sub;
   let pinnedRoute = parsed.route;
   try {
     const pins = deps.routePins ?? new SessionRoutePins();
-    const pinned = pins.pin(parsed.sessionId, parsed.route);
+    const pinned = pins.pin(parsed.sessionId, parsed.route, pinOwner);
     if (isSaneProviderId(pinned, 128)) pinnedRoute = pinned;
   } catch {
     pinnedRoute = parsed.route;
@@ -680,6 +807,7 @@ export async function handleCompletions(
         session_id: parsed.sessionId,
         route: pinnedRoute,
         now: Date.now(),
+        ...(pinOwner !== undefined ? { owner: pinOwner } : {}),
       });
       if (pinned?.ok && isSaneProviderId(pinned.pin?.route, 128)) {
         pinnedRoute = pinned.pin.route;
@@ -699,7 +827,7 @@ export async function handleCompletions(
     if (!sessionTracker || !alertsDep) return;
     try {
       const rec = sessionTracker.recordUsage(
-        parsed.sessionId, inputTokens, cachedTokens,
+        parsed.sessionId, inputTokens, cachedTokens, pinOwner,
       );
       if (rec.ok) {
         await observeCacheAlerts({ alerts: alertsDep, stats: rec.stats });
@@ -883,8 +1011,12 @@ export async function handleCompletions(
       503,
     );
   }
-  const pool = await loadPoolSafe(deps);
-  const day = pool ? poolDay(pool, deps) : null;
+  const loadedPool = await loadPoolSafe(deps);
+  const day = loadedPool ? poolDay(loadedPool, deps) : null;
+  // Daily cap binds the reserve below: an operator lowering
+  // global_daily_cap_micro_usd in KV shrinks today's spendable
+  // pool immediately, whatever the pool record says.
+  const pool = loadedPool ? effectivePool(deps, loadedPool) : null;
   if (!pool || !day) {
     return json(
       {
@@ -1248,8 +1380,11 @@ export async function handleUsage(
   const auth = await authenticateSafe(request, deps);
   if (auth instanceof Response) return auth;
   const claims: SessionClaims | null = auth;
-  const pool = await loadPoolSafe(deps);
-  const day = pool ? poolDay(pool, deps) : null;
+  const loadedPool = await loadPoolSafe(deps);
+  const day = loadedPool ? poolDay(loadedPool, deps) : null;
+  // Usage agrees with completions and /v1/config: the reported
+  // pool/share are capped at the runtime daily cap.
+  const pool = loadedPool ? effectivePool(deps, loadedPool) : null;
   if (!pool || !day) {
     return json({ error: "usage_unavailable" }, 503);
   }

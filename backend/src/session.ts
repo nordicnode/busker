@@ -17,6 +17,11 @@
 // 34ff94d, repo-native): capacity/id/route/expiry/token bounds
 // are junk-safe — a NaN/0/huge capacity, control-bearing id, or
 // unsafe token figure can never unbound memory or overflow stats.
+// PASS 293 selective hardening (Space PASS 293 tar a030b982 vs
+// 2268295, repo-native): pins/stats can be bound to an
+// authenticated owner — session_id is client-chosen, so the
+// same id under another subject is a different session and
+// can neither re-pin nor pollute this one's cache stats.
 
 export const SESSION_TTL_CAP_MS = 86_400_000;
 export const SESSION_DEFAULT_TTL_MS = 3_600_000;
@@ -76,10 +81,24 @@ function saneId(v: unknown): v is string {
     !v.endsWith(":");
 }
 
-/** Opaque cache key: FNV-1a over session+route+epoch, hex only. */
-function cacheKey(sessionId: string, route: string, epoch: number): string {
+/** Map key: owner-bound when present, so identical client-chosen
+ * session ids under different subjects never share state. */
+function sessionKey(sessionId: string, owner: unknown): string | null {
+  if (owner === undefined) return sessionId;
+  return saneId(owner) ? `${owner}\0${sessionId}` : null;
+}
+
+/** Opaque cache key: FNV-1a over owner+session+route+epoch. */
+function cacheKey(
+  sessionId: string,
+  route: string,
+  epoch: number,
+  owner?: string,
+): string {
   let h = 0x811c9dc5;
-  const s = `${sessionId}\0${route}\0${epoch}`;
+  const s = owner === undefined
+    ? `${sessionId}\0${route}\0${epoch}`
+    : `${owner}\0${sessionId}\0${route}\0${epoch}`;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);
     h = Math.imul(h, 0x01000193) >>> 0;
@@ -108,10 +127,11 @@ export class SessionTracker {
   pin(args: unknown):
     | { ok: true; pin: SessionPin }
     | { ok: false; status: number; error: string } {
-    const a = exactKeys(args, ["session_id", "route", "now", "ttl_ms"]);
+    const a = exactKeys(args, ["session_id", "route", "now", "ttl_ms", "owner"]);
     if (!a) return { ok: false, status: 400, error: "invalid_session" };
     const sessionId = a.session_id;
     const route = a.route;
+    const owner = a.owner;
     const now = posInt(a.now);
     const ttl = a.ttl_ms === undefined ? SESSION_DEFAULT_TTL_MS : posInt(a.ttl_ms);
     if (!saneId(sessionId) || !saneId(route) ||
@@ -119,10 +139,14 @@ export class SessionTracker {
         !Number.isSafeInteger(now + ttl)) {
       return { ok: false, status: 400, error: "invalid_session" };
     }
+    const key = sessionKey(sessionId, owner);
+    if (key === null) {
+      return { ok: false, status: 400, error: "invalid_session" };
+    }
     if (ttl > SESSION_TTL_CAP_MS) {
       return { ok: false, status: 400, error: "ttl_over_cap" };
     }
-    const existing = this.sessions.get(sessionId);
+    const existing = this.sessions.get(key);
     if (existing && existing.pin.expires_at_ms > now) {
       if (existing.pin.route === route) {
         return { ok: true, pin: { ...existing.pin } };
@@ -130,7 +154,7 @@ export class SessionTracker {
       const epoch = existing.pin.epoch + 1;
       existing.pin = {
         session_id: sessionId, route, epoch,
-        cache_key: cacheKey(sessionId, route, epoch),
+        cache_key: cacheKey(sessionId, route, epoch, owner as string),
         expires_at_ms: now + ttl,
       };
       existing.windowInput = 0;
@@ -143,10 +167,10 @@ export class SessionTracker {
     }
     const pin: SessionPin = {
       session_id: sessionId, route, epoch: 1,
-      cache_key: cacheKey(sessionId, route, 1),
+      cache_key: cacheKey(sessionId, route, 1, owner as string),
       expires_at_ms: now + ttl,
     };
-    this.sessions.set(sessionId, {
+    this.sessions.set(key, {
       pin, turns: 0, input: 0, cached: 0,
       windowInput: 0, windowCached: 0,
       lastTurn: 0, lastInput: 0, lastCached: 0,
@@ -160,7 +184,7 @@ export class SessionTracker {
     | { ok: true; replay: boolean; stats: SessionStats }
     | { ok: false; status: number; error: string } {
     const a = exactKeys(args, [
-      "session_id", "turn", "input_tokens", "cached_tokens",
+      "session_id", "turn", "input_tokens", "cached_tokens", "owner",
     ]);
     if (!a) return { ok: false, status: 400, error: "invalid_turn" };
     const turn = posInt(a.turn);
@@ -171,7 +195,11 @@ export class SessionTracker {
         input > 10_000_000) {
       return { ok: false, status: 400, error: "invalid_turn" };
     }
-    const st = this.sessions.get(a.session_id);
+    const key = sessionKey(a.session_id, a.owner);
+    if (key === null) {
+      return { ok: false, status: 400, error: "invalid_turn" };
+    }
+    const st = this.sessions.get(key);
     if (!st) return { ok: false, status: 404, error: "session_not_found" };
     if (turn <= st.lastTurn) {
       if (turn === st.lastTurn && input === st.lastInput &&
@@ -199,8 +227,14 @@ export class SessionTracker {
   }
 
   /** Auto-sequenced record for completions wiring (next turn). */
-  recordUsage(sessionId: string, inputTokens: number, cachedTokens: number) {
-    const st = this.sessions.get(sessionId);
+  recordUsage(
+    sessionId: string,
+    inputTokens: number,
+    cachedTokens: number,
+    owner?: string,
+  ) {
+    const key = sessionKey(sessionId, owner);
+    const st = key === null ? undefined : this.sessions.get(key);
     if (!st) return { ok: false as const, status: 404, error: "session_not_found" };
     return this.recordTurn({
       session_id: sessionId,
@@ -210,11 +244,13 @@ export class SessionTracker {
         Math.max(0, Math.floor(cachedTokens) || 0),
         Math.max(1, Math.floor(inputTokens) || 1),
       ),
+      ...(owner !== undefined ? { owner } : {}),
     });
   }
 
-  statsFor(sessionId: string): SessionStats | null {
-    const st = this.sessions.get(sessionId);
+  statsFor(sessionId: string, owner?: string): SessionStats | null {
+    const key = sessionKey(sessionId, owner);
+    const st = key === null ? undefined : this.sessions.get(key);
     return st ? this.stats(st) : null;
   }
 

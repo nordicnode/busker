@@ -48,6 +48,16 @@
 // 75aa311, repo-native): a completion with no non-empty user
 // turn (system/tool/assistant only, or blank user content) is
 // not a request that may reserve or spend; mock agrees.
+// PASS 290 selective hardening (Space PASS 290 tar 70f2e555 vs
+// d265dbf, repo-native): a result must be coherent to settle or
+// echo — empty completion text, or zero input/output tokens for
+// a non-empty completion, is garbled, never a paid-for answer.
+// PASS 293 selective hardening (Space PASS 293 tar a030b982 vs
+// 2268295, provider 1b81f483, repo-native): whitespace-only
+// completion text is not a result to settle/echo; the mock
+// refuses a promo request naming a non-promo model and a paid
+// request with a $0 ceiling, agreeing with routes.ts; session
+// route pins can be bound to an authenticated owner.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -139,8 +149,14 @@ export function validateProviderResult(
     return null;
   }
   if ((cached as number) > (input as number)) return null;
+  // Coherence: a completion with no text, or token figures that
+  // claim nothing was read/written, is not a result to settle.
+  if ((input as number) < 1 || (output as number) < 1) return null;
   if (
     typeof text !== "string" ||
+    // Empty/whitespace-only is no completion at all: never
+    // settle or echo it as a paid-for answer.
+    text.trim().length === 0 ||
     text.length > 1_000_000 ||
     hasUnsafeControls(text)
   ) {
@@ -182,6 +198,13 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
           !Number.isSafeInteger(maxCost) ||
           (maxCost as number) < 0 ||
           (mode === "promo" && maxCost !== 0) ||
+          // Paid with a $0 ceiling is incoherent (routes.ts
+          // refuses it at parse); promo naming a non-promo
+          // model must never run at $0 under a paid name.
+          (mode === "paid" && maxCost === 0) ||
+          (mode === "promo" && typeof reqModel === "string" &&
+            !(reqModel.endsWith(":free") ||
+              reqModel.includes("/promo"))) ||
           (reqModel !== undefined && reqModel !== null &&
             !isSaneProviderId(reqModel)) ||
           !Array.isArray(messagesRaw) ||
@@ -216,9 +239,9 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
       } catch {
         throw new Error("invalid provider request");
       }
-      const inputTokens = messages.reduce(
-        (n, m) => n + Math.ceil(m.content.length / 4),
-        0,
+      const inputTokens = Math.max(
+        1,
+        messages.reduce((n, m) => n + Math.ceil(m.content.length / 4), 0),
       );
       return {
         text: "[mock completion]",
@@ -313,17 +336,23 @@ export class SessionRoutePins {
         ? maxSessions
         : 10_000;
   }
-  pin(sessionId: string, route: string): string {
+  pin(sessionId: string, route: string, owner?: string): string {
     if (!isSaneProviderId(sessionId, 128) || !isSaneProviderId(route, 128)) {
       return isSaneProviderId(route, 128) ? route : "default";
     }
-    const existing = this.pins.get(sessionId);
+    // Owner-bound when the caller is authenticated: session_id
+    // is client-chosen, so the same id under another subject is
+    // a different session, never this one's pin. A junk owner
+    // stores nothing rather than pinning unbound.
+    if (owner !== undefined && !isSaneProviderId(owner, 128)) return route;
+    const key = owner === undefined ? sessionId : `${owner}\0${sessionId}`;
+    const existing = this.pins.get(key);
     if (existing !== undefined) return existing;
     if (this.pins.size >= this.maxSessions) {
       const oldest = this.pins.keys().next().value;
       if (oldest !== undefined) this.pins.delete(oldest);
     }
-    this.pins.set(sessionId, route);
+    this.pins.set(key, route);
     return route;
   }
   get size(): number {
