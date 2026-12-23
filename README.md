@@ -168,7 +168,7 @@ cd backend && npx wrangler d1 migrations apply busker --local
 
 | Name | Purpose | State |
 |---|---|---|
-| `GITHUB_OAUTH_CLIENT_SECRET` | GitHub device-flow auth | not set |
+| `GITHUB_OAUTH_CLIENT_SECRET` | GitHub device-flow auth (client id is the `GITHUB_OAUTH_CLIENT_ID` var in wrangler.toml, empty = auth off) | not set |
 | `SESSION_JWT_SECRET` | Session JWT signing | not set |
 | `DEVICE_HMAC_SECRET` | HMAC key for install/machine IDs | not set |
 | `DEEPSEEK_API_KEY` | Model provider | not set |

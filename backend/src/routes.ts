@@ -1,3 +1,4 @@
+import type { SessionClaims } from "./auth/index.ts";
 import type { KillSwitchConfig } from "./kill-switch.ts";
 import { perUserShareUsdMicros, type DailyPaidPool } from "./pool.ts";
 import {
@@ -38,6 +39,13 @@ export interface RouteDeps {
   loadActiveFreeUsers?(): Promise<number | null>;
   today(): string;
   newReservationId(): string;
+  /**
+   * Auth middleware (src/auth/index.ts). Wired in index.ts so the
+   * deployed Worker always requires a session JWT on completions and
+   * usage; omitted only in unit tests of the pool logic. Returns
+   * claims, or a Response to send as-is.
+   */
+  authenticate?(request: Request): Promise<SessionClaims | Response>;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -110,6 +118,12 @@ export async function handleCompletions(
   request: Request,
   deps: RouteDeps,
 ): Promise<Response> {
+  let claims: SessionClaims | null = null;
+  if (deps.authenticate) {
+    const auth = await deps.authenticate(request);
+    if (auth instanceof Response) return auth;
+    claims = auth;
+  }
   let body: unknown;
   try {
     body = await request.json();
@@ -127,6 +141,14 @@ export async function handleCompletions(
       400,
     );
   }
+
+  // JWT tier is authoritative; a client-claimed tier in the body is
+  // ignored. Plus bypasses the sponsor pool (plan 9.5) but never the
+  // kill-switch; guest/free reserve against it below.
+  const effectiveTier =
+    claims && (claims.tier === "free" || claims.tier === "guest")
+      ? claims.tier
+      : parsed.tier;
 
   const killSwitch = await deps.loadKillSwitch();
   if (killSwitch.paused) {
@@ -165,13 +187,28 @@ export async function handleCompletions(
     );
   }
 
+  if (claims?.tier === "plus") {
+    // Plus pays its own way and never draws the sponsor pool; no
+    // provider route exists yet, so nothing is spent.
+    return json(
+      {
+        error: "provider_not_configured",
+        mode: "paid",
+        tier: "plus",
+        message: "No paid provider route is configured yet. Nothing was spent.",
+        fallback: ["byok"],
+      },
+      501,
+    );
+  }
+
   const pool = await deps.loadPool();
   const reservationId = deps.newReservationId();
   const decision = await deps.budget.reserve({
     day: pool.day || deps.today(),
     poolUsdMicros: pool.poolUsdMicros,
     reservationId,
-    tier: parsed.tier,
+    tier: effectiveTier,
     maxCostUsdMicros: parsed.maxCostUsdMicros,
   });
   if (!decision.allowed) {
@@ -208,12 +245,17 @@ export async function handleUsage(
   request: Request,
   deps: RouteDeps,
 ): Promise<Response> {
+  let claims: SessionClaims | null = null;
+  if (deps.authenticate) {
+    const auth = await deps.authenticate(request);
+    if (auth instanceof Response) return auth;
+    claims = auth;
+  }
   const pool = await deps.loadPool();
   // Share comes from server counts only. A client-supplied
   // ?active_free_users= must never inflate/deflate a share, so the
   // query string is ignored entirely; until server counts exist the
   // share is null (unknown), never faked.
-  void request;
   const serverActive = deps.loadActiveFreeUsers
     ? await deps.loadActiveFreeUsers()
     : null;
@@ -233,7 +275,9 @@ export async function handleUsage(
     active_free_users: active,
     your_share_usd_micros:
       active === null ? null : perUserShareUsdMicros(pool.poolUsdMicros, active),
-    // No auth/per-user ledger yet: null, never faked.
+    user_id: claims?.sub ?? null,
+    tier: claims?.tier ?? null,
+    // No per-user ledger yet: null, never faked.
     model: null,
     provider: null,
     last_request_cost_usd_micros: null,
