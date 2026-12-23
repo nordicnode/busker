@@ -24,11 +24,16 @@
 // PASS 272 selective hardening (Space PASS 272 tar df2eb319 vs
 // 426cc23, repo-native): a throwing CONFIG getter / junk get
 // fails closed instead of escaping loadRuntimeConfig.
+// PASS 287 selective hardening (Space PASS 287 tar 074a35c1 vs
+// 75aa311, repo-native): disabled-route entries must be sane
+// route ids, agreeing with kill-switch.ts; an unmatchable
+// entry (wildcard/punctuation/controls) fails closed in both.
 //
 // code): exactly BETA_CONFIG_SEED below, daily_paid_pool absent
 // ($0), sponsors off, enabling vars unset.
 
 import { KILL_SWITCH_KV_KEY } from "./kill-switch.ts";
+import { isSaneProviderId } from "./provider.ts";
 
 export const RUNTIME_CONFIG_MAX_BYTES = 16_384;
 export const DAILY_CAP_HARD_USD_MICROS = 1_000_000; // $1/day
@@ -173,11 +178,7 @@ function parseRuntimeConfigInner(value: unknown): RuntimeConfig {
       for (const entry of routes) {
         if (typeof entry !== "string") return FAIL_CLOSED;
         const route = entry.trim();
-        if (
-          route.length === 0 ||
-          route.length > 128 ||
-          [...route].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127)
-        ) {
+        if (!isSaneProviderId(route, 128)) {
           return FAIL_CLOSED;
         }
         union.add(route);
