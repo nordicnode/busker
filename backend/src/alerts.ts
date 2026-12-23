@@ -1,7 +1,8 @@
 // Money/cache alerts, pure adapters (selective TS port of backend
 // Space delta alerts.mjs, PASS 227 bundle; no download actions,
-// port of inspected rules). Adapters are pure and unwired: sink is
-// injected only, no external delivery, no table/binding/route.
+// port of inspected rules). Adapters are pure; observe/gate wiring is
+// createD1AlertStore below (migration 0010) via routes/index.
+// No external delivery/sink is configured.
 // null = malformed, do-not-reconcile (never resolves live alerts);
 // [] = healthy/ineligible (resolves). Payloads are allowlisted
 // money/token/bps metadata only; content fields refuse the whole
@@ -197,4 +198,120 @@ export class AlertStore {
   list(): Alert[] {
     return [...this.active.values()];
   }
+}
+
+/** Port the completions route depends on (observe + critical gate). */
+export interface AlertPort {
+  observe(source: Alert["source"], alerts: Alert[] | null): Promise<void>;
+  paidGateBlocked(): Promise<boolean>;
+}
+
+interface AlertDb {
+  prepare(sql: string): {
+    bind(...values: unknown[]): {
+      run(): Promise<unknown>;
+      all<T>(): Promise<{ results?: T[] }>;
+      first<T>(): Promise<T | null>;
+    };
+  };
+}
+
+/**
+ * D1-backed alert state (migration 0010): dedupe by
+ * source:kind:scope, [] resolves that source's active alerts, null
+ * reconciles nothing, unacked unresolved critical blocks the paid
+ * gate. Broken store throws; the caller fails paid closed. Sink /
+ * external delivery is still not configured here.
+ */
+export function createD1AlertStore(
+  db: AlertDb,
+  nowMs: () => number = () => Date.now(),
+): AlertPort & {
+  ack(key: string, by: string, reason: string): Promise<boolean>;
+} {
+  return {
+    async observe(source, alerts) {
+      if (alerts === null) return;
+      const now = nowMs();
+      const seen = new Set<string>();
+      for (const alert of alerts) {
+        if (alert.source !== source) continue;
+        const key = `${alert.source}:${alert.kind}:${alert.scope}`;
+        seen.add(key);
+        await db
+          .prepare(
+            `INSERT INTO alert_state
+               (alert_key, source, kind, scope, severity, payload_json,
+                first_seen_ms, last_seen_ms, resolved_at_ms)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT(alert_key) DO UPDATE SET
+               severity = excluded.severity,
+               payload_json = excluded.payload_json,
+               last_seen_ms = excluded.last_seen_ms,
+               resolved_at_ms = NULL`,
+          )
+          .bind(
+            key,
+            alert.source,
+            alert.kind,
+            alert.scope,
+            alert.severity,
+            JSON.stringify(alert.payload),
+            now,
+            now,
+          )
+          .run();
+      }
+      const active = await db
+        .prepare(
+          `SELECT alert_key FROM alert_state
+            WHERE source = ? AND resolved_at_ms IS NULL`,
+        )
+        .bind(source)
+        .all<{ alert_key: string }>();
+      for (const row of active.results ?? []) {
+        if (!seen.has(row.alert_key)) {
+          await db
+            .prepare(
+              `UPDATE alert_state SET resolved_at_ms = ?
+                WHERE alert_key = ? AND resolved_at_ms IS NULL`,
+            )
+            .bind(now, row.alert_key)
+            .run();
+        }
+      }
+    },
+    async paidGateBlocked() {
+      const row = await db
+        .prepare(
+          `SELECT alert_key FROM alert_state
+            WHERE severity = 'critical' AND resolved_at_ms IS NULL
+              AND ack_by IS NULL LIMIT 1`,
+        )
+        .bind()
+        .first<{ alert_key: string }>();
+      return row !== null && row !== undefined;
+    },
+    async ack(key, by, reason) {
+      if (by !== "hal" && by !== "mikey") return false;
+      if (!reason || reason.length > 200) return false;
+      const row = await db
+        .prepare(
+          `SELECT alert_key FROM alert_state
+            WHERE alert_key = ? AND resolved_at_ms IS NULL`,
+        )
+        .bind(key)
+        .first<{ alert_key: string }>();
+      if (!row) return false;
+      await db
+        .prepare(
+          `UPDATE alert_state
+              SET ack_by = ?, ack_reason = ?, ack_at_ms = ?
+            WHERE alert_key = ?`,
+        )
+        .bind(by, reason, nowMs(), key)
+        .run();
+      return true;
+    },
+  };
 }
