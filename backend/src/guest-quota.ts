@@ -225,7 +225,23 @@ export async function authorizeGuestPoolRequest(input: {
   } catch {
     allowed = undefined;
   }
-  if (allowed !== true) {
+  // An allowed decision must carry the full safe shape too:
+  // spend_authorized/pool figures are never taken on trust.
+  let shapeOk = false;
+  try {
+    const raw = guest as unknown as Record<string, unknown> | null;
+    shapeOk =
+      allowed === true &&
+      typeof raw?.replay === "boolean" &&
+      Number.isSafeInteger(raw?.remaining) &&
+      (raw?.remaining as number) >= 0 &&
+      (raw?.remaining as number) <= GUEST_DAILY_MAX &&
+      raw?.spend_authorized === false &&
+      raw?.pool_micro_usd === 0;
+  } catch {
+    shapeOk = false;
+  }
+  if (!shapeOk) {
     await release();
     const known =
       reason === "guest_quota_exhausted" ||
@@ -238,7 +254,10 @@ export async function authorizeGuestPoolRequest(input: {
       : known === "guest_quota_unavailable" ? 503 : 403;
     return { allowed: false, status, reason: known };
   }
-  return { allowed: true, guest };
+  return {
+    allowed: true,
+    guest: guest as Extract<GuestReserveDecision, { allowed: true }>,
+  };
 }
 
 /** Durable Object shell: singleton, serialised reserve. Binding
