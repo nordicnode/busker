@@ -117,7 +117,9 @@ site.
 - Never raise a free cap without `revenue_per_user_day > cost_per_user_day`.
 - The global daily spend kill-switch must exist before any external user
   gets access.
-- Pull requests open as drafts; Mikey merges. Never push to `main` directly.
+- Pull requests open as drafts; HAL reviews and merges them (Mikey
+  delegated merging 2026-12-23, superseding plan.md). Never push to
+  `main` directly.
 
 ### Local development (backend)
 

@@ -42,3 +42,12 @@ and a backend that forwards prompts unmutated. B-018 gates raised:
 scripted 20-turn session >= 90% cumulative hit rate including the
 cold turn and >= 95% on turns 5-20; the plan's 85% becomes the alert
 floor. Full rules and measurement: docs/CACHING.md.
+
+## ADR-0006: HAL merges pull requests (2026-12-23)
+
+Mikey: the plan said he should be responsible for merging PRs, but
+he would rather leave that in HAL's hands. Supersedes plan.md's
+"draft PRs, Mikey merges" rule. PRs still open as drafts and never
+push `main` directly; HAL reviews, checks CI is green, merges, and
+reports what landed. Spending, signups, deletions, new computer
+access, and outreach still need Mikey separately.
