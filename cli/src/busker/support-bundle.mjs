@@ -55,6 +55,22 @@ const BUNDLE_KEYS = new Set([
 const APP_KEYS = Object.freeze(["version", "platform", "arch", "node_major"]);
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 
+// Shape alone accepts 9999-99-99T99:99:99Z; require a real calendar
+// instant that round-trips through Date unchanged.
+function isRealIsoTime(value) {
+  if (typeof value !== "string" || !ISO_TIME.test(value)) return false;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return false;
+  const [datePart, timePart] = value.split("T");
+  const [y, mo, d] = datePart.split("-").map(Number);
+  const [h, mi, sec] = timePart.replace(/Z$/, "").split(":").map((x) => Math.floor(Number(x)));
+  return (
+    parsed.getUTCFullYear() === y && parsed.getUTCMonth() + 1 === mo &&
+    parsed.getUTCDate() === d && parsed.getUTCHours() === h &&
+    parsed.getUTCMinutes() === mi && parsed.getUTCSeconds() === sec
+  );
+}
+
 function isPlainishObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -119,7 +135,14 @@ function buildErrors(errors) {
     if (out.length >= MAX_BUNDLE_ERRORS) break;
     // Only reports that pass exact-shape validation ride along;
     // anything else is dropped, never repaired into the bundle.
-    if (validateCrashReport(entry).ok) out.push(entry);
+    // Copy + freeze: the bundle must not change after validation
+    // because the caller mutated a report it still holds.
+    if (validateCrashReport(entry).ok) {
+      out.push(Object.freeze({
+        ...entry,
+        context: Object.freeze({ ...(entry.context ?? {}) }),
+      }));
+    }
   }
   return out;
 }
@@ -166,14 +189,16 @@ export function buildSupportBundle(input) {
   };
   if (generatedGot.value !== undefined) {
     if (
-      typeof generatedGot.value !== "string" ||
-      !ISO_TIME.test(generatedGot.value)
+      !isRealIsoTime(generatedGot.value)
     ) {
       return null;
     }
     bundle.generated_at = generatedGot.value;
   }
   if (!validateSupportBundle(bundle).ok) return null;
+  bundle.errors = Object.freeze(bundle.errors);
+  bundle.app = Object.freeze(bundle.app);
+  bundle.settings = Object.freeze(bundle.settings);
   return Object.freeze(bundle);
 }
 
@@ -182,6 +207,16 @@ export function buildSupportBundle(input) {
 // survived projection, the bundle fails closed instead of
 // shipping it to a support reader.
 export function validateSupportBundle(bundle) {
+  try {
+    return validateSupportBundleInner(bundle);
+  } catch {
+    // Throwing getters / proxies fail closed, never throw the
+    // caller's junk back at it (header promise).
+    return { ok: false, failures: ["bundle: unreadable"] };
+  }
+}
+
+function validateSupportBundleInner(bundle) {
   const failures = [];
   if (!isPlainishObject(bundle)) {
     return { ok: false, failures: ["bundle: not an object"] };
@@ -231,7 +266,7 @@ export function validateSupportBundle(bundle) {
   }
   if (
     bundle.generated_at !== undefined &&
-    (typeof bundle.generated_at !== "string" || !ISO_TIME.test(bundle.generated_at))
+    !isRealIsoTime(bundle.generated_at)
   ) {
     failures.push("generated_at: invalid");
   }
