@@ -66,7 +66,10 @@ const NETWORK_FIELDS = ["network", "provider"];
 const FLAG_FIELDS = {
   paid: ["paid", "isPaid", "is_paid"],
   affiliate: ["affiliate", "isAffiliate", "is_affiliate"],
-  sponsor: ["sponsored", "isSponsored", "is_sponsored"],
+  // "promoted" is the same paid marker under another name (and never
+  // an allowed label): suppress, never relabel (Space137 i18n).
+  sponsor: ["sponsored", "isSponsored", "is_sponsored",
+    "promoted", "isPromoted", "is_promoted"],
 };
 // Presence of any of these means a paid arrangement exists; at
 // launch that alone suppresses, whatever the declared type.
