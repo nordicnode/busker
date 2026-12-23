@@ -33,14 +33,14 @@ export function autoLinkMode(env = {}, isTTY = false) {
   return "plain";
 }
 
-// Render fixture only: type house so overlay will draw it, reserved
-// example.com destination, never a shipped/serving creative.
+// Render fixture only: type house so overlay will draw it,
+// busker.dev destination, never a shipped/serving creative.
 export const MATRIX_FIXTURE_CREATIVE = Object.freeze({
   id: "matrix-fixture",
   type: "house",
   headline: "Headline a",
-  displayDomain: "example.com",
-  destinationUrl: "https://example.com/plus",
+  displayDomain: "busker.dev",
+  destinationUrl: "https://busker.dev/plus",
   advertiser: "Busker",
   status: "approved",
   approvedBy: "matrix-harness",
