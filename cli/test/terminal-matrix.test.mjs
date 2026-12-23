@@ -1,7 +1,7 @@
 // Terminal matrix harness tests: iTerm2 / Windows Terminal / GNOME
 // OSC 8, plain fallback everywhere else, label always visible.
 // Adapted on landing to overlay.mjs rows; fixture is reserved
-// example.com only, placeholders .example serve nothing, no network.
+// busker.dev only, placeholders .example serve nothing, no network.
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -15,9 +15,9 @@ import {
 
 const byId = (results, id) => results.find((r) => r.id === id);
 const OSC_ROW = "[Ad] Sponsored — Busker: " +
-  "\x1b]8;;https://example.com/plus\x1b\\" +
-  "Headline a\x1b]8;;\x1b\\ (example.com)";
-const PLAIN_ROW = "[Ad] Sponsored — Busker: Headline a (example.com)";
+  "\x1b]8;;https://busker.dev/plus\x1b\\" +
+  "Headline a\x1b]8;;\x1b\\ (busker.dev)";
+const PLAIN_ROW = "[Ad] Sponsored — Busker: Headline a (busker.dev)";
 
 describe("matrix shape", () => {
   test("covers iterm2, windows-terminal, gnome and plain families", () => {
@@ -30,13 +30,13 @@ describe("matrix shape", () => {
     assert.ok(TERMINAL_MATRIX.some((c) => c.expectedLinkMode === "plain"));
   });
 
-  test("case ids unique, env frozen, fixture is reserved-domain only", () => {
+  test("case ids unique, env frozen, fixture is house-domain only", () => {
     assert.equal(new Set(TERMINAL_MATRIX.map((c) => c.id)).size,
       TERMINAL_MATRIX.length);
     assert.ok(Object.isFrozen(TERMINAL_MATRIX));
     assert.ok(TERMINAL_MATRIX.every((c) => Object.isFrozen(c.env)));
     assert.ok(MATRIX_FIXTURE_CREATIVE.destinationUrl
-      .startsWith("https://example.com/"));
+      .startsWith("https://busker.dev/"));
   });
 
   test("autoLinkMode spec: allowlist TTY only, overrides win", () => {
@@ -66,7 +66,7 @@ describe("full matrix run", () => {
       assert.equal(r.linkMode, "osc8", id);
       assert.equal(r.row, OSC_ROW, id);
       assert.equal(r.visibleText,
-        "[Ad] Sponsored — Busker: Headline a (example.com)", id);
+        "[Ad] Sponsored — Busker: Headline a (busker.dev)", id);
       assert.equal(r.hasOsc8, true, id);
       assert.equal(r.hasAdFallback, false, id);
     }
@@ -160,7 +160,7 @@ describe("harness detects regressions", () => {
 
   test("visibleText strips OSC 8 and passes plain/null through", () => {
     assert.equal(visibleText(OSC_ROW),
-      "[Ad] Sponsored — Busker: Headline a (example.com)");
+      "[Ad] Sponsored — Busker: Headline a (busker.dev)");
     assert.equal(visibleText(PLAIN_ROW), PLAIN_ROW);
     assert.equal(visibleText(null), null);
   });
@@ -177,7 +177,7 @@ describe("report format", () => {
         `${TERMINAL_MATRIX.length} pass \\(osc8 4, plain \\d+, ` +
         `label-visible all\\)$`));
     assert.ok(!report.includes("\x1b"));
-    assert.ok(report.includes("\\x1b]8;;https://example.com/plus"));
+    assert.ok(report.includes("\\x1b]8;;https://busker.dev/plus"));
   });
 
   test("hidden rows report as (hidden)", () => {
