@@ -57,6 +57,29 @@ const SECRET_SEGMENTS = new Set([
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+// Execution-hijack variables: not secret-named, so they passed the
+// scrub, but each makes a child process run attacker-chosen code
+// or config (core bugfix nordicnode008, 2026-12-23: env
+// GIT_CONFIG). Removed unless the user explicitly allows the name.
+const DANGEROUS_ENV_PREFIXES = ["GIT_CONFIG", "LD_", "DYLD_"];
+const DANGEROUS_ENV_NAMES = new Set([
+  "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "SSH_ASKPASS",
+  "GIT_EXTERNAL_DIFF", "GIT_PAGER", "PAGER",
+  "NODE_OPTIONS", "BUN_OPTIONS", "DENO_DIR",
+  "PYTHONSTARTUP", "PYTHONPATH", "PERL5OPT", "PERL5LIB", "RUBYOPT",
+  "BASH_ENV", "ENV", "ZDOTDIR", "PROMPT_COMMAND",
+  "OPENSSL_CONF", "CURL_HOME", "WGETRC",
+]);
+
+export function isDangerousEnvName(name) {
+  if (typeof name !== "string") return true;
+  const upper = name.toUpperCase();
+  return (
+    DANGEROUS_ENV_NAMES.has(upper) ||
+    DANGEROUS_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))
+  );
+}
+
 // Credential-shaped values, whatever the variable is called.
 const CREDENTIAL_VALUE =
   /(?:\bsk-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|\bgithub_pat_[A-Za-z0-9_]{8,}|\bAKIA[0-9A-Z]{12,}|\bxox[baprs]-[A-Za-z0-9-]{8,}|\bAIza[A-Za-z0-9_-]{8,}|\bBearer\s+[A-Za-z0-9._-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})/;
@@ -65,7 +88,18 @@ const URL_WITH_PASSWORD = /^[a-z][a-z0-9+.-]*:\/\/[^/@\s:]+:[^/@\s]+@/i;
 export function isSecretEnvName(name) {
   if (typeof name !== "string" || !ENV_NAME.test(name)) return true;
   if (SAFE_ENV_NAMES.has(name)) return false;
-  if (name.includes("PUBLIC_KEY")) return false;
+  // *_PUBLIC_KEY carries no credential, but only when PUBLIC/KEY
+  // are the trailing segments and nothing secret-shaped precedes
+  // them (MY_PRIVATE_PUBLIC_KEY is not a public key).
+  const segments = name.toUpperCase().split("_");
+  if (
+    segments.length >= 2 &&
+    segments[segments.length - 2] === "PUBLIC" &&
+    segments[segments.length - 1] === "KEY" &&
+    !segments.slice(0, -2).some((segment) => SECRET_SEGMENTS.has(segment))
+  ) {
+    return false;
+  }
   return name
     .toUpperCase()
     .split("_")
@@ -128,7 +162,7 @@ export function scrubEnv(env, { allow = [] } = {}) {
     }
     if (
       !allowed.has(name) &&
-      (isSecretEnvName(name) || looksLikeCredential(value))
+      (isSecretEnvName(name) || isDangerousEnvName(name) || looksLikeCredential(value))
     ) {
       removed.push(name);
       continue;
@@ -286,6 +320,30 @@ export function validateForkConfigContent(content) {
         add("literal_secret");
       }
       if (lower === "remote" && child === true) add("remote_enabled");
+      // Code-execution config Busker's injected config never
+      // carries: plugins and MCP shell commands.
+      if (lower === "plugin" && Array.isArray(child) && child.length > 0) {
+        add("plugin_enabled");
+      }
+      if (lower === "command" && (Array.isArray(child) || typeof child === "string")) {
+        add("command_config");
+      }
+      // Destructive action bound to a bare key (no modifier) is
+      // one stray keystroke from deleting a session/exiting
+      // (core bugfix nordicnode008, 2026-12-23: config
+      // destructive keybind).
+      if (lower === "keybinds" && child && typeof child === "object") {
+        for (const [action, binding] of Object.entries(child)) {
+          if (
+            /(delete|exit|quit|kill|abort|clear|remove)/i.test(action) &&
+            typeof binding === "string" &&
+            binding.trim() &&
+            !/(ctrl|alt|meta|super|cmd|shift|leader)\+/i.test(binding)
+          ) {
+            add("destructive_keybind");
+          }
+        }
+      }
       if (
         ["share", "telemetry", "analytics"].includes(lower) &&
         child === true
