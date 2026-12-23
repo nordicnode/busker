@@ -24,6 +24,7 @@ import {
   runFork,
 } from "./busker/fork.mjs";
 import { join } from "node:path";
+import { fetchHouseAdLine, fetchUsage, formatUsage } from "./busker/overlay.mjs";
 
 export const VERSION = "0.1.0";
 
@@ -45,7 +46,7 @@ export function byokStatus(env = process.env) {
 
 export { detectGodotProject };
 
-export async function run(argv, { env = process.env, cwd = process.cwd(), out = console.log, err = console.error, fork = runFork } = {}) {
+export async function run(argv, { env = process.env, cwd = process.cwd(), out = console.log, err = console.error, fork = runFork, fetchFn = fetch } = {}) {
   const [cmd, ...rest] = argv;
   if (cmd === "--version" || cmd === "-v" || cmd === "version") {
     out(`busker ${VERSION} (opencode fork ${UPSTREAM_PIN.slice(0, 7)})`);
@@ -60,6 +61,26 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     }
     if (code === 0) markPrewarmed(env);
     return code;
+  }
+  if (cmd === "usage") {
+    // Tier/pool/share from the backend. JWT by env/file reference
+    // only, never printed. House ad (disabled by default) renders
+    // on stderr as labelled CLI chrome, separate from model output.
+    const flag = (name, dflt) => {
+      const i = rest.indexOf(name);
+      const n = i >= 0 ? Number.parseInt(rest[i + 1], 10) : NaN;
+      return Number.isInteger(n) && n >= 0 ? n : dflt;
+    };
+    const { body, error } = await fetchUsage({ env, fetchFn });
+    if (error) { out(error); return 1; }
+    out(formatUsage(body));
+    const adLine = await fetchHouseAdLine({
+      env, fetchFn, tier: body.tier,
+      turnCount: flag("--turns", 0),
+      viewableToday: flag("--viewable-today", 0),
+    });
+    if (adLine) err(adLine);
+    return 0;
   }
   if (cmd === "prewarm") {
     // Pay the fork's first-run bootstrap/provider-install cost up
@@ -102,6 +123,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
         "  busker doctor      BYOK key presence (names only) + Godot detection",
         "  busker prewarm     pay first-run fork bootstrap cost up front [--model provider/model]",
         "  busker godot       Godot launch-wedge pack status for this directory",
+        "  busker usage       tier / daily pool / your share from the backend (BUSKER_API_URL)",
         "  busker run <msg>   agent run via the OpenCode fork (BYOK config: cli/src/busker/fork.mjs)",
         "  busker mini        interactive TUI via the OpenCode fork",
         "",
