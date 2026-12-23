@@ -6,10 +6,13 @@ import {
   type ReserveDecision,
 } from "./pool-budget.ts";
 
-// // GlobalBudget Durable Object: the single serialisation point for pool
+// GlobalBudget Durable Object: the single serialisation point for pool
 // reservations. State is persisted per day; a new day (or a pool figure
 // that shrank, e.g. a corrected nightly computation) is adopted on the
 // next reserve call, never widened mid-day beyond what KV says.
+/** A reservation not settled/released within this window is charged at max. */
+export const RESERVATION_TTL_MS = 10 * 60 * 1000;
+
 export class GlobalBudget extends DurableObject<Env> {
   private async load(day: string, poolUsdMicros: number): Promise<PoolBudget> {
     const stored = await this.ctx.storage.get<PoolBudgetState>("state");
@@ -33,7 +36,9 @@ export class GlobalBudget extends DurableObject<Env> {
     maxCostUsdMicros: number;
   }): Promise<ReserveDecision> {
     const budget = await this.load(input.day, input.poolUsdMicros);
-    const decision = budget.reserve(input);
+    const nowMs = Date.now();
+    budget.expireStale(nowMs, RESERVATION_TTL_MS);
+    const decision = budget.reserve({ ...input, nowMs });
     await this.ctx.storage.put("state", budget.snapshot());
     return decision;
   }
@@ -43,6 +48,15 @@ export class GlobalBudget extends DurableObject<Env> {
     if (!stored) return;
     const budget = PoolBudget.fromState(stored);
     budget.settle(reservationId, actualCostUsdMicros);
+    await this.ctx.storage.put("state", budget.snapshot());
+  }
+
+  /** Release a reservation without spending (request failed pre-route). */
+  async release(reservationId: string): Promise<void> {
+    const stored = await this.ctx.storage.get<PoolBudgetState>("state");
+    if (!stored) return;
+    const budget = PoolBudget.fromState(stored);
+    budget.release(reservationId);
     await this.ctx.storage.put("state", budget.snapshot());
   }
 

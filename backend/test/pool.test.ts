@@ -5,6 +5,7 @@ import {
   loadDailyPaidPool,
   parseDailyPaidPool,
   perUserShareUsdMicros,
+  recognisedRevenueUsdMicros,
   rolloverUsdMicros,
 } from "../src/pool.ts";
 import { PoolBudget } from "../src/budget/pool-budget.ts";
@@ -19,8 +20,20 @@ test("pool = yesterday revenue + credits + rollover - infra, floored at 0", () =
       rolloverUsdMicros: 100_000,
       fixedInfraUsdMicros: 166_667,
       sponsorGateOpen: true,
+      revenueHoldbackBps: 0,
     }),
     1_433_333,
+  );
+  // Default 20% holdback applies to revenue only, not credits.
+  assert.equal(
+    computeDailyPaidPoolUsdMicros({
+      yesterdayRevenueUsdMicros: 1_000_000,
+      creditsAllottedUsdMicros: 500_000,
+      rolloverUsdMicros: 100_000,
+      fixedInfraUsdMicros: 166_667,
+      sponsorGateOpen: true,
+    }),
+    1_233_333,
   );
   // Infra exceeding revenue never makes a negative pool (no debt).
   assert.equal(
@@ -134,7 +147,7 @@ test("BYOK is unaffected by an empty or exhausted pool", () => {
   assert.equal(budget.spentUsdMicros, 0);
 });
 
-test("concurrent reservations cannot overspend beyond one request's max cost", async () => {
+test("concurrent reservations can never overspend the pool", async () => {
   const pool = 100_000; // $0.10
   const maxCost = 30_000; // $0.03 per request
   const budget = new PoolBudget(TODAY, pool);
@@ -151,11 +164,28 @@ test("concurrent reservations cannot overspend beyond one request's max cost", a
     ),
   );
   const allowed = decisions.filter((d) => d.allowed).length;
-  // 4 reservations commit $0.12 (crossing the pool by < one max cost);
-  // the 5th onwards see committed >= pool and are refused.
-  assert.equal(allowed, 4);
-  assert.ok(budget.reservedUsdMicros <= pool + maxCost);
-  assert.ok(budget.reservedUsdMicros - pool < maxCost);
+  // Only 3 x $0.03 fit in $0.10; the 4th would cross the pool.
+  assert.equal(allowed, 3);
+  assert.ok(budget.reservedUsdMicros <= pool);
+});
+
+test("a request whose max cost exceeds what is left is refused", () => {
+  const budget = new PoolBudget(TODAY, 50_000);
+  const d = budget.reserve({ reservationId: "big", tier: "free", maxCostUsdMicros: 50_001 });
+  assert.equal(d.allowed, false);
+  if (!d.allowed) assert.equal(d.reason, "paid_pool_exhausted");
+});
+
+test("leaked reservations expire at full max cost", () => {
+  const budget = new PoolBudget(TODAY, 100_000);
+  budget.reserve({ reservationId: "leak", tier: "free", maxCostUsdMicros: 40_000, nowMs: 0 });
+  budget.reserve({ reservationId: "fresh", tier: "free", maxCostUsdMicros: 10_000, nowMs: 590_000 });
+  assert.equal(budget.expireStale(600_000, 600_000), 1);
+  assert.equal(budget.spentUsdMicros, 40_000);
+  assert.equal(budget.reservedUsdMicros, 10_000);
+  // A late settle for the expired reservation is ignored (already charged).
+  budget.settle("leak", 1);
+  assert.equal(budget.spentUsdMicros, 40_000);
 });
 
 test("settle releases the unused part of a reservation", () => {
@@ -169,6 +199,10 @@ test("settle releases the unused part of a reservation", () => {
     false,
   );
   budget.settle("a", 10_000);
+  assert.equal(
+    budget.reserve({ reservationId: "c", tier: "free", maxCostUsdMicros: 40_001 }).allowed,
+    false,
+  );
   assert.equal(budget.spentUsdMicros, 10_000);
   assert.equal(
     budget.reserve({ reservationId: "b", tier: "free", maxCostUsdMicros: 40_000 }).allowed,
@@ -180,4 +214,39 @@ test("per-user share splits the pool, $0 when pool or users unknown", () => {
   assert.equal(perUserShareUsdMicros(1_000_000, 4), 250_000);
   assert.equal(perUserShareUsdMicros(0, 4), 0);
   assert.equal(perUserShareUsdMicros(1_000_000, 0), 0);
+});
+
+test("prepaid sponsorship is spread across its period, not spent in a day", () => {
+  const month = {
+    amountUsdMicros: 300_000_000, // $300
+    receivedDay: "2027-01-01",
+    periodStartDay: "2027-01-01",
+    periodEndDay: "2027-01-30", // 30 days
+  };
+  assert.equal(recognisedRevenueUsdMicros([month], "2027-01-01"), 10_000_000);
+  assert.equal(recognisedRevenueUsdMicros([month], "2027-01-30"), 10_000_000);
+  assert.equal(recognisedRevenueUsdMicros([month], "2027-01-31"), 0);
+  assert.equal(recognisedRevenueUsdMicros([month], "2026-12-31"), 0);
+});
+
+test("refunds reduce recognised revenue; nothing before money arrives", () => {
+  const late = {
+    amountUsdMicros: 300_000_000,
+    refundedUsdMicros: 150_000_000,
+    receivedDay: "2027-01-16", // paid half-way through its period
+    periodStartDay: "2027-01-01",
+    periodEndDay: "2027-01-30",
+  };
+  assert.equal(recognisedRevenueUsdMicros([late], "2027-01-10"), 0);
+  assert.equal(recognisedRevenueUsdMicros([late], "2027-01-16"), 5_000_000);
+  // One-off payment with no period: all on the day received.
+  assert.equal(
+    recognisedRevenueUsdMicros([{ amountUsdMicros: 2_000_000, receivedDay: "2027-01-05" }], "2027-01-05"),
+    2_000_000,
+  );
+  // Garbage entries fund nothing.
+  assert.equal(
+    recognisedRevenueUsdMicros([{ amountUsdMicros: -1, receivedDay: "2027-01-05" }], "2027-01-05"),
+    0,
+  );
 });

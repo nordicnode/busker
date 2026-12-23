@@ -77,9 +77,35 @@ Implementation: `backend/src/pool.ts` (computation + KV read, key
 `daily-paid-pool`, written nightly from `revenue_ledger`/`credits`,
 migration 0002), reserve-based enforcement in
 `backend/src/budget/pool-budget.ts` + `GlobalBudget` Durable Object
-(concurrency overshoot bounded by one request's max cost), runtime KV
+(see ADR-0008: zero overshoot), runtime KV
 kill-switch kept for the emergency pause. Radical transparency:
 `/usage` and a public Open Books page (docs/TRANSPARENCY.md). LLC
 formation is deferred until revenue covers it. Provider-side prepaid
 balances/spend limits at the current pool, never auto-recharge
 (infra/README.md).
+
+## ADR-0008: Close the remaining loss paths in the paid pool (2026-12-23)
+
+Review of ADR-0007 found three ways the pool could still cost Mikey money:
+
+1. **Overshoot.** `reserve()` admitted a request whenever spend was below
+   the pool, then reserved its full max cost, so one request could push
+   spend past the pool. Now a request is admitted only if
+   `spent + reserved + maxCost <= pool`. Spend can never exceed the pool.
+2. **Lumpy revenue.** "Yesterday's revenue" treated a prepaid month-long
+   sponsorship as one day's income, so it was spent within about a week
+   (7-day rollover) and a later refund would be real cash out. Revenue is
+   now *recognised*: each payment is spread evenly over the period it
+   covers (`period_start`/`period_end`, migration 0003), never before the
+   money arrived, net of `refunded_usd_micros`
+   (`recognisedRevenueUsdMicros` in `pool.ts`). The nightly job must feed
+   recognised revenue, not received revenue, into the pool.
+3. **Clawbacks.** Refunds, chargebacks and ad-network clawbacks can land
+   after the money is spent. A default 20% revenue holdback
+   (`DEFAULT_REVENUE_HOLDBACK_BPS = 2000`) is kept out of the pool. Credits
+   are not held back. An invalid holdback fails closed to 100%.
+
+Also: `GlobalBudget` gains a `release()` RPC, and reservations not settled
+or released within 10 minutes (`RESERVATION_TTL_MS`) are charged at their
+full max cost and dropped, so a crashed Worker can't leak pool or make a
+request look free.
