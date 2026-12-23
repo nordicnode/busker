@@ -24,6 +24,8 @@ export const FIRST_TURNS_SUPPRESSED = 3;
 // single definition so next/waterfall/usage/perf cannot drift.
 export const ELIGIBILITY_REASONS = Object.freeze({
   plan: "plan_not_free_or_guest",
+  byokRoute: "byok_route_no_ads",
+  unknownRoute: "route_unknown_no_ads",
   firstTurns: "first_turns_suppressed",
   dailyCap: "daily_cap_reached",
   width: "width_below_32",
@@ -35,6 +37,20 @@ export const DAILY_CAP_REASON = ELIGIBILITY_REASONS.dailyCap;
 export const VIEWABLE_FOCUS_MS = 1000;
 export const MAX_URL_BYTES = 2083;
 export const ELIGIBLE_PLANS = new Set(["free", "guest"]);
+// Ads fund Busker-served inference only. A BYOK route (user's own
+// key, direct to provider, their bill) never carries ads, whatever
+// the account plan says -- a Free account on its own key is BYOK.
+// Route is optional for legacy callers (plan check alone), but a
+// supplied route must be a known Busker-served route: byok refuses
+// outright and junk fails closed rather than falling back to plan.
+export const AD_ELIGIBLE_ROUTES = new Set(["pool", "promo"]);
+export function routeAdsReason(route) {
+  if (route === undefined || route === null) return null;
+  if (typeof route !== "string") return ELIGIBILITY_REASONS.unknownRoute;
+  const r = route.trim().toLowerCase();
+  if (r === "byok") return ELIGIBILITY_REASONS.byokRoute;
+  return AD_ELIGIBLE_ROUTES.has(r) ? null : ELIGIBILITY_REASONS.unknownRoute;
+}
 export const PLAIN_SUFFIX = " (/ad)";
 const MIMICRY_PREFIXES = ["error:", "warning:", "warn:", "system:", "notice:"];
 
@@ -104,7 +120,7 @@ export function validateCreative(input) {
 }
 
 export function isEligible({
-  plan, turnCount, viewableTodayHouseTotal,
+  plan, route, turnCount, viewableTodayHouseTotal,
   width = null, hasEligiblePaid = false, creative = null,
   // snake_case aliases
   turn_count, viewable_today_house_total, has_eligible_paid,
@@ -113,6 +129,8 @@ export function isEligible({
   viewableTodayHouseTotal ??= viewable_today_house_total;
   hasEligiblePaid = has_eligible_paid ?? hasEligiblePaid;
   const reasons = [];
+  const routeReason = routeAdsReason(route);
+  if (routeReason) reasons.push(routeReason);
   if (typeof plan !== "string" ||
       !ELIGIBLE_PLANS.has(plan.trim().toLowerCase()))
     reasons.push(PLAN_REASON);

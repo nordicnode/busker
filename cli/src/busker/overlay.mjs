@@ -126,15 +126,29 @@ export function formatUsage(body = {}) {
 // default: enabled must be explicitly true (BUSKER_HOUSE_ADS_ENABLED)
 // and the backend flag must also be on — either side off serves
 // nothing. Kill switch wins over everything.
+// Mirror of backend routeAdsReason (house.mjs): BYOK route never
+// carries ads whatever the account tier, junk route fails closed,
+// absent route keeps the legacy tier-only check.
+export function routeAdsReason(route) {
+  if (route === undefined || route === null) return null;
+  if (typeof route !== "string") return "route_unknown_no_ads";
+  const r = route.trim().toLowerCase();
+  if (r === "byok") return "byok_route_no_ads";
+  return r === "pool" || r === "promo" ? null : "route_unknown_no_ads";
+}
+
 export function houseAdEligibility({
   enabled = false,
   killSwitch = false,
   tier,
+  route,
   turnCount = 0,
   viewableToday = 0,
 } = {}) {
   if (killSwitch) return { eligible: false, reason: "kill_switch" };
   if (enabled !== true) return { eligible: false, reason: "ads_disabled" };
+  const routeReason = routeAdsReason(route);
+  if (routeReason) return { eligible: false, reason: routeReason };
   if (typeof tier !== "string" ||
       !ELIGIBLE_TIERS.has(tier.trim().toLowerCase())) {
     return { eligible: false, reason: "plan_not_free_or_guest" };
@@ -175,6 +189,7 @@ export async function fetchHouseAdLine({
   fetchFn = fetch,
   readFile = readFileSync,
   tier,
+  route,
   turnCount = 0,
   viewableToday = 0,
   tags,
@@ -187,6 +202,7 @@ export async function fetchHouseAdLine({
     enabled: config.houseAdsEnabled,
     killSwitch: config.killSwitch,
     tier,
+    route,
     turnCount,
     viewableToday,
   });
