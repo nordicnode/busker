@@ -2,7 +2,7 @@
 // Rebrand is overlay-only: binary name `busker`, BYOK config, Godot pack.
 // No prompt mutation (docs/CACHING.md); upstream LICENSE kept intact.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,14 +42,56 @@ export function forkEntryPath() {
  * calls; no env kill-switch upstream), and the remote tunnel stays
  * opt-in only (`pair --remote` / config.remote, never default).
  */
-export function forkEnv(env = process.env) {
+export function forkEnv(env = process.env, { cwd = process.cwd() } = {}) {
   const out = {
     ...env,
     OPENCODE_DISABLE_AUTOUPDATE: env.OPENCODE_DISABLE_AUTOUPDATE ?? "1",
     OPENCODE_DISABLE_MODELS_FETCH: env.OPENCODE_DISABLE_MODELS_FETCH ?? "1",
   };
   if (env.BUSKER_ALLOW_OPENCODE_KEY !== "1") delete out.OPENCODE_API_KEY;
+  const content = buskerConfigContent(env, cwd);
+  if (content !== undefined) out.OPENCODE_CONFIG_CONTENT = content;
   return out;
+}
+
+/**
+ * Godot auto-detect: project.godot in the working directory enables
+ * the Godot pack (cli/godot/pack.md) as fork instructions. Absent =
+ * no-op, nothing injected. Name read for display only.
+ */
+export function detectGodotProject(cwd = process.cwd()) {
+  const projectFile = join(cwd, "project.godot");
+  if (!existsSync(projectFile)) return { isGodot: false };
+  let name = null;
+  try {
+    const match = readFileSync(projectFile, "utf8").match(/config\/name="([^"]+)"/);
+    if (match) name = match[1];
+  } catch {
+    // Unreadable project file still counts as a Godot project.
+  }
+  return { isGodot: true, name };
+}
+
+export function godotPackPath() {
+  const here = dirname(fileURLToPath(import.meta.url)); // cli/src/busker
+  return join(here, "..", "..", "godot", "pack.md");
+}
+
+/**
+ * Injected fork config (OPENCODE_CONFIG_CONTENT), overlay-first:
+ * BYOK providers (env references only, never key values) plus, in a
+ * Godot project, the Godot pack as instructions. The user's own
+ * OPENCODE_CONFIG_CONTENT always wins (returns undefined, untouched),
+ * and BUSKER_DISABLE_BYOK_CONFIG=1 opts out entirely. Project
+ * opencode.json still layers above this upstream, so a project's
+ * own providers/models keep working.
+ */
+export function buskerConfigContent(env = process.env, cwd = process.cwd()) {
+  if (env.OPENCODE_CONFIG_CONTENT !== undefined) return undefined;
+  if (env.BUSKER_DISABLE_BYOK_CONFIG === "1") return undefined;
+  const config = byokConfig();
+  if (detectGodotProject(cwd).isGodot) config.instructions = [godotPackPath()];
+  return JSON.stringify(config);
 }
 
 const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
@@ -124,7 +166,7 @@ export function runFork(
     const child = spawnFn("bun", [forkEntryPath(), ...argv], {
       cwd,
       stdio: watchSilence ? ["inherit", "pipe", "pipe"] : "inherit",
-      env: forkEnv(env),
+      env: forkEnv(env, { cwd }),
       detached: process.platform !== "win32",
     });
     let forwarded = null;
@@ -223,8 +265,9 @@ export const FIRST_RUN_NOTICE =
 /**
  * BYOK provider config for the fork (opencode.json fragment).
  * Direct user-key only: keys referenced by env var name, never values,
- * never sent to Busker. Anthropic + DeepSeek included (legal re-check
- * pending; terms risk is resale, not direct user-key use).
+ * never sent to Busker. Anthropic + DeepSeek included direct-only
+ * (legal cleared 2026-12-23: own key direct is not resale;
+ * subscription OAuth and pooled/server routes stay excluded).
  */
 export function byokConfig() {
   return {
