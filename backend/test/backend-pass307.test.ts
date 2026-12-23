@@ -18,7 +18,10 @@ import {
   PROMO_BADGE,
   validateProviderResult,
 } from "../src/provider.ts";
-import { PoolBudget } from "../src/budget/pool-budget.ts";
+import {
+  PoolBudget,
+  type PoolBudgetState,
+} from "../src/budget/pool-budget.ts";
 
 const TODAY = "2026-12-23";
 const MESSAGES = [{ role: "user", content: "hello" }];
@@ -100,7 +103,7 @@ test("junk pool/state figures fail closed, never manufacture headroom", () => {
       .allowed,
     false,
   );
-  for (const state of [
+  const junkStates: PoolBudgetState[] = [
     { day: TODAY, poolUsdMicros: 50_000, spentUsdMicros: Number.NaN, reservations: {} },
     {
       day: TODAY,
@@ -114,7 +117,8 @@ test("junk pool/state figures fail closed, never manufacture headroom", () => {
       spentUsdMicros: 0,
       reservations: { a: Number.POSITIVE_INFINITY },
     },
-  ]) {
+  ];
+  for (const state of junkStates) {
     const budget = PoolBudget.fromState(state);
     assert.equal(
       budget.reserve({ reservationId: "b", tier: "free", maxCostUsdMicros: 1 })
