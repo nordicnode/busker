@@ -642,6 +642,16 @@ async function readCompletionsJson(
         const { done, value } = await reader.read();
         if (done) break;
         if (!value) continue;
+        // Chunk-count cap too: millions of 1-byte chunks stay
+        // under the byte cap while burning memory/CPU per chunk.
+        if (chunks.length >= 65_536) {
+          try {
+            await reader.cancel();
+          } catch {
+            // Already over the cap; refusal stands either way.
+          }
+          return { ok: false, tooLarge: true };
+        }
         total += value.byteLength;
         if (total > COMPLETIONS_BODY_MAX_BYTES) {
           try {
@@ -843,8 +853,14 @@ export async function handleCompletions(
     let promoProvider: ProviderPort | null = null;
     try {
       const promo = deps.promo;
-      if (promo && Array.isArray(promo.models)) promoModels = [...promo.models];
-      if (typeof promo?.badge === "string") promoBadge = promo.badge;
+      // Single-read snapshot: models/badge getters cannot flip
+      // between the typeof check and the value actually used.
+      const modelsRaw: unknown = promo?.models;
+      const badgeRaw: unknown = promo?.badge;
+      if (Array.isArray(modelsRaw) && modelsRaw.length <= 64) {
+        promoModels = [...modelsRaw];
+      }
+      if (typeof badgeRaw === "string") promoBadge = badgeRaw;
       promoProvider = deps.provider ?? null;
     } catch {
       promoModels = [];
