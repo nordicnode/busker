@@ -77,6 +77,11 @@ PASS_STUB = (
     '  *sample-housing*) echo "SAMPLE_HOUSING_PASS";;\n'
     '  *sample-pet*) echo "SAMPLE_PET_PASS";;\n'
     '  *sample-rhythm*) echo "SAMPLE_RHYTHM_PASS";;\n'
+    '  *sample-pathfind*) echo "SAMPLE_PATHFIND_PASS";;\n'
+    '  *sample-buffs*) echo "SAMPLE_BUFFS_PASS";;\n'
+    '  *sample-cooldown*) echo "SAMPLE_COOLDOWN_PASS";;\n'
+    '  *sample-wave*) echo "SAMPLE_WAVE_PASS";;\n'
+    '  *sample-loot*) echo "SAMPLE_LOOT_PASS";;\n'
     '  *) echo "unknown";;\n'
     'esac\nexit 0\n'
 )
@@ -163,6 +168,11 @@ class TestRunnerCli(unittest.TestCase):
         self.assertIn("SKIP  sample-weather-effects engine", proc.stdout)
         self.assertIn("SKIP  sample-dialogue-choice engine", proc.stdout)
         self.assertIn("SKIP  sample-rhythm engine", proc.stdout)
+        self.assertIn("SKIP  sample-pathfind engine", proc.stdout)
+        self.assertIn("SKIP  sample-buffs engine", proc.stdout)
+        self.assertIn("SKIP  sample-cooldown engine", proc.stdout)
+        self.assertIn("SKIP  sample-wave engine", proc.stdout)
+        self.assertIn("SKIP  sample-loot engine", proc.stdout)
         self.assertIn("OVERALL SKIP", proc.stdout)
 
     def test_fake_godot_pass_all(self):
@@ -224,6 +234,11 @@ class TestRunnerCli(unittest.TestCase):
         self.assertIn("PASS  sample-weather-effects engine", proc.stdout)
         self.assertIn("PASS  sample-dialogue-choice engine", proc.stdout)
         self.assertIn("PASS  sample-rhythm engine", proc.stdout)
+        self.assertIn("PASS  sample-pathfind engine", proc.stdout)
+        self.assertIn("PASS  sample-buffs engine", proc.stdout)
+        self.assertIn("PASS  sample-cooldown engine", proc.stdout)
+        self.assertIn("PASS  sample-wave engine", proc.stdout)
+        self.assertIn("PASS  sample-loot engine", proc.stdout)
         self.assertIn("OVERALL PASS", proc.stdout)
 
     def test_fake_godot_coyote_pass_marker(self):
@@ -1692,6 +1707,161 @@ class TestRunnerCli(unittest.TestCase):
         self.assertIn("PASS marker SAMPLE_RHYTHM_PASS missing",
                       proc.stdout)
 
+    def test_fake_godot_pathfind_pass_marker(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = make_stub(Path(td), PASS_STUB)
+            proc = self.run_cli("--godot", str(stub),
+                                "sample-pathfind")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("SAMPLE_PATHFIND_PASS", proc.stdout)
+        self.assertIn("PASS  sample-pathfind engine", proc.stdout)
+        self.assertIn("OVERALL PASS", proc.stdout)
+
+    def test_pathfind_fail_marker_exit0_is_fail(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = make_stub(
+                Path(td),
+                'echo "SAMPLE_PATHFIND_PASS"\n'
+                'echo "SAMPLE_PATHFIND_FAIL boom"\nexit 0\n')
+            proc = self.run_cli("--godot", str(stub),
+                                "sample-pathfind")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("FAIL  sample-pathfind engine", proc.stdout)
+        self.assertIn("(FAIL marker present)", proc.stdout)
+
+    def test_pathfind_exit0_without_marker_is_fail(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = make_stub(Path(td), 'echo "Godot Engine v4"\nexit 0\n')
+            proc = self.run_cli("--godot", str(stub),
+                                "sample-pathfind")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("PASS marker SAMPLE_PATHFIND_PASS missing",
+                      proc.stdout)
+
+    def test_fake_godot_buffs_pass_marker(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = make_stub(Path(td), PASS_STUB)
+            proc = self.run_cli("--godot", str(stub),
+                                "sample-buffs")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("SAMPLE_BUFFS_PASS", proc.stdout)
+        self.assertIn("PASS  sample-buffs engine", proc.stdout)
+        self.assertIn("OVERALL PASS", proc.stdout)
+
+    def test_buffs_fail_marker_exit0_is_fail(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = make_stub(
+                Path(td),
+                'echo "SAMPLE_BUFFS_PASS"\n'
+                'echo "SAMPLE_BUFFS_FAIL boom"\nexit 0\n')
+            proc = self.run_cli("--godot", str(stub),
+                                "sample-buffs")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("FAIL  sample-buffs engine", proc.stdout)
+        self.assertIn("(FAIL marker present)", proc.stdout)
+
+    def test_buffs_exit0_without_marker_is_fail(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = make_stub(Path(td), 'echo "Godot Engine v4"\nexit 0\n')
+            proc = self.run_cli("--godot", str(stub),
+                                "sample-buffs")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("PASS marker SAMPLE_BUFFS_PASS missing",
+                      proc.stdout)
+
+    def test_fake_godot_cooldown_pass_marker(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = make_stub(Path(td), PASS_STUB)
+            proc = self.run_cli("--godot", str(stub),
+                                "sample-cooldown")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("SAMPLE_COOLDOWN_PASS", proc.stdout)
+        self.assertIn("PASS  sample-cooldown engine", proc.stdout)
+        self.assertIn("OVERALL PASS", proc.stdout)
+
+    def test_cooldown_fail_marker_exit0_is_fail(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = make_stub(
+                Path(td),
+                'echo "SAMPLE_COOLDOWN_PASS"\n'
+                'echo "SAMPLE_COOLDOWN_FAIL boom"\nexit 0\n')
+            proc = self.run_cli("--godot", str(stub),
+                                "sample-cooldown")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("FAIL  sample-cooldown engine", proc.stdout)
+        self.assertIn("(FAIL marker present)", proc.stdout)
+
+    def test_cooldown_exit0_without_marker_is_fail(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = make_stub(Path(td), 'echo "Godot Engine v4"\nexit 0\n')
+            proc = self.run_cli("--godot", str(stub),
+                                "sample-cooldown")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("PASS marker SAMPLE_COOLDOWN_PASS missing",
+                      proc.stdout)
+
+    def test_fake_godot_wave_pass_marker(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = make_stub(Path(td), PASS_STUB)
+            proc = self.run_cli("--godot", str(stub),
+                                "sample-wave")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("SAMPLE_WAVE_PASS", proc.stdout)
+        self.assertIn("PASS  sample-wave engine", proc.stdout)
+        self.assertIn("OVERALL PASS", proc.stdout)
+
+    def test_wave_fail_marker_exit0_is_fail(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = make_stub(
+                Path(td),
+                'echo "SAMPLE_WAVE_PASS"\n'
+                'echo "SAMPLE_WAVE_FAIL boom"\nexit 0\n')
+            proc = self.run_cli("--godot", str(stub),
+                                "sample-wave")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("FAIL  sample-wave engine", proc.stdout)
+        self.assertIn("(FAIL marker present)", proc.stdout)
+
+    def test_wave_exit0_without_marker_is_fail(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = make_stub(Path(td), 'echo "Godot Engine v4"\nexit 0\n')
+            proc = self.run_cli("--godot", str(stub),
+                                "sample-wave")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("PASS marker SAMPLE_WAVE_PASS missing",
+                      proc.stdout)
+
+    def test_fake_godot_loot_pass_marker(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = make_stub(Path(td), PASS_STUB)
+            proc = self.run_cli("--godot", str(stub),
+                                "sample-loot")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("SAMPLE_LOOT_PASS", proc.stdout)
+        self.assertIn("PASS  sample-loot engine", proc.stdout)
+        self.assertIn("OVERALL PASS", proc.stdout)
+
+    def test_loot_fail_marker_exit0_is_fail(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = make_stub(
+                Path(td),
+                'echo "SAMPLE_LOOT_PASS"\n'
+                'echo "SAMPLE_LOOT_FAIL boom"\nexit 0\n')
+            proc = self.run_cli("--godot", str(stub),
+                                "sample-loot")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("FAIL  sample-loot engine", proc.stdout)
+        self.assertIn("(FAIL marker present)", proc.stdout)
+
+    def test_loot_exit0_without_marker_is_fail(self):
+        with tempfile.TemporaryDirectory() as td:
+            stub = make_stub(Path(td), 'echo "Godot Engine v4"\nexit 0\n')
+            proc = self.run_cli("--godot", str(stub),
+                                "sample-loot")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("PASS marker SAMPLE_LOOT_PASS missing",
+                      proc.stdout)
+
     def test_fake_godot_fail_exit(self):
         with tempfile.TemporaryDirectory() as td:
             stub = make_stub(Path(td),
@@ -1775,6 +1945,11 @@ class TestRunnerCli(unittest.TestCase):
         self.assertIn("PASS  sample-weather-effects static", proc.stdout)
         self.assertIn("PASS  sample-dialogue-choice static", proc.stdout)
         self.assertIn("PASS  sample-rhythm static", proc.stdout)
+        self.assertIn("PASS  sample-pathfind static", proc.stdout)
+        self.assertIn("PASS  sample-buffs static", proc.stdout)
+        self.assertIn("PASS  sample-cooldown static", proc.stdout)
+        self.assertIn("PASS  sample-wave static", proc.stdout)
+        self.assertIn("PASS  sample-loot static", proc.stdout)
 
 
 class TestPycacheExclusion(unittest.TestCase):
