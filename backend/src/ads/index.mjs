@@ -18,3 +18,4 @@ export * from "./ledger.mjs";
 export * from "./unlock.mjs";
 export * from "./export.mjs";
 export * from "./shared-store.mjs";
+export * from "./rate-limit.mjs";
