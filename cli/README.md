@@ -261,3 +261,44 @@ need reading. CC-BY: `caniuse-lite` (CC-BY-4.0), `spdx-exceptions`
 manifests state no licence: `@opencode/httpapi-codegen`,
 `@opencode/latex`, `@opencode/merman`. Every registry entry
 (897/897) now has a stated licence.
+## Packaging prototype: compiled binary (2026-12-23)
+
+`node cli/scripts/package-prototype.mjs` builds the fork with
+upstream's own compile script (`packages/cli/script/build.ts
+--single --skip-install --skip-web-ui --skip-ripgrep`: host target
+only, no network installs, no web-UI archive, no ripgrep download)
+and measures it against the current bun + `fork-entry.mjs` path.
+Manual only (needs bun + upstream deps, like the cache harness);
+CI runs the script's unit tests
+(`cli/test/package-prototype.test.mjs`, 6 tests). Prototype only —
+no distribution, packaging decision still Mikey's.
+
+Measured 2026-12-23 on the 1.5-CPU VM at load ~7.5-9, fresh HOME
+per run, overlay disable-flags set explicitly for both sides:
+
+- Build: 42.7 s. Binary 245,766,320 B (234 MiB, ~102 MiB gzipped)
+  vs upstream `node_modules` 1,118,797,414 B (~1.04 GiB) — the
+  binary is ~4.6x smaller than the dep tree it replaces, and needs
+  no bun install at runtime.
+- `--version`, 3 runs each alternating: current median 2.28 s
+  (2.23-2.43 s), compiled median 0.26 s (0.19-0.31 s) — 8.8x.
+- One mock-provider `run --standalone --auto` turn each
+  (cache-harness mock, fresh HOME + project): current first
+  provider request 13.4 s, total 14.1 s; compiled first request
+  4.0 s, total 4.6 s. Both exit 0, 3 requests, hello.txt edited
+  correctly. (Current "first output" is the overlay first-run
+  notice at ~0.1 s, not model output; first-request is the honest
+  boot metric.) Compiled boot is still ~4 s to first request under
+  this load — faster, not instant; the heartbeat stays worthwhile.
+
+Honest limits: `--skip-web-ui` (no embedded web UI) and
+`--skip-ripgrep` (rg must be on PATH) shrink the binary vs a full
+upstream build; only the host target was built; only `--version`
+and one mock `run` turn were smoke-tested (not `mini`/TUI, not a
+real provider); the binary is plain upstream — overlay defaults
+(autoupdate/models-fetch off, `OPENCODE_API_KEY` stripped,
+heartbeat, `busker` rebrand) do not apply unless the overlay
+wrapper spawns it or they are baked in, and its version string is
+branch-derived (`v0.0.0-feat-...`). Default build output is
+`cli/dist/package-prototype/` (gitignored), not tmpdir: the binary
+filled a 512 MB tmpfs `/tmp` mid-build (ENOSPC).
