@@ -28,13 +28,15 @@ test("present KV wins over bootstrap vars entirely, parsers agree", () => {
   const runtime = parseRuntimeConfig({ paused: false });
   assert.equal(runtime.signupsEnabled, kill.signupsEnabled);
   assert.deepEqual(runtime.disabledRoutes, [...kill.disabledRoutes]);
-  // Bootstrap vars junk-safe: control/oversize routes dropped, capped.
+  // Bootstrap vars junk-safe: a junk route entry is an unreadable
+  // operator disable and fails closed (PASS 272), never dropped.
   const junk = parseKillSwitchConfig({
     SIGNUPS_ENABLED: "yes",
     MODEL_ROUTES_DISABLED: `ok-route, bad route, ${"x".repeat(129)}, a\tb`,
   } as never);
   assert.equal(junk.signupsEnabled, false);
-  assert.deepEqual([...junk.disabledRoutes], ["ok-route"]);
+  assert.equal(junk.paused, true);
+  assert.deepEqual([...junk.disabledRoutes], []);
   assert.equal(parseKillSwitchConfig(null as never).signupsEnabled, false);
 });
 
