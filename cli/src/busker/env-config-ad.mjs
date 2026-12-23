@@ -27,6 +27,27 @@
 //      request query carries only plan/counters plus coarse context
 //      tags re-validated through context-tags.mjs.
 import { contextTagList } from "./context-tags.mjs";
+import { DENIED_HOSTS, egressDecision } from "./egress.mjs";
+
+// Zen/router bugfix (nordicnode008@gmail.com, 2026-12-23, selective
+// repo-native): the egress deny list stopped direct Zen calls, but
+// three side doors bypassed it — fork config could point a known
+// BYOK provider (e.g. openrouter) at a Zen/attacker baseURL and
+// leak the user's key there, BUSKER_API_URL accepted upstream and
+// private/metadata IPs, and an ad destination could be an upstream
+// host. All three now share the egress deny list.
+function isDeniedHost(host) {
+  const h = String(host).toLowerCase().replace(/\.+$/, "");
+  return DENIED_HOSTS.some((entry) => h === entry || h.endsWith(`.${entry}`));
+}
+
+function urlHost(value) {
+  try {
+    return new URL(value).hostname.toLowerCase().replace(/\.+$/, "");
+  } catch {
+    return null;
+  }
+}
 
 // BYOK direct user keys the fork legitimately needs in its env.
 // Everything else secret-shaped is scrubbed unless explicitly
@@ -215,6 +236,10 @@ export function validateApiBase(raw) {
   const loopback = ["localhost", "127.0.0.1", "::1"].includes(url.hostname);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) return null;
   if (!url.hostname) return null;
+  // Zen/router bugfix: never the upstream host, a private/metadata
+  // IP, or a non-443 port — the session token rides to this base,
+  // so it must pass the same egress policy as any explicit host.
+  if (!loopback && !egressDecision(url.href, { explicit: true }).allow) return null;
   return url.origin + url.pathname.replace(/\/$/, "");
 }
 
@@ -269,7 +294,17 @@ export function resolveBuskerConfig(env = {}) {
   };
 }
 
-const ENV_REFERENCE = /^\{env:[A-Z_][A-Z0-9_]*\}$/;
+const ENV_REFERENCE = /^\{env:([A-Z_][A-Z0-9_]*)\}$/;
+// Known BYOK providers are pinned to their real API host: a config
+// that repoints one (baseURL/url) elsewhere would send the user's
+// key to that host (zen/router bugfix, nordicnode008@gmail.com).
+const PROVIDER_HOSTS = Object.freeze({
+  anthropic: "api.anthropic.com",
+  deepseek: "api.deepseek.com",
+  openai: "api.openai.com",
+  google: "generativelanguage.googleapis.com",
+  openrouter: "openrouter.ai",
+});
 const SECRET_CONFIG_KEYS = new Set([
   "apikey", "api_key", "token", "secret", "password", "passwd",
   "credential", "credentials", "authorization",
@@ -306,6 +341,11 @@ export function validateForkConfigContent(content) {
     nodes += 1;
     if (typeof value === "string") {
       if (looksLikeCredential(value)) add("literal_secret");
+      // Any URL in config (provider baseURL, MCP url, ...) pointing
+      // at a hard-denied upstream/telemetry host is Zen by the back
+      // door, whatever key it is nested under.
+      const host = urlHost(value.trim());
+      if (host && isDeniedHost(host)) add("denied_upstream_url");
       return;
     }
     if (!value || typeof value !== "object") return;
@@ -318,6 +358,40 @@ export function validateForkConfigContent(content) {
         !ENV_REFERENCE.test(child.trim())
       ) {
         add("literal_secret");
+      }
+      // An env reference is not automatically safe: referencing the
+      // upstream Zen key or any BUSKER_* secret as a provider key
+      // hands that credential to whatever baseURL the config names.
+      // A user's own custom-provider key reference stays allowed.
+      if (SECRET_CONFIG_KEYS.has(lower) && typeof child === "string") {
+        const ref = ENV_REFERENCE.exec(child.trim())?.[1];
+        if (ref === "OPENCODE_API_KEY" || ref?.startsWith("BUSKER_")) {
+          add("upstream_or_busker_key_ref");
+        }
+      }
+      // Provider table: the upstream `opencode` (Zen) provider is
+      // never offered, and a known BYOK provider may not be
+      // repointed away from its real API host.
+      if (lower === "provider" && child && typeof child === "object") {
+        for (const [id, cfg] of Object.entries(child)) {
+          const pid = id.toLowerCase();
+          if (pid === "opencode") add("upstream_provider");
+          const pinned = PROVIDER_HOSTS[pid];
+          if (pinned && cfg && typeof cfg === "object") {
+            const options =
+              cfg.options && typeof cfg.options === "object" ? cfg.options : {};
+            for (const field of ["baseURL", "baseUrl", "url", "apiUrl"]) {
+              for (const holder of [cfg, options]) {
+                const raw = holder[field];
+                if (typeof raw === "string" && raw.trim()) {
+                  if (urlHost(raw.trim()) !== pinned) {
+                    add("provider_base_url_mismatch");
+                  }
+                }
+              }
+            }
+          }
+        }
       }
       if (lower === "remote" && child === true) add("remote_enabled");
       // Code-execution config Busker's injected config never
@@ -386,8 +460,11 @@ export function validateAdDestination(raw) {
   if (url.protocol !== "https:") return null;
   if (url.username || url.password || url.hash) return null;
   if (url.port && url.port !== "443") return null;
-  const host = url.hostname.toLowerCase();
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
   if (!host || RESERVED_HOSTS.has(host)) return null;
+  // A house/sponsor slot must never send users to upstream Zen,
+  // telemetry, or any other hard-denied egress host.
+  if (isDeniedHost(host)) return null;
   if (RESERVED_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix))) return null;
   if (RESERVED_HOSTS.has(host.split(".").slice(-2).join("."))) return null;
   const labels = host.split(".");
