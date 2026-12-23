@@ -23,6 +23,21 @@
 // .example destination). Events for placeholder ids are accepted for
 // counting-shape only and grant no eligibility and zero revenue.
 //
+// Multi-isolate (migration 0012, Space107 selective): dedupe/cap/
+// append-only guards live in D1, and every operation here runs in
+// ONE D1 session (db.withSession("first-primary") when the binding
+// offers it) so cap/servable reads never come from a lagging
+// replica. Insert + counter read-back go in ONE db.batch()
+// transaction when offered, so a counted response reports the exact
+// total its own insert produced (1..6 once each under race), not a
+// later isolate's. Bindings without withSession/batch (tests, older
+// hosts) fall back to insert-then-read; dedupe/cap SQL guarantees
+// are unchanged, only reported counters may include a concurrent
+// isolate's increment. Signed-receipt redemption is D1-backed too
+// (createD1ReceiptRedemptions) so a token redeemed on one isolate
+// is a duplicate on every other. Serving stays disabled in code;
+// placeholders serve nothing, revenue zero, pool 0.
+//
 // Direct/paid counters are absent by design: house-only at launch,
 // aggregate direct cap is Mikey decision #6, not invented here.
 
@@ -56,6 +71,57 @@ export const HOUSE_COUNTER_SQL = Object.freeze({
     "ORDER BY id",
 });
 
+export const HOUSE_RECEIPT_SQL = Object.freeze({
+  insertRedemption:
+    "INSERT INTO house_receipt_redemptions " +
+    "(impression_id, event_type, creative_id, bucket_hash, " +
+    "local_date, issued_at, expires_at, redeemed_at, " +
+    "value_minor, credit_minor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0) " +
+    "ON CONFLICT (impression_id, event_type) DO NOTHING",
+  counters:
+    "SELECT viewable, clicked FROM house_receipt_daily_counters " +
+    "WHERE bucket_hash = ? AND local_date = ?",
+  schemaMeta:
+    "SELECT schema_version, house_daily_viewable_cap " +
+    "FROM house_schema_meta WHERE id = 1",
+});
+
+// One D1 session per operation: insert + counter read-back are
+// sequentially consistent, and cap/servable reads are primary
+// reads, never a stale replica that could reopen the cap or keep
+// serving a paused creative. A withSession that returns junk is a
+// host wiring bug and throws, rather than silently degrading.
+export function d1Session(db, constraint = "first-primary") {
+  if (!db || typeof db.prepare !== "function")
+    throw new Error("d1Session requires a D1 binding (db.prepare)");
+  if (typeof db.withSession !== "function") return db;
+  const session = db.withSession(constraint);
+  if (!session || typeof session.prepare !== "function")
+    throw new Error("db.withSession returned an invalid session");
+  return session;
+}
+
+// Insert + counter read-back as one atomic batch when the
+// session/binding offers batch(); otherwise insert then read.
+async function insertAndReadCounters(session, insertStmt, countersStmt) {
+  if (typeof session.batch === "function") {
+    const [inserted, read] = await session.batch([insertStmt, countersStmt]);
+    return {
+      changes: inserted?.meta?.changes,
+      row: read?.results?.[0] ?? null,
+    };
+  }
+  const inserted = await insertStmt.run();
+  return { changes: inserted?.meta?.changes, row: await countersStmt.first() };
+}
+
+const countersBrand = new WeakSet();
+const receiptBrand = new WeakSet();
+export const isD1HouseCounters = (v) =>
+  v !== null && typeof v === "object" && countersBrand.has(v);
+export const isD1ReceiptRedemptions = (v) =>
+  v !== null && typeof v === "object" && receiptBrand.has(v);
+
 const zeroCounters = () => ({ served: 0, viewable: 0, clicked: 0 });
 const toCounters = (row) =>
   row
@@ -86,12 +152,44 @@ export function createD1HouseCounters(
   if (!db || typeof db.prepare !== "function")
     throw new Error("createD1HouseCounters requires a D1 binding (db.prepare)");
 
-  async function counters({ installDayHash, localDate }) {
-    const row = await db
+  async function readCounters(session, { installDayHash, localDate }) {
+    const row = await session
       .prepare(HOUSE_COUNTER_SQL.counters)
       .bind(installDayHash, localDate)
       .first();
     return toCounters(row);
+  }
+
+  async function counters(bucket) {
+    return readCounters(d1Session(db), bucket);
+  }
+
+  // Migration state of the wired database. multiIsolateReady is
+  // true only when 0012's immutable meta row says version 2 / cap
+  // 6; a 0005-only or unreachable database reports not ready
+  // (fail-closed signal for host wiring checks, never a guess).
+  async function schemaInfo() {
+    try {
+      const row = await d1Session(db)
+        .prepare(HOUSE_RECEIPT_SQL.schemaMeta)
+        .first();
+      const schemaVersion = Number.isInteger(row?.schema_version)
+        ? row.schema_version : null;
+      const cap = Number.isInteger(row?.house_daily_viewable_cap)
+        ? row.house_daily_viewable_cap : null;
+      return {
+        schemaVersion,
+        houseDailyViewableCap: cap,
+        multiIsolateReady:
+          schemaVersion === 2 && cap === DAILY_VIEWABLE_CAP,
+      };
+    } catch {
+      return {
+        schemaVersion: null,
+        houseDailyViewableCap: null,
+        multiIsolateReady: false,
+      };
+    }
   }
 
   // For GET /v1/ads/next server context: cap input, fail-closed at
@@ -119,10 +217,12 @@ export function createD1HouseCounters(
 
     // Dedupe before cap: the cap trigger excludes existing events,
     // so a replay at cap inserts nothing instead of aborting.
+    // Insert + read-back in one batch (atomic, exact counters).
+    const session = d1Session(db);
     try {
-      const result = await db
-        .prepare(HOUSE_COUNTER_SQL.insertEvent)
-        .bind(
+      const { changes, row } = await insertAndReadCounters(
+        session,
+        session.prepare(HOUSE_COUNTER_SQL.insertEvent).bind(
           event.impressionId,
           event.type,
           event.creativeId,
@@ -133,31 +233,33 @@ export function createD1HouseCounters(
             : 0,
           event.userAction ? 1 : 0,
           Number.isInteger(now) ? now : 0,
-        )
-        .run();
-      if (result?.meta?.changes === 0)
+        ),
+        session.prepare(HOUSE_COUNTER_SQL.counters)
+          .bind(bucket.installDayHash, bucket.localDate),
+      );
+      if (changes === 0)
         return {
           status: 200, counted: false, duplicate: true,
-          counters: await counters(bucket),
+          counters: toCounters(row),
         };
+      return { status: 202, counted: true, counters: toCounters(row) };
     } catch (err) {
       if (isCapError(err))
         return {
           status: 409, counted: false, errors: ["daily_cap_reached"],
-          counters: await counters(bucket),
+          counters: await readCounters(session, bucket),
         };
       if (isDuplicateError(err)) // lost a concurrent replay race
         return {
           status: 200, counted: false, duplicate: true,
-          counters: await counters(bucket),
+          counters: await readCounters(session, bucket),
         };
       throw err;
     }
-    return { status: 202, counted: true, counters: await counters(bucket) };
   }
 
   async function creativeStats({ localDate }) {
-    const { results } = await db
+    const { results } = await d1Session(db)
       .prepare(HOUSE_COUNTER_SQL.creativeStats)
       .bind(localDate)
       .all();
@@ -172,7 +274,7 @@ export function createD1HouseCounters(
   // Approved house creatives in next.mjs creative shape. Empty while
   // placeholders are pending/.example: nothing serves.
   async function servableCreatives() {
-    const { results } = await db
+    const { results } = await d1Session(db)
       .prepare(HOUSE_COUNTER_SQL.servableCreatives)
       .all();
     return (results ?? []).map((row) => ({
@@ -188,11 +290,122 @@ export function createD1HouseCounters(
     }));
   }
 
-  return Object.freeze({
+  const api = Object.freeze({
     recordEvent,
     counters,
     viewableTodayHouseTotal,
     creativeStats,
     servableCreatives,
+    schemaInfo,
   });
+  countersBrand.add(api);
+  return api;
+}
+
+const hasControls = (t) =>
+  [...String(t)].some((ch) => ch.codePointAt(0) < 32 || ch.codePointAt(0) === 127);
+const isToken = (t) =>
+  typeof t === "string" && t.length >= 1 && t.length <= 128 &&
+  !hasControls(t) && !t.includes(";");
+const isLocalDate = (t) => {
+  if (typeof t !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(t)) return false;
+  const d = new Date(`${t}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === t;
+};
+
+// D1 signed-receipt redemption store (migration 0012 tables).
+// Sampled only (the caller verifies the token and sampling), value
+// and credit always 0, dedupe by (impression_id, event_type) across
+// every isolate sharing the database, cap 6 viewable/day/bucket
+// enforced by trigger, duplicate at cap is a 200 no-op. The receipt
+// stub module itself is not on main; this store is the D1 half.
+export function createD1ReceiptRedemptions(
+  db,
+  { creatives = PLACEHOLDER_HOUSE_CREATIVES } = {},
+) {
+  if (!db || typeof db.prepare !== "function")
+    throw new Error(
+      "createD1ReceiptRedemptions requires a D1 binding (db.prepare)");
+  const knownIds = new Set(
+    (Array.isArray(creatives) ? creatives : [])
+      .map((c) => c?.id).filter((id) => typeof id === "string" && id));
+
+  async function readCounters(session, { bucketHash, localDate }) {
+    const row = await session
+      .prepare(HOUSE_RECEIPT_SQL.counters)
+      .bind(bucketHash, localDate)
+      .first();
+    return {
+      viewable: row?.viewable ?? 0,
+      clicked: row?.clicked ?? 0,
+    };
+  }
+
+  async function counters(bucket) {
+    return readCounters(d1Session(db), bucket);
+  }
+
+  async function recordRedemption(input = {}) {
+    const fail = (status, errors, extra = {}) => ({
+      status, counted: false, value: 0, credit: 0, errors, ...extra,
+    });
+    if (input === null || typeof input !== "object" ||
+        Array.isArray(input))
+      return fail(422, ["receipt_invalid"]);
+    const {
+      impressionId, event, creativeId, bucketHash, localDate,
+      issuedAt, expiresAt, redeemedAt,
+    } = input;
+    const errors = [];
+    if (!isToken(impressionId)) errors.push("impression_id_invalid");
+    if (!["viewable", "clicked"].includes(event))
+      errors.push("event_invalid");
+    if (!knownIds.has(creativeId)) errors.push("creative_unknown");
+    if (!isToken(bucketHash)) errors.push("binding_invalid");
+    if (!isLocalDate(localDate)) errors.push("local_date_invalid");
+    if (!Number.isInteger(issuedAt) || issuedAt < 0 ||
+        expiresAt !== issuedAt + 150 ||
+        !Number.isInteger(redeemedAt) ||
+        redeemedAt < issuedAt + 1 || redeemedAt > expiresAt)
+      errors.push("expiry_invalid");
+    if (errors.length) return fail(422, errors);
+    const bucket = { bucketHash, localDate };
+    const session = d1Session(db);
+    const toReceiptCounters = (row) => ({
+      viewable: row?.viewable ?? 0,
+      clicked: row?.clicked ?? 0,
+    });
+    try {
+      const { changes, row } = await insertAndReadCounters(
+        session,
+        session.prepare(HOUSE_RECEIPT_SQL.insertRedemption)
+          .bind(impressionId, event, creativeId, bucketHash, localDate,
+            issuedAt, expiresAt, redeemedAt),
+        session.prepare(HOUSE_RECEIPT_SQL.counters)
+          .bind(bucketHash, localDate),
+      );
+      if (changes === 0)
+        return {
+          status: 200, counted: false, duplicate: true,
+          value: 0, credit: 0, counters: toReceiptCounters(row),
+        };
+      return {
+        status: 202, counted: true, value: 0, credit: 0,
+        counters: toReceiptCounters(row),
+      };
+    } catch (err) {
+      if (isCapError(err))
+        return fail(409, ["daily_cap_reached"], {
+          counters: await readCounters(session, bucket),
+        });
+      if (/receipt_invalid|FOREIGN KEY constraint/.test(
+          String(err?.message ?? err)))
+        return fail(422, ["receipt_invalid"]);
+      throw err;
+    }
+  }
+
+  const api = Object.freeze({ recordRedemption, counters });
+  receiptBrand.add(api);
+  return api;
 }
