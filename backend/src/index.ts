@@ -32,6 +32,7 @@ import { createD1ActiveFreeCounter } from "./active-free.ts";
 import { loadRuntimeConfig, waitlistView } from "./runtime-config.ts";
 import { createGuestQuotaPort } from "./guest-quota.ts";
 import { createD1AlertStore } from "./alerts.ts";
+import { SessionTracker } from "./session.ts";
 
 // House ads stay disabled until HAL flips this on approved
 // destinations/approver (Mikey's call). Placeholder creatives are
@@ -40,6 +41,7 @@ import { createD1AlertStore } from "./alerts.ts";
 const HOUSE_ADS_ENABLED = false;
 // Session route pins live for the isolate's life (cache stability).
 const routePins = new SessionRoutePins();
+const sessionTracker = new SessionTracker();
 
 export { UserBudget } from "./budget/user-budget.ts";
 export { GlobalBudget } from "./budget/global-budget.ts";
@@ -125,6 +127,7 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
     provider: providerFromEnv(env),
     promo: parsePromoConfig(env.PROMO_MODELS),
     routePins: routePins,
+    sessionTracker: sessionTracker,
     // KV pool flag, fail closed: absent/garbled KV = pool off.
     poolEnabled: runtime.valid && runtime.poolEnabled,
     loadActiveFreeUsers: () =>

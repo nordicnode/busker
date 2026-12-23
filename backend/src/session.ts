@@ -1,0 +1,212 @@
+// Session pin + cache turn stats (selective TS port of backend
+// Space delta session.mjs 724d4913, PASS 245 bundle, 50 files; no
+// read/download actions, port of inspected rules, not verbatim).
+//
+// ADR-0005: first route pins for the session (prompt prefix /
+// provider cache never diverges); a fallback re-pin bumps epoch and
+// resets the turns 5-20 window, cumulative stats never reset.
+// B-018: cumulative + turns 5-20 window, 85% floor from 5 turns
+// INTERIM (alerts.ts). recordTurn: exact keys, input_tokens >= 1,
+// identical replay is replay:true uncounted, differing replay is
+// 409 turn_already_recorded, ttl over cap refused never clamped,
+// returned pin is a copy, cache_key opaque (no content/session id).
+// In-memory per isolate; no cross-session aggregator exists, so a
+// raised cache alert resolves only via aggregate observe or ack.
+
+export const SESSION_TTL_CAP_MS = 86_400_000;
+export const SESSION_DEFAULT_TTL_MS = 3_600_000;
+
+export interface SessionPin {
+  session_id: string;
+  route: string;
+  epoch: number;
+  cache_key: string;
+  expires_at_ms: number;
+}
+
+export interface SessionStats {
+  turns: number;
+  input_tokens: number;
+  cached_tokens: number;
+  window_input_tokens: number;
+  window_cached_tokens: number;
+  hit_rate_bps: number;
+}
+
+interface SessionState {
+  pin: SessionPin;
+  turns: number;
+  input: number;
+  cached: number;
+  windowInput: number;
+  windowCached: number;
+  lastTurn: number;
+  lastInput: number;
+  lastCached: number;
+}
+
+function exactKeys(v: unknown, keys: string[]): Record<string, unknown> | null {
+  try {
+    if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
+    const o = v as Record<string, unknown>;
+    if (Object.keys(o).some((k) => !keys.includes(k))) return null;
+    const out: Record<string, unknown> = {};
+    for (const k of keys) out[k] = o[k];
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function posInt(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : null;
+}
+function nonNegInt(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
+}
+
+/** Opaque cache key: FNV-1a over session+route+epoch, hex only. */
+function cacheKey(sessionId: string, route: string, epoch: number): string {
+  let h = 0x811c9dc5;
+  const s = `${sessionId}\0${route}\0${epoch}`;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `ck_${h.toString(16).padStart(8, "0")}`;
+}
+
+export class SessionTracker {
+  private sessions = new Map<string, SessionState>();
+  private maxSessions: number;
+  constructor(maxSessions = 10_000) {
+    this.maxSessions = maxSessions;
+  }
+  get size(): number {
+    return this.sessions.size;
+  }
+
+  /** Pin first route; same route returns existing pin (copy);
+   * different route = fallback re-pin (epoch+1, window reset,
+   * cumulative kept). Expired lease starts fresh. Refusals:
+   * {ok:false,status,error}, ttl over cap refused not clamped. */
+  pin(args: unknown):
+    | { ok: true; pin: SessionPin }
+    | { ok: false; status: number; error: string } {
+    const a = exactKeys(args, ["session_id", "route", "now", "ttl_ms"]);
+    if (!a) return { ok: false, status: 400, error: "invalid_session" };
+    const sessionId = a.session_id;
+    const route = a.route;
+    const now = posInt(a.now);
+    const ttl = a.ttl_ms === undefined ? SESSION_DEFAULT_TTL_MS : posInt(a.ttl_ms);
+    if (typeof sessionId !== "string" || sessionId.length === 0 ||
+        typeof route !== "string" || route.length === 0 ||
+        now === null || ttl === null) {
+      return { ok: false, status: 400, error: "invalid_session" };
+    }
+    if (ttl > SESSION_TTL_CAP_MS) {
+      return { ok: false, status: 400, error: "ttl_over_cap" };
+    }
+    const existing = this.sessions.get(sessionId);
+    if (existing && existing.pin.expires_at_ms > now) {
+      if (existing.pin.route === route) {
+        return { ok: true, pin: { ...existing.pin } };
+      }
+      const epoch = existing.pin.epoch + 1;
+      existing.pin = {
+        session_id: sessionId, route, epoch,
+        cache_key: cacheKey(sessionId, route, epoch),
+        expires_at_ms: now + ttl,
+      };
+      existing.windowInput = 0;
+      existing.windowCached = 0;
+      return { ok: true, pin: { ...existing.pin } };
+    }
+    if (!existing && this.sessions.size >= this.maxSessions) {
+      const oldest = this.sessions.keys().next().value;
+      if (oldest !== undefined) this.sessions.delete(oldest);
+    }
+    const pin: SessionPin = {
+      session_id: sessionId, route, epoch: 1,
+      cache_key: cacheKey(sessionId, route, 1),
+      expires_at_ms: now + ttl,
+    };
+    this.sessions.set(sessionId, {
+      pin, turns: 0, input: 0, cached: 0,
+      windowInput: 0, windowCached: 0,
+      lastTurn: 0, lastInput: 0, lastCached: 0,
+    });
+    return { ok: true, pin: { ...pin } };
+  }
+
+  /** Record one turn's token counts (metadata only). Exact keys:
+   * session_id, turn, input_tokens, cached_tokens. */
+  recordTurn(args: unknown):
+    | { ok: true; replay: boolean; stats: SessionStats }
+    | { ok: false; status: number; error: string } {
+    const a = exactKeys(args, [
+      "session_id", "turn", "input_tokens", "cached_tokens",
+    ]);
+    if (!a) return { ok: false, status: 400, error: "invalid_turn" };
+    const turn = posInt(a.turn);
+    const input = posInt(a.input_tokens);
+    const cached = nonNegInt(a.cached_tokens);
+    if (typeof a.session_id !== "string" || turn === null ||
+        input === null || cached === null || cached > input) {
+      return { ok: false, status: 400, error: "invalid_turn" };
+    }
+    const st = this.sessions.get(a.session_id);
+    if (!st) return { ok: false, status: 404, error: "session_not_found" };
+    if (turn <= st.lastTurn) {
+      if (turn === st.lastTurn && input === st.lastInput &&
+          cached === st.lastCached) {
+        return { ok: true, replay: true, stats: this.stats(st) };
+      }
+      return { ok: false, status: 409, error: "turn_already_recorded" };
+    }
+    st.lastTurn = turn;
+    st.lastInput = input;
+    st.lastCached = cached;
+    st.turns += 1;
+    st.input += input;
+    st.cached += cached;
+    if (turn >= 5 && turn <= 20) {
+      st.windowInput += input;
+      st.windowCached += cached;
+    }
+    return { ok: true, replay: false, stats: this.stats(st) };
+  }
+
+  /** Auto-sequenced record for completions wiring (next turn). */
+  recordUsage(sessionId: string, inputTokens: number, cachedTokens: number) {
+    const st = this.sessions.get(sessionId);
+    if (!st) return { ok: false as const, status: 404, error: "session_not_found" };
+    return this.recordTurn({
+      session_id: sessionId,
+      turn: st.lastTurn + 1,
+      input_tokens: Math.max(1, Math.floor(inputTokens) || 1),
+      cached_tokens: Math.min(
+        Math.max(0, Math.floor(cachedTokens) || 0),
+        Math.max(1, Math.floor(inputTokens) || 1),
+      ),
+    });
+  }
+
+  statsFor(sessionId: string): SessionStats | null {
+    const st = this.sessions.get(sessionId);
+    return st ? this.stats(st) : null;
+  }
+
+  private stats(st: SessionState): SessionStats {
+    return {
+      turns: st.turns,
+      input_tokens: st.input,
+      cached_tokens: st.cached,
+      window_input_tokens: st.windowInput,
+      window_cached_tokens: st.windowCached,
+      hit_rate_bps: st.input === 0
+        ? 10_000
+        : Math.floor((st.cached * 10_000) / st.input),
+    };
+  }
+}

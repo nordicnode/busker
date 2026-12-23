@@ -1,8 +1,14 @@
-// Money/cache alerts, pure adapters (selective TS port of backend
-// Space delta alerts.mjs, PASS 227 bundle; no download actions,
-// port of inspected rules). Adapters are pure; observe/gate wiring is
-// createD1AlertStore below (migration 0010) via routes/index.
-// No external delivery/sink is configured.
+// Money/cache alerts, pure adapters + observers (selective TS port
+// of backend Space delta alerts.mjs 70d98a8b, PASS 245 bundle, 50
+// files; no read/download actions, port of inspected rules, not
+// verbatim). Provider-cap sources are per-provider
+// (provider_deepseek/provider_fireworks, migration 0011): the old
+// shared "provider" source let observing one provider resolve
+// another's standing critical and open the paid gate. Legacy
+// "provider" rows are NOT resolved by the new observer. Cache
+// observer: per-session healthy/ineligible never resolves another
+// session's alert; only aggregate proof resolves. No external
+// delivery/sink is configured; no provider-cap caller/source yet.
 // null = malformed, do-not-reconcile (never resolves live alerts);
 // [] = healthy/ineligible (resolves). Payloads are allowlisted
 // money/token/bps metadata only; content fields refuse the whole
@@ -15,7 +21,7 @@ export const HARD_CAP_MONTH_MICROS = 10_000_000;
 export interface Alert {
   kind: string;
   severity: "warning" | "critical";
-  source: "pool_status" | "cache" | "provider";
+  source: "pool_status" | "cache" | "provider" | "provider_deepseek" | "provider_fireworks";
   scope: string;
   payload: Record<string, number | string>;
 }
@@ -99,6 +105,12 @@ export function alertsFromCacheStats(stats: unknown): Alert[] | null {
   if (cached > input || wCached > wInput || wInput > input || wCached > cached) {
     return null;
   }
+  if (input < turns) return null;
+  if (s.hit_rate_bps !== undefined) {
+    const bps = intField(s.hit_rate_bps);
+    const expected = input === 0 ? 10_000 : Math.floor((cached * 10_000) / input);
+    if (bps === null || bps !== expected) return null;
+  }
   if (turns < CACHE_ALERT_MIN_TURNS || input === 0) return [];
   const below = (c: number, i: number) =>
     i > 0 && BigInt(c) * 10_000n < BigInt(i) * BigInt(CACHE_ALERT_FLOOR_BPS);
@@ -124,17 +136,55 @@ const PROVIDERS = new Set(["deepseek", "fireworks"]);
 /** Provider prepaid cap: over cap critical, >=95/>=80 warn. A cap
  * above the $10 monthly hard ceiling or unknown provider = null,
  * never clamped. Scopes are per-provider independent. */
-export function alertsFromProviderCap(input: unknown): Alert[] | null {
+const PROVIDER_CAP_KEYS = new Set([
+  "provider", "cap_micro_usd", "spent_micro_usd", "reserved_micro_usd",
+  "day", "month",
+]);
+
+export type ProviderCapSource = "provider_deepseek" | "provider_fireworks";
+
+/** Parse one provider-cap snapshot once: provider + desired alerts
+ * come from the same snapshot, so a flipping provider getter cannot
+ * misroute the observe to another provider's source. */
+export function parseProviderCap(input: unknown): {
+  provider: string;
+  source: ProviderCapSource;
+  desired: Alert[];
+} | null {
   const s = snapshot(input);
   if (!s || hasContentKey(s)) return null;
+  if (Object.keys(s).some((k) => !PROVIDER_CAP_KEYS.has(k))) return null;
   if (typeof s.provider !== "string" || !PROVIDERS.has(s.provider)) return null;
+  if (s.day !== undefined &&
+      (typeof s.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s.day))) return null;
+  if (s.month !== undefined &&
+      (typeof s.month !== "string" || !/^\d{4}-\d{2}$/.test(s.month))) return null;
+  if (typeof s.day === "string" && typeof s.month === "string" &&
+      !s.day.startsWith(s.month)) return null;
+  const desired = alertsFromProviderCapSnapshot(s);
+  if (desired === null) return null;
+  return {
+    provider: s.provider,
+    source: `provider_${s.provider}` as ProviderCapSource,
+    desired,
+  };
+}
+
+export function alertsFromProviderCap(input: unknown): Alert[] | null {
+  return parseProviderCap(input)?.desired ?? null;
+}
+
+function alertsFromProviderCapSnapshot(s: Record<string, unknown>): Alert[] | null {
   const cap = intField(s.cap_micro_usd);
   const spent = intField(s.spent_micro_usd);
   const reserved = intField(s.reserved_micro_usd ?? 0);
   if (cap === null || spent === null || reserved === null) return null;
   if (cap > HARD_CAP_MONTH_MICROS) return null;
   const used = spent + reserved;
-  const base = { source: "provider" as const, scope: s.provider };
+  const base = {
+    source: `provider_${s.provider as string}` as ProviderCapSource,
+    scope: s.provider as string,
+  };
   const payload = { used_micro_usd: used, cap_micro_usd: cap };
   if (cap === 0 || used > cap) {
     return [{ ...base, kind: "provider_cap_exceeded", severity: "critical", payload }];
@@ -146,6 +196,77 @@ export function alertsFromProviderCap(input: unknown): Alert[] | null {
     return [{ ...base, kind: "provider_cap_threshold_80", severity: "warning", payload }];
   }
   return [];
+}
+
+export interface ObserveVerdict {
+  ok: boolean;
+  observed: boolean;
+  status: 200 | 503;
+  error?: string;
+  source?: Alert["source"];
+  alerts?: Alert[];
+}
+
+function readExactArgs(args: unknown, keys: string[]): Record<string, unknown> | null {
+  try {
+    if (typeof args !== "object" || args === null || Array.isArray(args)) return null;
+    const out: Record<string, unknown> = {};
+    for (const k of keys) out[k] = (args as Record<string, unknown>)[k];
+    if (Object.keys(args).some((k) => !keys.includes(k))) return null;
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** Provider-cap observer: verdict-only, never throws. Malformed /
+ * missing / throwing / refused = 503 money_alert_unavailable,
+ * do-not-reconcile, standing alerts untouched. No caller yet: no
+ * per-provider spent/cap source exists on main. */
+export async function observeProviderCapAlerts(args: unknown): Promise<ObserveVerdict> {
+  const fail: ObserveVerdict = {
+    ok: false, observed: false, status: 503, error: "money_alert_unavailable",
+  };
+  const a = readExactArgs(args, ["alerts", "input"]);
+  if (!a) return fail;
+  const parsed = parseProviderCap(a.input);
+  if (!parsed) return fail;
+  const alerts = a.alerts as AlertPort | null;
+  if (!alerts || typeof alerts.observe !== "function") return fail;
+  try {
+    await alerts.observe.call(alerts, parsed.source, parsed.desired);
+  } catch {
+    return fail;
+  }
+  return {
+    ok: true, observed: true, status: 200,
+    source: parsed.source, alerts: parsed.desired,
+  };
+}
+
+/** Cache observer: verdict-only, never throws. Per-session low
+ * raises/dedupes under source cache; empty desired no-ops unless
+ * aggregate === true (only aggregate proof resolves). Malformed =
+ * 503 do-not-reconcile. Warning never blocks the paid gate. */
+export async function observeCacheAlerts(args: unknown): Promise<ObserveVerdict> {
+  const fail: ObserveVerdict = {
+    ok: false, observed: false, status: 503, error: "cache_alert_unavailable",
+  };
+  const a = readExactArgs(args, ["alerts", "stats", "aggregate"]);
+  if (!a) return fail;
+  const desired = alertsFromCacheStats(a.stats);
+  if (desired === null) return fail;
+  if (desired.length === 0 && a.aggregate !== true) {
+    return { ok: true, observed: false, status: 200, source: "cache", alerts: [] };
+  }
+  const alerts = a.alerts as AlertPort | null;
+  if (!alerts || typeof alerts.observe !== "function") return fail;
+  try {
+    await alerts.observe.call(alerts, "cache", desired);
+  } catch {
+    return fail;
+  }
+  return { ok: true, observed: true, status: 200, source: "cache", alerts: desired };
 }
 
 /** Dedupe source+kind+scope; [] from a source resolves its alerts;
@@ -166,6 +287,7 @@ export class AlertStore {
     if (alerts === null) return;
     const seen = new Set<string>();
     for (const alert of alerts) {
+      if (alert.source !== source) continue;
       const key = `${alert.source}:${alert.kind}:${alert.scope}`;
       seen.add(key);
       if (!this.active.has(key)) {
@@ -189,7 +311,7 @@ export class AlertStore {
 
   ack(key: string, by: string, reason: string): boolean {
     if (by !== "hal" && by !== "mikey") return false;
-    if (!reason || reason.length > 200) return false;
+    if (!reason || reason.length > 200 || /[\u0000-\u001f\u007f]/.test(reason)) return false;
     if (!this.active.has(key)) return false;
     this.acks.push({ key, by, reason });
     return true;
@@ -294,7 +416,7 @@ export function createD1AlertStore(
     },
     async ack(key, by, reason) {
       if (by !== "hal" && by !== "mikey") return false;
-      if (!reason || reason.length > 200) return false;
+      if (!reason || reason.length > 200 || /[\u0000-\u001f\u007f]/.test(reason)) return false;
       const row = await db
         .prepare(
           `SELECT alert_key FROM alert_state

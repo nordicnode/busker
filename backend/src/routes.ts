@@ -10,7 +10,12 @@ import {
   authorizeGuestPoolRequest,
   type GuestQuotaPort,
 } from "./guest-quota.ts";
-import { alertsFromPoolStatus, type AlertPort } from "./alerts.ts";
+import {
+  alertsFromPoolStatus,
+  observeCacheAlerts,
+  type AlertPort,
+} from "./alerts.ts";
+import type { SessionTracker } from "./session.ts";
 import {
   isPromoModel,
   SessionRoutePins,
@@ -94,6 +99,10 @@ export interface RouteDeps {
   alerts?: AlertPort;
   /** Runtime daily cap for pool-alert ceiling; absent = $1 hard cap. */
   dailyCapUsdMicros?: number;
+  /** Session pin + cache turn stats (src/session.ts). Index sets
+   * it; recordTurn stats feed observeCacheAlerts per-session
+   * (never aggregate, verdict never changes admission/settle). */
+  sessionTracker?: SessionTracker;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -274,7 +283,28 @@ export async function handleCompletions(
   }
 
   const pins = deps.routePins ?? new SessionRoutePins();
-  const pinnedRoute = pins.pin(parsed.sessionId, parsed.route);
+  let pinnedRoute = pins.pin(parsed.sessionId, parsed.route);
+  if (deps.sessionTracker) {
+    const pinned = deps.sessionTracker.pin({
+      session_id: parsed.sessionId,
+      route: pinnedRoute,
+      now: Date.now(),
+    });
+    if (pinned.ok) pinnedRoute = pinned.pin.route;
+  }
+  const recordCacheTurn = async (inputTokens: number, cachedTokens: number) => {
+    if (!deps.sessionTracker || !deps.alerts) return;
+    try {
+      const rec = deps.sessionTracker.recordUsage(
+        parsed.sessionId, inputTokens, cachedTokens,
+      );
+      if (rec.ok) {
+        await observeCacheAlerts({ alerts: deps.alerts, stats: rec.stats });
+      }
+    } catch {
+      // Cache alert verdict never changes admission/settle.
+    }
+  };
 
   if (parsed.mode === "promo") {
     const promo = deps.promo;
@@ -315,6 +345,7 @@ export async function handleCompletions(
       messages: parsed.messages,
       maxCostUsdMicros: 0,
     });
+    await recordCacheTurn(result.inputTokens, result.cachedTokens);
     if (result.costUsdMicros !== 0) {
       // A promo route that reports cost is a bug/config error: refuse
       // rather than spend outside the pool.
@@ -359,6 +390,7 @@ export async function handleCompletions(
       messages: parsed.messages,
       maxCostUsdMicros: parsed.maxCostUsdMicros,
     });
+    await recordCacheTurn(result.inputTokens, result.cachedTokens);
     return json({
       status: "ok",
       mode: "paid",
@@ -534,6 +566,7 @@ export async function handleCompletions(
       await deps.budget.settle(decision.reservationId, actual);
     }
     await observePoolAlerts(deps, pool, day);
+    await recordCacheTurn(result.inputTokens, result.cachedTokens);
     return json({
       ...guestField,
       status: "ok",
