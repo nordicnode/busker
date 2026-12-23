@@ -22,14 +22,20 @@ const ENV_REF = /^\{env:([A-Z][A-Z0-9_]{0,63})\}$/;
 const KEYCHAIN_REF = /^keychain:busker\/([a-z0-9][a-z0-9._-]{0,31})$/;
 // Shapes that look like a raw credential rather than a reference.
 const RAW_KEY = /^(sk-|sk-ant-|AIza|ghp_|github_pat_|xox[baprs]-|AKIA|-----BEGIN)/;
-const KEY_FIELD = /^(api[-_]?key|access[-_]?token|auth[-_]?token|secret|password|credential)$/i;
+// Key-shaped field names incl. header style (x-api-key) and
+// env style (ANTHROPIC_API_KEY), which the exact-name version
+// missed (core bugfix nordicnode008, 2026-12-23).
+const KEY_FIELD = /(?:^|[-_])(api[-_]?key|access[-_]?token|auth[-_]?token|secret|password|passwd|credentials?)$/i;
 
-function snapshot(value) {
+function snapshot(value, depth = 0) {
   try {
     if (value === null || typeof value !== "object") return value;
-    if (Array.isArray(value)) return value.map(snapshot);
+    // Depth cap: cyclic/deep configs fail closed instead of
+    // recursing into a stack-overflow-shaped partial copy.
+    if (depth > 16) return undefined;
+    if (Array.isArray(value)) return value.map((v) => snapshot(v, depth + 1));
     const out = {};
-    for (const key of Object.keys(value)) out[key] = snapshot(value[key]);
+    for (const key of Object.keys(value)) out[key] = snapshot(value[key], depth + 1);
     return out;
   } catch {
     return undefined; // throwing getter: fail closed
@@ -70,7 +76,13 @@ export function auditKeyConfig(config) {
   const violations = [];
   let references = 0;
   const walk = (node, path, depth) => {
-    if (depth > 12 || node === null || typeof node !== "object") return;
+    if (node === null || typeof node !== "object") return;
+    // Depth overflow used to silently report ok, hiding a literal
+    // secret nested past the cap (core bugfix nordicnode008).
+    if (depth > 12) {
+      violations.push(`${path || "<root>"}<too-deep>`);
+      return;
+    }
     for (const [key, value] of Object.entries(node)) {
       const here = path ? `${path}.${key}` : key;
       if (KEY_FIELD.test(key) && typeof value === "string" && value.trim().length > 0) {
@@ -94,8 +106,14 @@ export function auditKeyConfig(config) {
 /**
  * Platform keychain storage plan for one provider key. Pure data:
  * the caller executes it, feeding the secret on stdin. The secret
- * itself never appears in argv. Unknown platform/provider -> null
- * (fail closed: no plaintext fallback is ever planned).
+ * itself never appears in argv. Executables are absolute paths —
+ * a bare name resolves through PATH, so a hijacked PATH entry
+ * would receive the secret on stdin (core bugfix nordicnode008,
+ * 2026-12-23: keychain PATH/EPIPE). If the tool exits early the
+ * stdin write EPIPEs: the caller must abort and surface the
+ * failure, never retry through a shell or plaintext fallback
+ * (`onStdinError: "abort"` in every plan). Unknown
+ * platform/provider -> null (fail closed).
  */
 export function keyStoragePlan(provider, platform) {
   if (typeof provider !== "string" || !PROVIDER.test(provider)) return null;
@@ -104,28 +122,31 @@ export function keyStoragePlan(provider, platform) {
     case "darwin":
       return Object.freeze({
         platform,
-        store: Object.freeze(["security", "add-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"]),
-        read: Object.freeze(["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"]),
-        delete: Object.freeze(["security", "delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account]),
+        store: Object.freeze(["/usr/bin/security", "add-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"]),
+        read: Object.freeze(["/usr/bin/security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"]),
+        delete: Object.freeze(["/usr/bin/security", "delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account]),
         secretVia: "stdin-prompt",
+        onStdinError: "abort",
         reference: `keychain:${KEYCHAIN_SERVICE}/${account}`,
       });
     case "linux":
       return Object.freeze({
         platform,
-        store: Object.freeze(["secret-tool", "store", "--label", `Busker ${account}`, "service", KEYCHAIN_SERVICE, "account", account]),
-        read: Object.freeze(["secret-tool", "lookup", "service", KEYCHAIN_SERVICE, "account", account]),
-        delete: Object.freeze(["secret-tool", "clear", "service", KEYCHAIN_SERVICE, "account", account]),
+        store: Object.freeze(["/usr/bin/secret-tool", "store", "--label", `Busker ${account}`, "service", KEYCHAIN_SERVICE, "account", account]),
+        read: Object.freeze(["/usr/bin/secret-tool", "lookup", "service", KEYCHAIN_SERVICE, "account", account]),
+        delete: Object.freeze(["/usr/bin/secret-tool", "clear", "service", KEYCHAIN_SERVICE, "account", account]),
         secretVia: "stdin",
+        onStdinError: "abort",
         reference: `keychain:${KEYCHAIN_SERVICE}/${account}`,
       });
     case "win32":
       return Object.freeze({
         platform,
-        store: Object.freeze(["cmdkey", `/generic:${KEYCHAIN_SERVICE}/${account}`, `/user:${account}`]),
+        store: Object.freeze(["C:\\Windows\\System32\\cmdkey.exe", `/generic:${KEYCHAIN_SERVICE}/${account}`, `/user:${account}`]),
         read: null, // Credential Manager read needs a helper; never shell out with the secret
-        delete: Object.freeze(["cmdkey", `/delete:${KEYCHAIN_SERVICE}/${account}`]),
+        delete: Object.freeze(["C:\\Windows\\System32\\cmdkey.exe", `/delete:${KEYCHAIN_SERVICE}/${account}`]),
         secretVia: "prompt",
+        onStdinError: "abort",
         reference: `keychain:${KEYCHAIN_SERVICE}/${account}`,
       });
     default:
