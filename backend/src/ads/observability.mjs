@@ -34,6 +34,7 @@ import { DAILY_VIEWABLE_CAP, ELIGIBILITY_REASONS } from "./house.mjs";
 import { SUPPRESSION_REASONS } from "./suppression.mjs";
 import { extractContextTags } from "./context-tags.mjs";
 import { HOUSE_REVENUE } from "./usage.mjs";
+import { ABUSE_REASONS } from "./abuse.mjs";
 
 export const ADS_LOG_SCHEMA = "busker.ads.v1";
 
@@ -80,6 +81,7 @@ export const ADS_LOG_OUTCOMES = Object.freeze([
 export const ADS_LOG_REASONS = Object.freeze([
   ...Object.values(ELIGIBILITY_REASONS),
   ...Object.values(SUPPRESSION_REASONS),
+  ...ABUSE_REASONS,
   "kill_switch",
   "ads_disabled",
   "no_approved_creative",
