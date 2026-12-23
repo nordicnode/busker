@@ -9,7 +9,6 @@ import {
 import { AzurePlugin } from "./provider/azure.js"
 import { BifrostPlugin } from "./provider/bifrost.js"
 import { ChatGPTPlugin } from "./provider/chatgpt.js"
-import { ClaudeAgentPlugin } from "./provider/claude-agent/index.js"
 import { ClaudeContextCapsPlugin } from "./provider/claude-context-caps.js"
 import { CloudflareAIGatewayPlugin } from "./provider/cloudflare-ai-gateway.js"
 import { CloudflareWorkersAIPlugin } from "./provider/cloudflare-workers-ai.js"
@@ -77,5 +76,4 @@ export const ProviderPlugins: PluginInternal.InternalPlugin[] = [
   XAIPlugin,
   ZenmuxPlugin,
   ClaudeContextCapsPlugin,
-  ClaudeAgentPlugin,
 ]
