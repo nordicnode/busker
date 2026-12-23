@@ -90,6 +90,14 @@ import {
 // - PASS 284 selective hardening (Space PASS 284 tar 855bd30a vs
 //   34ff94d, repo-native): a declared completions body over
 //   8 MiB is refused 413 before JSON parsing.
+// - PASS 290 selective hardening (Space PASS 290 tar 70f2e555 vs
+//   d265dbf, repo-native): the 8 MiB cap binds the actual body
+//   stream too (chunked/no-length bodies are not read unbounded
+//   into JSON parsing, junk declared length refuses), and an
+//   empty-day pool record is the $0 EMPTY_POOL shape only — a
+//   dateless record carrying money/providers never funds spend;
+//   pool figures are capped and provider lists deduplicated by
+//   refusal, agreeing with src/pool.ts.
 
 export interface BudgetPort {
   reserve(input: {
@@ -438,7 +446,11 @@ function validPool(value: unknown): DailyPaidPool | null {
       return null;
     }
     for (const n of [yesterday, credits, infra]) {
-      if (n !== null && (!Number.isSafeInteger(n) || (n as number) < 0)) {
+      if (
+        n !== null &&
+        (!Number.isSafeInteger(n) || (n as number) < 0 ||
+          (n as number) > 1_000_000_000)
+      ) {
         return null;
       }
     }
@@ -447,7 +459,19 @@ function validPool(value: unknown): DailyPaidPool | null {
     const providerList = [...providers];
     if (
       providerList.length > 64 ||
-      providerList.some((provider) => !isSaneProviderId(provider, 128))
+      providerList.some((provider) => !isSaneProviderId(provider, 128)) ||
+      new Set(providerList).size !== providerList.length
+    ) {
+      return null;
+    }
+    // Empty day is EMPTY_POOL (src/pool.ts): $0, no figures, no
+    // providers. A dateless record carrying money is garbled,
+    // never today's pool by adoption.
+    if (
+      day === "" &&
+      (poolUsdMicros !== 0 ||
+        [yesterday, credits, infra].some((n) => n !== null && n !== 0) ||
+        providerList.length !== 0)
     ) {
       return null;
     }
@@ -549,6 +573,57 @@ function providerComplete(
   }
 }
 
+const COMPLETIONS_BODY_MAX_BYTES = 8 * 1024 * 1024;
+
+/** Read + parse the completions body under a hard byte cap on the
+ * actual stream, not just the declared length: a chunked or
+ * length-less body is cut off at the cap, never buffered whole
+ * into JSON parsing. */
+async function readCompletionsJson(
+  request: Request,
+): Promise<
+  | { ok: true; value: unknown }
+  | { ok: false; tooLarge: boolean }
+> {
+  try {
+    const stream = request.body;
+    if (stream && typeof stream.getReader === "function") {
+      const reader = stream.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > COMPLETIONS_BODY_MAX_BYTES) {
+          try {
+            await reader.cancel();
+          } catch {
+            // Already over the cap; refusal stands either way.
+          }
+          return { ok: false, tooLarge: true };
+        }
+        chunks.push(value);
+      }
+      const bytes = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) };
+    }
+    const text = await request.text();
+    if (new TextEncoder().encode(text).length > COMPLETIONS_BODY_MAX_BYTES) {
+      return { ok: false, tooLarge: true };
+    }
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    return { ok: false, tooLarge: false };
+  }
+}
+
 export async function handleCompletions(
   request: Request,
   deps: RouteDeps,
@@ -561,19 +636,30 @@ export async function handleCompletions(
   // is already garbled/abusive, never a bigger prompt to admit.
   try {
     const declared = request.headers.get("content-length");
-    if (declared !== null && /^\d+$/.test(declared.trim()) &&
-        Number(declared) > 8 * 1024 * 1024) {
-      return json({ error: "request_too_large" }, 413);
+    if (declared !== null) {
+      // A declared length that is not a plain non-negative
+      // integer is garbled framing, never ignored into an
+      // unbounded read.
+      if (!/^\d+$/.test(declared.trim())) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      if (Number(declared) > COMPLETIONS_BODY_MAX_BYTES) {
+        return json({ error: "request_too_large" }, 413);
+      }
     }
   } catch {
     return json({ error: "invalid_request" }, 400);
   }
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return json({ error: "invalid_request", detail: "body must be JSON" }, 400);
+  const read = await readCompletionsJson(request);
+  if (!read.ok) {
+    return read.tooLarge
+      ? json({ error: "request_too_large" }, 413)
+      : json(
+          { error: "invalid_request", detail: "body must be JSON" },
+          400,
+        );
   }
+  const body: unknown = read.value;
   const parsed = parseCompletionRequest(body);
   if (!parsed) {
     return json(

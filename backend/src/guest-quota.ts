@@ -10,6 +10,13 @@
 // Reserve counts immediately, exactly once by request_id; complete/
 // release never refund. No guest auth is invented here; completions wiring is
 // createGuestQuotaPort below (HMAC-hashed JWT subject).
+//
+// PASS 290 selective hardening (nordicnode0012@gmail.com Space 52
+// files PASS 290 tar 70f2e555 vs d265dbf; Space publishes no
+// read/download actions, so repo-native port, not verbatim): a
+// throwing/junk guest port releases the funded pool hold instead
+// of leaking it, junk pool figures never reserve, and a junk
+// quota config fails closed instead of unbounding the quota.
 
 export const GUEST_DAILY_MAX = 3;
 export const GUEST_GLOBAL_DAILY_MAX = 300;
@@ -28,14 +35,21 @@ export function parseGuestQuotaConfig(env: {
   GUEST_QUOTA_DAILY_REQUESTS?: string;
   GUEST_QUOTA_GLOBAL_DAILY_REQUESTS?: string;
 }): GuestQuotaConfig | null {
+  let dailyRaw: string | undefined, globalRaw: string | undefined;
+  try {
+    dailyRaw = env?.GUEST_QUOTA_DAILY_REQUESTS;
+    globalRaw = env?.GUEST_QUOTA_GLOBAL_DAILY_REQUESTS;
+  } catch {
+    return null;
+  }
   const parse = (v: string | undefined, max: number): number | null => {
     if (v === undefined || v === "") return max;
     if (!/^\d+$/.test(v)) return null;
     const n = Number(v);
     return n >= 1 && n <= max ? n : null;
   };
-  const daily = parse(env.GUEST_QUOTA_DAILY_REQUESTS, GUEST_DAILY_MAX);
-  const global = parse(env.GUEST_QUOTA_GLOBAL_DAILY_REQUESTS, GUEST_GLOBAL_DAILY_MAX);
+  const daily = parse(dailyRaw, GUEST_DAILY_MAX);
+  const global = parse(globalRaw, GUEST_GLOBAL_DAILY_MAX);
   return daily === null || global === null
     ? null
     : { dailyRequests: daily, globalDailyRequests: global };
@@ -62,7 +76,22 @@ export class GuestQuotaState {
   private config: GuestQuotaConfig;
 
   constructor(config: GuestQuotaConfig) {
-    this.config = config;
+    // Snapshot + bound: junk/above-max config is 0 (admits
+    // nothing), never an unbounded quota or a live getter.
+    const bound = (v: unknown, max: number): number =>
+      Number.isSafeInteger(v) && (v as number) >= 1 && (v as number) <= max
+        ? (v as number)
+        : 0;
+    try {
+      this.config = {
+        dailyRequests: bound(config?.dailyRequests, GUEST_DAILY_MAX),
+        globalDailyRequests: bound(
+          config?.globalDailyRequests, GUEST_GLOBAL_DAILY_MAX,
+        ),
+      };
+    } catch {
+      this.config = { dailyRequests: 0, globalDailyRequests: 0 };
+    }
   }
 
   reserve(input: unknown): GuestReserveDecision {
@@ -156,19 +185,58 @@ export async function authorizeGuestPoolRequest(input: {
   | { allowed: true; guest: Extract<GuestReserveDecision, { allowed: true }> }
   | { allowed: false; status: 402 | 403 | 409 | 503; reason: string }
 > {
-  if (input.poolUsdMicros <= 0) {
+  let pool: unknown;
+  try {
+    pool = input?.poolUsdMicros;
+  } catch {
+    pool = undefined;
+  }
+  if (!Number.isSafeInteger(pool) || (pool as number) <= 0 ||
+      (pool as number) > 1_000_000) {
     return { allowed: false, status: 402, reason: "paid_pool_empty" };
   }
   const hold = await input.reservePool();
   if (!hold.allowed) {
     return { allowed: false, status: 402, reason: "paid_pool_exhausted" };
   }
-  const guest = await input.reserveGuest();
-  if (!guest.allowed) {
-    await hold.release();
-    const status = guest.reason === "guest_request_conflict" ? 409
-      : guest.reason === "guest_quota_unavailable" ? 503 : 403;
-    return { allowed: false, status, reason: guest.reason };
+  // From here the pool hold exists: every guest-side failure
+  // (throw, junk decision, refusal) releases it exactly once
+  // here, never leaks it until reservation expiry.
+  const release = async (): Promise<void> => {
+    try {
+      await hold.release();
+    } catch {
+      // Release failure is reconciled by reservation expiry;
+      // it never turns a refusal into an admission.
+    }
+  };
+  let guest: GuestReserveDecision;
+  try {
+    guest = await input.reserveGuest();
+  } catch {
+    await release();
+    return { allowed: false, status: 503, reason: "guest_quota_unavailable" };
+  }
+  let allowed: unknown, reason: unknown;
+  try {
+    const raw = guest as unknown as Record<string, unknown> | null;
+    allowed = raw?.allowed;
+    reason = raw?.reason;
+  } catch {
+    allowed = undefined;
+  }
+  if (allowed !== true) {
+    await release();
+    const known =
+      reason === "guest_quota_exhausted" ||
+      reason === "guest_global_quota_exhausted" ||
+      reason === "guest_request_conflict" ||
+      reason === "guest_quota_unavailable"
+        ? reason
+        : "guest_quota_unavailable";
+    const status = known === "guest_request_conflict" ? 409
+      : known === "guest_quota_unavailable" ? 503 : 403;
+    return { allowed: false, status, reason: known };
   }
   return { allowed: true, guest };
 }
