@@ -8,28 +8,28 @@ no publish, licence and D1 remain open (no licence assumed).
 ## Usage
 
 ```sh
-python3 install.py ../busker-consolidated-v1.tar.gz ~/busker
-python3 install.py ../busker-consolidated-v1.tar.gz ~/busker --dry-run
-python3 install.py ../busker-consolidated-v1.tar.gz ~/busker --force
+python3 install.py ../busker-consolidated-v5.tar.gz ~/busker
+python3 install.py ../busker-consolidated-v5.tar.gz ~/busker --dry-run
+python3 install.py ../busker-consolidated-v5.tar.gz ~/busker --force
 ```
 
 The tarball's single root directory is stripped: the target ends up
 containing `INDEX.md`, `MANIFEST.sha256`, and `cli/` (495 files for
-consolidated v1). Nothing is added to PATH and no shell rc file is
+consolidated v5). Nothing is added to PATH and no shell rc file is
 touched; run tools by explicit path, e.g.
 `python3 ~/busker/cli/busker.py …`.
 
 ## Verification (all before anything lands)
 
-1. Tarball SHA-256 must equal the pinned consolidated-v1 hash
-   `0e793352b32816194a660e26884fd0563268a738a9d247abcc40d55e10e26601`
-   (576,113 bytes). `--expect-sha256` overrides for tests/future
+1. Tarball SHA-256 must equal the pinned consolidated-v5 hash
+   `9ae6edb502edb82f2aba2dab5f82dac2a60513170aaa449f57f6566e98a0254e`
+   (578,790 bytes). `--expect-sha256` overrides for tests/future
    versions; there is no way to skip the check.
 2. Strict member rules: exactly one root directory, relative paths
    only, no `..`, no absolute paths, no symlinks/hardlinks/devices/
    fifos, no duplicates, member/size caps.
 3. In-tarball `MANIFEST.sha256` must cover exactly every extracted
-   file except itself (494/494 for v1), each hash matching.
+   file except itself (494/494 for v5), each hash matching.
 
 ## Atomicity and existing targets
 
@@ -52,11 +52,13 @@ directory, 6 I/O error.
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests
 ```
 
-12 tests: synthetic install, checksum/manifest/unmanifested/missing
+14 tests: synthetic install, checksum/manifest/unmanifested/missing
 manifest aborts, unsafe-path and symlink aborts, existing-target
 refusal + `--force` replace, dry-run, no-sudo/no-PATH source scan,
-CLI exit codes, and a real consolidated-v1 install into a temp dir
-(495 files, manifest 494/494).
+CLI exit codes, stale-pin guard (installer/loader READMEs and code
+all name consolidated-v5 + the same hash; CLI default is the pin),
+and a real consolidated-v5 install into a temp dir
+(495 files, manifest 494/494; skipped when the tarball is absent).
 
 ## Not included (deliberately)
 
