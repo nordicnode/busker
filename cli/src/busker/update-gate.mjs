@@ -1,0 +1,201 @@
+// Update gate: no silent download or install, ever.
+//
+// Selective repo-native landing of nordicnode008@gmail.com's
+// update module (2026-12-23, reported 11,466 B, ok48; exact
+// paste not received HAL-side, so this implements the reported
+// intent, not verbatim bytes — precedent PR #34/#37/#53).
+//
+// Upstream auto-update stays disabled in forkEnv. This is the
+// contract any future Busker update check must pass: the check
+// itself is opt-in, sends only version/platform/arch/channel,
+// and can at most notify. Installing additionally needs explicit
+// per-update consent, a signed manifest with a SHA-256 digest
+// over HTTPS from a non-reserved host, a strictly newer version
+// (no downgrade, prereleases only on the prerelease channel),
+// shown changelog and licence/terms state, and a rollback plan.
+// Paused (kill-switch) always wins. Nothing here fetches,
+// downloads, or executes anything. Policy enforcement only, not
+// legal clearance; no licence assumed or granted, ship NO-GO,
+// update host/signing remain Mikey decisions.
+
+export const UPDATE_CHANNELS = Object.freeze(["stable", "prerelease"]);
+export const UPDATE_CHECK_FIELDS = Object.freeze([
+  "version", "platform", "arch", "channel",
+]);
+export const MAX_UPDATE_BYTES = 512 * 1024 * 1024;
+
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?$/;
+const SHA256 = /^[0-9a-f]{64}$/;
+const TOKEN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$/;
+const RESERVED_HOST =
+  /(^|\.)example(\.|$)|\.(invalid|localhost|test|internal|local)$/i;
+const MANIFEST_KEYS = new Set([
+  "version", "channel", "platform", "arch", "url", "sha256",
+  "signature", "sizeBytes", "changelogShown", "termsVersion",
+  "licenceNoticeShown", "rollbackAvailable",
+]);
+
+const refuse = (reason) => Object.freeze({
+  ok: false, reason, action: "none", installAuthorized: false,
+});
+
+function parseVersion(value) {
+  if (typeof value !== "string" || value.length > 64) return null;
+  const m = SEMVER.exec(value);
+  if (!m) return null;
+  const parts = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (parts.some((n) => !Number.isSafeInteger(n))) return null;
+  return { parts, prerelease: m[4] ?? null };
+}
+
+function compareVersions(a, b) {
+  for (let i = 0; i < 3; i += 1) {
+    if (a.parts[i] !== b.parts[i]) return a.parts[i] < b.parts[i] ? -1 : 1;
+  }
+  if (a.prerelease === b.prerelease) return 0;
+  if (a.prerelease === null) return 1;
+  if (b.prerelease === null) return -1;
+  return a.prerelease < b.prerelease ? -1 : 1;
+}
+
+function snapshot(input, fields) {
+  const out = {};
+  for (const field of fields) out[field] = input[field];
+  return out;
+}
+
+/**
+ * The only payload an update check may send. Identity, repo,
+ * path, account, and usage fields are not representable; junk
+ * fails closed to null (no check).
+ */
+export function buildUpdateCheckPayload(input) {
+  try {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      return null;
+    }
+    const i = snapshot(input, [
+      "optedIn", "paused", "version", "platform", "arch", "channel",
+    ]);
+    if (i.paused !== false || i.optedIn !== true) return null;
+    if (!parseVersion(i.version)) return null;
+    if (!TOKEN.test(i.platform ?? "") || !TOKEN.test(i.arch ?? "")) {
+      return null;
+    }
+    if (!UPDATE_CHANNELS.includes(i.channel)) return null;
+    return Object.freeze({
+      version: i.version, platform: i.platform,
+      arch: i.arch, channel: i.channel,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Assess a fetched manifest against consent state. Pure: the
+ * caller fetched (or not) elsewhere; this never downloads or
+ * installs. `notify` is the ceiling without per-update consent.
+ */
+export function assessUpdate(input) {
+  try {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      return refuse("not_an_object");
+    }
+    const i = snapshot(input, [
+      "paused", "checkOptedIn", "installConsent", "currentVersion",
+      "channel", "platform", "arch", "acceptedTermsVersion",
+      "manifest",
+    ]);
+    if (i.paused !== false) return refuse("paused");
+    if (i.checkOptedIn !== true) return refuse("check_not_opted_in");
+    const current = parseVersion(i.currentVersion);
+    if (!current) return refuse("current_version_invalid");
+    if (!UPDATE_CHANNELS.includes(i.channel)) return refuse("channel_invalid");
+    if (!TOKEN.test(i.platform ?? "") || !TOKEN.test(i.arch ?? "")) {
+      return refuse("platform_invalid");
+    }
+    const m = i.manifest;
+    if (!m || typeof m !== "object" || Array.isArray(m)) {
+      return refuse("manifest_invalid");
+    }
+    for (const key of Object.keys(m)) {
+      if (!MANIFEST_KEYS.has(key)) return refuse("manifest_unknown_key");
+    }
+    const manifest = snapshot(m, [...MANIFEST_KEYS]);
+    const next = parseVersion(manifest.version);
+    if (!next) return refuse("manifest_version_invalid");
+    if (compareVersions(next, current) <= 0) {
+      return refuse("not_newer");
+    }
+    if (next.prerelease !== null && i.channel !== "prerelease") {
+      return refuse("prerelease_on_stable");
+    }
+    if (manifest.channel !== i.channel) return refuse("channel_mismatch");
+    if (manifest.platform !== i.platform || manifest.arch !== i.arch) {
+      return refuse("platform_mismatch");
+    }
+    let url;
+    try {
+      url = new URL(manifest.url);
+    } catch {
+      return refuse("url_invalid");
+    }
+    if (
+      url.protocol !== "https:" || url.username || url.password ||
+      RESERVED_HOST.test(url.hostname) ||
+      /^\d+\.\d+\.\d+\.\d+$/.test(url.hostname) ||
+      url.hostname.includes(":")
+    ) {
+      return refuse("url_not_allowed");
+    }
+    if (!SHA256.test(manifest.sha256 ?? "")) return refuse("digest_missing");
+    if (
+      typeof manifest.signature !== "string" ||
+      manifest.signature.length < 32 || manifest.signature.length > 1024 ||
+      /[\u0000-\u0020\u007f]/.test(manifest.signature)
+    ) {
+      return refuse("signature_missing");
+    }
+    if (
+      !Number.isSafeInteger(manifest.sizeBytes) ||
+      manifest.sizeBytes <= 0 || manifest.sizeBytes > MAX_UPDATE_BYTES
+    ) {
+      return refuse("size_invalid");
+    }
+    if (manifest.changelogShown !== true) return refuse("changelog_not_shown");
+    if (manifest.licenceNoticeShown !== true) {
+      return refuse("licence_notice_not_shown");
+    }
+    if (manifest.rollbackAvailable !== true) return refuse("rollback_missing");
+    if (
+      typeof manifest.termsVersion !== "string" ||
+      !TOKEN.test(manifest.termsVersion)
+    ) {
+      return refuse("terms_version_invalid");
+    }
+    // Changed terms need fresh acceptance before install; the
+    // user may still be notified that an update exists.
+    const termsCurrent = manifest.termsVersion === i.acceptedTermsVersion;
+    if (i.installConsent !== true || !termsCurrent) {
+      return Object.freeze({
+        ok: true,
+        action: "notify",
+        installAuthorized: false,
+        reason: i.installConsent !== true
+          ? "install_consent_missing" : "terms_reacceptance_required",
+        version: manifest.version,
+      });
+    }
+    return Object.freeze({
+      ok: true,
+      action: "install",
+      installAuthorized: true,
+      version: manifest.version,
+      sha256: manifest.sha256,
+      sizeBytes: manifest.sizeBytes,
+    });
+  } catch {
+    return refuse("invalid_input");
+  }
+}
