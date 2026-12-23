@@ -40,6 +40,10 @@
 // 10e8616, repo-native): provider results are token-bounded and
 // completion text carrying terminal/control escapes (beyond
 // tab/newline/carriage-return) is refused, never echoed.
+// PASS 281 selective hardening (Space PASS 281 tar 85917fc9 vs
+// a3fc477, repo-native): C1 controls (incl. CSI) and bidi
+// override/isolate marks are unsafe in echoed text too, not
+// just C0/DEL.
 // PASS 287 selective hardening (Space PASS 287 tar 074a35c1 vs
 // 75aa311, repo-native): a completion with no non-empty user
 // turn (system/tool/assistant only, or blank user content) is
@@ -67,6 +71,24 @@ export interface ProviderResult {
 
 export interface ProviderPort {
   complete(request: ProviderRequest): Promise<ProviderResult>;
+}
+
+/**
+ * Text unsafe to echo to a terminal/log: C0 (except tab/newline/
+ * CR), DEL, C1 controls (0x80-0x9f, incl. CSI 0x9b), and bidi
+ * override/isolate marks that can visually reorder a line.
+ */
+export function hasUnsafeControls(text: string): boolean {
+  return [...text].some((c) => {
+    const code = c.codePointAt(0) as number;
+    return (
+      (code < 32 && code !== 9 && code !== 10 && code !== 13) ||
+      (code >= 127 && code <= 159) ||
+      code === 0x061c ||
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069)
+    );
+  });
 }
 
 const SANE_ID = /^[A-Za-z0-9][A-Za-z0-9._\-/:]*$/;
@@ -120,11 +142,7 @@ export function validateProviderResult(
   if (
     typeof text !== "string" ||
     text.length > 1_000_000 ||
-    [...text].some((c) => {
-      const code = c.charCodeAt(0);
-      return (code < 32 && code !== 9 && code !== 10 && code !== 13) ||
-        code === 127;
-    })
+    hasUnsafeControls(text)
   ) {
     return null;
   }
