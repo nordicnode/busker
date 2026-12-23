@@ -167,6 +167,11 @@ export function createKillSwitchSlot({
       });
   let context = { creatives, enabled, tier, turnCount, viewableToday, link };
   let stored = null;
+  // One /ad open per rendered slot (Space101 concurrency): repeat
+  // invokes for the same stored creative are duplicates, never a
+  // second launch. A fresh eligible render re-arms; pause or an
+  // ineligible render clears both.
+  let opened = false;
 
   const hidden = (reasons) => ({
     eligible: false, reasons, creativeId: null, row: null,
@@ -174,7 +179,7 @@ export function createKillSwitchSlot({
   });
 
   return Object.freeze({
-    pause: (opts) => { stored = null; return sw.pause(opts); },
+    pause: (opts) => { stored = null; opened = false; return sw.pause(opts); },
     resume: (opts) => sw.resume(opts),
     isPaused: () => sw.isPaused(),
     killSwitch: sw,
@@ -183,24 +188,26 @@ export function createKillSwitchSlot({
       context = { ...context, ...rest };
     },
     render() {
-      if (sw.isPaused()) { stored = null; return hidden([KILL_SWITCH_REASON]); }
+      if (sw.isPaused()) { stored = null; opened = false; return hidden([KILL_SWITCH_REASON]); }
       const gate = houseAdEligibility({
         enabled: context.enabled, killSwitch: false,
         tier: context.tier, turnCount: context.turnCount,
         viewableToday: context.viewableToday,
       });
-      if (!gate.eligible) { stored = null; return hidden([gate.reason]); }
+      if (!gate.eligible) { stored = null; opened = false; return hidden([gate.reason]); }
       const decision = guardedNextAd({
         creatives: context.creatives, link: context.link,
       });
       stored = decision.eligible
         ? context.creatives.find((c) => c?.id === decision.creativeId) ?? null
         : null;
+      opened = false;
       return decision;
     },
     invokeAd(input = "/ad") {
       if (sw.isPaused()) {
         stored = null;
+        opened = false;
         return {
           handled: true, opened: false, duplicate: false,
           reasons: [KILL_SWITCH_REASON],
@@ -219,7 +226,14 @@ export function createKillSwitchSlot({
           reasons: ["opener_missing"], creativeId: stored.id ?? null,
           destinationUrl: null,
         };
+      if (opened)
+        return {
+          handled: true, opened: false, duplicate: true,
+          reasons: [], creativeId: stored.id ?? null,
+          destinationUrl: null,
+        };
       const destinationUrl = stored.destinationUrl;
+      opened = true;
       open(destinationUrl);
       return {
         handled: true, opened: true, duplicate: false, reasons: [],
