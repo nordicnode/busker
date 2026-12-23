@@ -208,7 +208,8 @@ export function formatAdsUsageReport(report) {
   const r = report ?? buildAdsUsageReport();
   const lines = [
     "Ads transparency (house ads only)",
-    `Label: ${r.label} shown before every ad; /ad opens the shown ad`,
+    // Label from the module constant, never report data (Space137).
+    `Label: ${LABEL} shown before every ad; /ad opens the shown ad`,
     `Paused (kill switch): ${r.paused ? "yes — ads hidden" : "no"}`,
     `Plan: ${r.plan ?? "unknown"}` +
       (r.eligible === null

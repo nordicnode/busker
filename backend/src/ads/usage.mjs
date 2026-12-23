@@ -218,7 +218,9 @@ export function adsUsage({
 export function formatAdsUsage(report) {
   const r = report ?? adsUsage();
   const lines = [
-    `${r.label} House ads — usage`,
+    // Disclosure is the LABEL constant, never report data: a forged or
+    // localized report label cannot replace [Ad] (Space137 i18n).
+    `${LABEL} House ads — usage`,
     `State: ${r.state}${r.reason ? ` (${r.reason})` : ""}`,
     `Today: served ${r.today.served}, viewable ${r.today.viewable}, ` +
       `clicked ${r.today.clicked}`,
