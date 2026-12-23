@@ -17,6 +17,10 @@
 // 34ff94d, repo-native): capacity/id/route/expiry/token bounds
 // are junk-safe — a NaN/0/huge capacity, control-bearing id, or
 // unsafe token figure can never unbound memory or overflow stats.
+// PASS 309 selective core hardening (Space 57 tar 9da0f42f vs
+// 829ad4e, repo-native): same-route pin extends the lease so
+// active-session cache stats survive ttl; recordUsage junk
+// figures refuse instead of clamping into fake turns.
 // PASS 293 selective hardening (Space PASS 293 tar a030b982 vs
 // 2268295, repo-native): pins/stats can be bound to an
 // authenticated owner — session_id is client-chosen, so the
@@ -149,6 +153,10 @@ export class SessionTracker {
     const existing = this.sessions.get(key);
     if (existing && existing.pin.expires_at_ms > now) {
       if (existing.pin.route === route) {
+        // Active session: same-route pin extends the lease, so
+        // cumulative/window cache stats survive past the first
+        // ttl instead of resetting mid-session at expiry.
+        existing.pin = { ...existing.pin, expires_at_ms: now + ttl };
         return { ok: true, pin: { ...existing.pin } };
       }
       const epoch = existing.pin.epoch + 1;
@@ -236,14 +244,14 @@ export class SessionTracker {
     const key = sessionKey(sessionId, owner);
     const st = key === null ? undefined : this.sessions.get(key);
     if (!st) return { ok: false as const, status: 404, error: "session_not_found" };
+    // Junk figures refuse, never clamp into a fake recorded turn
+    // that pollutes cache stats (NaN -> 1 input / 100% hit).
+    // recordTurn re-validates bounds; pass figures through exact.
     return this.recordTurn({
       session_id: sessionId,
       turn: st.lastTurn + 1,
-      input_tokens: Math.max(1, Math.floor(inputTokens) || 1),
-      cached_tokens: Math.min(
-        Math.max(0, Math.floor(cachedTokens) || 0),
-        Math.max(1, Math.floor(inputTokens) || 1),
-      ),
+      input_tokens: inputTokens,
+      cached_tokens: cachedTokens,
       ...(owner !== undefined ? { owner } : {}),
     });
   }

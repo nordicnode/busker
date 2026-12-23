@@ -1009,6 +1009,10 @@ export async function handleCompletions(
     }
     if (
       !result || result.costUsdMicros > parsed.maxCostUsdMicros ||
+      // A promo-shaped model returned on the paid route ran on
+      // logging/training terms with no badge/opt-in, even when
+      // the client named no model: refuse, never echo it.
+      isPromoShapedModel(result.model) ||
       (parsed.model !== null && result.model !== parsed.model)
     ) {
       return json({ error: "provider_error", fallback: ["byok"] }, 502);
@@ -1369,7 +1373,10 @@ export async function handleCompletions(
     // Never settle above the reservation (zero overshoot, ADR-0008);
     // validated safe-integer cost, so settle is never NaN.
     actual = Math.min(result.costUsdMicros, parsed.maxCostUsdMicros);
-    if (parsed.model !== null && result.model !== parsed.model) {
+    if (
+      isPromoShapedModel(result.model) ||
+      (parsed.model !== null && result.model !== parsed.model)
+    ) {
       // The provider ran and reported a validated cost for a model
       // we did not ask for: refuse the completion, but settle the
       // real (capped) spend so the pool is not undercounted. A $0
