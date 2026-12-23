@@ -123,8 +123,17 @@ export function createKillSwitch({ paused = false, source = "host" } = {}) {
 // nextAd behind the switch (suppression guard included): paused
 // decides nothing, echoes no creative/destination, and cannot be
 // overridden by fields in opts.
-export function killSwitchNextAd({ killSwitch = false, ...opts } = {}) {
-  delete opts.paused;
+export function killSwitchNextAd(input = {}) {
+  const src = input && typeof input === "object" ? input : {};
+  const killSwitch = src.killSwitch ?? false;
+  // Allowlisted decision fields only (Space132 privacy audit);
+  // unknown host fields and any client "paused" claim are never
+  // read or forwarded.
+  const opts = {};
+  for (const field of ["creatives", "link", "plan", "tier",
+    "turnCount", "viewableTodayHouseTotal", "width", "linkMode",
+    "index", "after"])
+    if (src[field] !== undefined) opts[field] = src[field];
   if (resolveKillSwitch(killSwitch))
     return {
       eligible: false, reasons: [KILL_SWITCH_REASON],
@@ -135,8 +144,12 @@ export function killSwitchNextAd({ killSwitch = false, ...opts } = {}) {
 
 // Slot render behind the switch: paused renders nothing in plain
 // or OSC 8 mode, whatever the creative.
-export function killSwitchRenderSlot(creative, { killSwitch = false, ...opts } = {}) {
-  if (resolveKillSwitch(killSwitch)) return null;
+export function killSwitchRenderSlot(creative, input = {}) {
+  const src = input && typeof input === "object" ? input : {};
+  if (resolveKillSwitch(src.killSwitch ?? false)) return null;
+  const opts = {};
+  for (const field of ["width", "linkMode", "link_mode", "link"])
+    if (src[field] !== undefined) opts[field] = src[field];
   return guardedRenderSlot(creative, opts);
 }
 
@@ -201,7 +214,14 @@ export function createKillSwitchSlot({
     isPaused: () => sw.isPaused(),
     killSwitch: sw,
     update(patch = {}) {
-      const { killSwitch: _ignored, paused: _paused, ...rest } = patch;
+      // Allowlisted session facts only (Space132 privacy audit):
+      // unknown patch fields are never read or stored, and
+      // killSwitch/paused can never be patched in.
+      const src = patch && typeof patch === "object" ? patch : {};
+      const rest = {};
+      for (const field of ["creatives", "enabled", "tier",
+        "turnCount", "viewableToday", "link"])
+        if (src[field] !== undefined) rest[field] = src[field];
       context = { ...context, ...rest };
       if (shared && "viewableToday" in rest) {
         const current = sharedTotal();
