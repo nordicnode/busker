@@ -31,6 +31,27 @@
 // d344f43, repo-native): mock validates the whole request
 // envelope (session/route/mode/max-cost), promo max-cost must
 // be exactly $0.
+// PASS 272 selective hardening (Space PASS 272 tar df2eb319 vs
+// 426cc23, repo-native): mock messages snapshotted once (a
+// flipping messages getter cannot validate one list and run
+// another), promo config over the 64-model bound is off rather
+// than silently truncated, allowlist length checked pre-spread.
+// PASS 278 selective hardening (Space PASS 278 tar 699ac9e3 vs
+// 10e8616, repo-native): provider results are token-bounded and
+// completion text carrying terminal/control escapes (beyond
+// tab/newline/carriage-return) is refused, never echoed.
+// PASS 281 selective hardening (Space PASS 281 tar 85917fc9 vs
+// a3fc477, repo-native): C1 controls (incl. CSI) and bidi
+// override/isolate marks are unsafe in echoed text too, not
+// just C0/DEL.
+// PASS 287 selective hardening (Space PASS 287 tar 074a35c1 vs
+// 75aa311, repo-native): a completion with no non-empty user
+// turn (system/tool/assistant only, or blank user content) is
+// not a request that may reserve or spend; mock agrees.
+// PASS 290 selective hardening (Space PASS 290 tar 70f2e555 vs
+// d265dbf, repo-native): a result must be coherent to settle or
+// echo — empty completion text, or zero input/output tokens for
+// a non-empty completion, is garbled, never a paid-for answer.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -54,6 +75,24 @@ export interface ProviderResult {
 
 export interface ProviderPort {
   complete(request: ProviderRequest): Promise<ProviderResult>;
+}
+
+/**
+ * Text unsafe to echo to a terminal/log: C0 (except tab/newline/
+ * CR), DEL, C1 controls (0x80-0x9f, incl. CSI 0x9b), and bidi
+ * override/isolate marks that can visually reorder a line.
+ */
+export function hasUnsafeControls(text: string): boolean {
+  return [...text].some((c) => {
+    const code = c.codePointAt(0) as number;
+    return (
+      (code < 32 && code !== 9 && code !== 10 && code !== 13) ||
+      (code >= 127 && code <= 159) ||
+      code === 0x061c ||
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069)
+    );
+  });
 }
 
 const SANE_ID = /^[A-Za-z0-9][A-Za-z0-9._\-/:]*$/;
@@ -98,8 +137,23 @@ export function validateProviderResult(
   for (const n of [cost, cached, input, output]) {
     if (!Number.isSafeInteger(n) || (n as number) < 0) return null;
   }
+  // Token figures beyond any request this backend admits
+  // (<=1M chars in) are garbled, not usage to record/echo.
+  if ((input as number) > 10_000_000 || (output as number) > 10_000_000) {
+    return null;
+  }
   if ((cached as number) > (input as number)) return null;
-  if (typeof text !== "string" || text.length > 1_000_000) return null;
+  // Coherence: a completion with no text, or token figures that
+  // claim nothing was read/written, is not a result to settle.
+  if ((input as number) < 1 || (output as number) < 1) return null;
+  if (
+    typeof text !== "string" ||
+    text.length === 0 ||
+    text.length > 1_000_000 ||
+    hasUnsafeControls(text)
+  ) {
+    return null;
+  }
   if (!isSaneProviderId(model) || !isSaneProviderId(provider, 128)) {
     return null;
   }
@@ -127,6 +181,7 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
         const mode = request?.mode;
         const maxCost = request?.maxCostUsdMicros;
         const reqModel = request?.model;
+        const messagesRaw = request?.messages;
         if (typeof reqModel === "string") resultModel = reqModel;
         if (
           !isSaneProviderId(sessionId, 128) ||
@@ -137,14 +192,18 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
           (mode === "promo" && maxCost !== 0) ||
           (reqModel !== undefined && reqModel !== null &&
             !isSaneProviderId(reqModel)) ||
-          !Array.isArray(request.messages) ||
-          request.messages.length === 0 ||
-          request.messages.length > 256
+          !Array.isArray(messagesRaw) ||
+          messagesRaw.length === 0 ||
+          messagesRaw.length > 256
         ) {
           throw new Error("invalid provider request");
         }
         let total = 0;
-        messages = request.messages.map((m) => {
+        const snapshot = [...messagesRaw];
+        if (snapshot.length === 0 || snapshot.length > 256) {
+          throw new Error("invalid provider request");
+        }
+        messages = snapshot.map((m) => {
           const role = m?.role;
           const content = m?.content;
           if (
@@ -159,12 +218,15 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
           if (total > 1_000_000) throw new Error("invalid provider request");
           return { role, content };
         });
+        if (!messages.some((m) => m.role === "user" && m.content.trim().length > 0)) {
+          throw new Error("invalid provider request");
+        }
       } catch {
         throw new Error("invalid provider request");
       }
-      const inputTokens = messages.reduce(
-        (n, m) => n + Math.ceil(m.content.length / 4),
-        0,
+      const inputTokens = Math.max(
+        1,
+        messages.reduce((n, m) => n + Math.ceil(m.content.length / 4), 0),
       );
       return {
         text: "[mock completion]",
@@ -198,10 +260,12 @@ export function parsePromoConfig(raw: string | undefined): PromoConfig {
   if (typeof raw !== "string" || raw.length > 16_384) {
     return { models: [], badge: PROMO_BADGE };
   }
+  const parts = raw.split(",");
+  // Over-bound config is garbled, not truncated into validity.
+  if (parts.length > 64) return { models: [], badge: PROMO_BADGE };
   const models = [
     ...new Set(
-      raw
-        .split(",")
+      parts
         .map((s) => s.trim())
         .filter(
           (s) =>
@@ -211,13 +275,14 @@ export function parsePromoConfig(raw: string | undefined): PromoConfig {
             (s.endsWith(":free") || s.includes("/promo")),
         ),
     ),
-  ].slice(0, 64);
+  ];
   return { models, badge: PROMO_BADGE };
 }
 
 export function isPromoModel(config: PromoConfig, model: string): boolean {
   try {
     if (!config || !Array.isArray(config.models)) return false;
+    if (config.models.length > 64) return false;
     const models = [...config.models];
     return (
       models.length >= 1 &&
