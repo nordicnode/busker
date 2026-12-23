@@ -52,6 +52,31 @@
 // d265dbf, repo-native): a result must be coherent to settle or
 // echo — empty completion text, or zero input/output tokens for
 // a non-empty completion, is garbled, never a paid-for answer.
+// PASS 293 selective hardening (Space PASS 293 tar a030b982 vs
+// 2268295, provider 1b81f483, repo-native): whitespace-only
+// completion text is not a result to settle/echo; the mock
+// refuses a promo request naming a non-promo model and a paid
+// request with a $0 ceiling, agreeing with routes.ts; session
+// route pins can be bound to an authenticated owner.
+// PASS 299 selective hardening (Space PASS 299 tar 362add16 vs
+// e50a2a9, config 00b059d2 / provider 56de68d5 / completions
+// 07dca0bc, repo-native): isPromoModel itself requires the
+// log/train + opt-in badge — a hand-built config with a hidden
+// or junk badge is not a $0 promo allowlist, agreeing with the
+// badge check routes.ts already made. Lone surrogates are
+// unsafe echoed text too: garbled encoding, never a completion.
+
+// PASS 296 selective hardening (Space PASS 296 tar 3ba64153 vs
+// e1b3402, repo-native): result cost above the $100 ceiling
+// parseCompletionRequest admits can never be covered by a
+// reservation here and is garbled; the mock envelope refuses
+// the same ceiling, agreeing with routes.ts.
+// PASS 302 selective hardening (Space PASS 302 tar af4e297e vs
+// 2b88fdb, repo-native): a promo-shaped model never runs on the
+// paid route (mock agrees with routes.ts parse), and invisible
+// format characters (soft hyphen, zero-width space, LRM/RLM,
+// word joiner, BOM) are unsafe in echoed text, matching the ADS
+// bidi-parity set; ZWJ/ZWNJ stay allowed for real scripts.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -79,8 +104,12 @@ export interface ProviderPort {
 
 /**
  * Text unsafe to echo to a terminal/log: C0 (except tab/newline/
- * CR), DEL, C1 controls (0x80-0x9f, incl. CSI 0x9b), and bidi
- * override/isolate marks that can visually reorder a line.
+ * CR), DEL, C1 controls (0x80-0x9f, incl. CSI 0x9b), bidi
+ * override/isolate marks that can visually reorder a line, lone
+ * surrogates (garbled encoding that JSON/terminals mangle), and
+ * invisible format characters (soft hyphen, zero-width space,
+ * LRM/RLM, word joiner, BOM) that hide content in a terminal or
+ * log. ZWJ/ZWNJ are legitimate in real scripts and stay allowed.
  */
 export function hasUnsafeControls(text: string): boolean {
   return [...text].some((c) => {
@@ -89,8 +118,15 @@ export function hasUnsafeControls(text: string): boolean {
       (code < 32 && code !== 9 && code !== 10 && code !== 13) ||
       (code >= 127 && code <= 159) ||
       code === 0x061c ||
+      code === 0x00ad ||
+      code === 0x200b ||
+      code === 0x200e ||
+      code === 0x200f ||
+      code === 0x2060 ||
+      code === 0xfeff ||
       (code >= 0x202a && code <= 0x202e) ||
-      (code >= 0x2066 && code <= 0x2069)
+      (code >= 0x2066 && code <= 0x2069) ||
+      (code >= 0xd800 && code <= 0xdfff)
     );
   });
 }
@@ -106,6 +142,17 @@ export function isSaneProviderId(v: unknown, max = 256): v is string {
     !v.endsWith("/") &&
     !v.endsWith(":")
   );
+}
+
+/**
+ * Promo-shaped model id: $0 promo naming (":free" suffix or
+ * "/promo" segment). Such a model may only run on the promo
+ * route, with allowlist + badge + opt-in; naming one on the
+ * paid route would spend the pool on a model whose terms are
+ * logging/training, with no badge ever shown.
+ */
+export function isPromoShapedModel(model: string): boolean {
+  return model.endsWith(":free") || model.includes("/promo");
 }
 
 /**
@@ -137,6 +184,7 @@ export function validateProviderResult(
   for (const n of [cost, cached, input, output]) {
     if (!Number.isSafeInteger(n) || (n as number) < 0) return null;
   }
+  if ((cost as number) > 100_000_000) return null;
   // Token figures beyond any request this backend admits
   // (<=1M chars in) are garbled, not usage to record/echo.
   if ((input as number) > 10_000_000 || (output as number) > 10_000_000) {
@@ -148,7 +196,9 @@ export function validateProviderResult(
   if ((input as number) < 1 || (output as number) < 1) return null;
   if (
     typeof text !== "string" ||
-    text.length === 0 ||
+    // Empty/whitespace-only is no completion at all: never
+    // settle or echo it as a paid-for answer.
+    text.trim().length === 0 ||
     text.length > 1_000_000 ||
     hasUnsafeControls(text)
   ) {
@@ -189,7 +239,20 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
           (mode !== "promo" && mode !== "paid") ||
           !Number.isSafeInteger(maxCost) ||
           (maxCost as number) < 0 ||
+          (maxCost as number) > 100_000_000 ||
           (mode === "promo" && maxCost !== 0) ||
+          // Paid with a $0 ceiling is incoherent (routes.ts
+          // refuses it at parse); promo naming a non-promo
+          // model must never run at $0 under a paid name.
+          (mode === "paid" && maxCost === 0) ||
+          (mode === "promo" && typeof reqModel === "string" &&
+            !isPromoShapedModel(reqModel)) ||
+          // Paid naming a promo-shaped model is the mirror
+          // incoherence: pool spend on logging/training terms
+          // with no badge/opt-in. Routes.ts parse refuses it;
+          // the mock agrees.
+          (mode === "paid" && typeof reqModel === "string" &&
+            isPromoShapedModel(reqModel)) ||
           (reqModel !== undefined && reqModel !== null &&
             !isSaneProviderId(reqModel)) ||
           !Array.isArray(messagesRaw) ||
@@ -284,6 +347,20 @@ export function isPromoModel(config: PromoConfig, model: string): boolean {
     if (!config || !Array.isArray(config.models)) return false;
     if (config.models.length > 64) return false;
     const models = [...config.models];
+    // The badge is part of the $0 bargain, never hidden: a
+    // config whose badge does not carry the log/train + opt-in
+    // warning (or is junk/oversized/control-bearing) is off.
+    const badge: unknown = config.badge;
+    if (
+      typeof badge !== "string" ||
+      badge.length === 0 ||
+      badge.length > 512 ||
+      hasUnsafeControls(badge) ||
+      !/log\/train/i.test(badge) ||
+      !/opt-in/i.test(badge)
+    ) {
+      return false;
+    }
     return (
       models.length >= 1 &&
       models.length <= 64 &&
@@ -321,17 +398,23 @@ export class SessionRoutePins {
         ? maxSessions
         : 10_000;
   }
-  pin(sessionId: string, route: string): string {
+  pin(sessionId: string, route: string, owner?: string): string {
     if (!isSaneProviderId(sessionId, 128) || !isSaneProviderId(route, 128)) {
       return isSaneProviderId(route, 128) ? route : "default";
     }
-    const existing = this.pins.get(sessionId);
+    // Owner-bound when the caller is authenticated: session_id
+    // is client-chosen, so the same id under another subject is
+    // a different session, never this one's pin. A junk owner
+    // stores nothing rather than pinning unbound.
+    if (owner !== undefined && !isSaneProviderId(owner, 128)) return route;
+    const key = owner === undefined ? sessionId : `${owner}\0${sessionId}`;
+    const existing = this.pins.get(key);
     if (existing !== undefined) return existing;
     if (this.pins.size >= this.maxSessions) {
       const oldest = this.pins.keys().next().value;
       if (oldest !== undefined) this.pins.delete(oldest);
     }
-    this.pins.set(sessionId, route);
+    this.pins.set(key, route);
     return route;
   }
   get size(): number {
