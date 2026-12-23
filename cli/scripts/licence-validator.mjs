@@ -46,10 +46,48 @@ export function validateInventory(inv) {
   return { rows: rows.length, bad };
 }
 
+// Allowlist mode (nordicnode008@gmail.com licence work 2026-12-23,
+// peer licence-validator.ts 2123B sha256 e554abb51b08045d4c9fe3b9105c8a5a8f5d8f6c27b339f31de900e1c3be2e35,
+// test 2538B sha256 62a6b5622d4156f9f8cad29a6777962caa98216e83b114d9bb2ff1db2d40cc72,
+// ok31, allowlist only UNKNOWN/GPL/NC deny — exact paste never
+// arrived, repo-native): stricter than the deny list. Every shipped
+// licence expression must consist solely of allowlisted SPDX ids
+// joined by AND/OR/WITH; anything else (UNKNOWN, GPL, NC/ND,
+// CC-BY, LGPL, MPL, custom refs) fails until a human allowlists it.
+// Opt-in via --allowlist; not CI-gated, current SBOM will not pass
+// it (LGPL/MPL/CC-BY rows are flagged for review, not cleared).
+export const ALLOW = Object.freeze([
+  "MIT", "MIT-0", "Apache-2.0", "ISC", "BSD-2-Clause", "BSD-3-Clause",
+  "BlueOak-1.0.0", "0BSD", "Unlicense", "CC0-1.0", "Zlib", "Python-2.0",
+]);
+
+export function validateAllowlist(inv, allow = ALLOW) {
+  const rows = Array.isArray(inv) ? inv : (inv.packages ?? inv.rows ?? []);
+  const allowed = new Set(allow.map((id) => id.toLowerCase()));
+  const bad = [];
+  for (const row of rows) {
+    const shipped =
+      row.disposition === undefined && row.shipped === undefined
+        ? true
+        : row.disposition === "shipped" || row.shipped === true;
+    if (!shipped) continue;
+    const licence = row.licence ?? row.concludedSpdx ?? null;
+    const tokens = typeof licence === "string"
+      ? licence.replace(/[()]/g, " ").split(/\s+/).filter(Boolean)
+      : [];
+    const ids = tokens.filter((t) => !["AND", "OR", "WITH"].includes(t));
+    if (ids.length === 0 || ids.some((id) => !allowed.has(id.toLowerCase()))) {
+      bad.push({ name: row.purl ?? row.key ?? row.name, licence });
+    }
+  }
+  return { rows: rows.length, bad };
+}
+
 function main(argv) {
-  const input = argv[0] ?? DEFAULT_INPUT;
+  const allowlist = argv.includes("--allowlist");
+  const input = argv.find((a) => a !== "--allowlist") ?? DEFAULT_INPUT;
   const inv = JSON.parse(readFileSync(input, "utf8"));
-  const { rows, bad } = validateInventory(inv);
+  const { rows, bad } = allowlist ? validateAllowlist(inv) : validateInventory(inv);
   for (const entry of bad) console.log("deny", entry.name, entry.licence);
   console.log("rows", rows, "bad", bad.length);
   if (bad.length > 0) process.exit(1);
