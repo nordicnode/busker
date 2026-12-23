@@ -80,3 +80,81 @@ test("CORE3 cost ledger reconciliation matched + delta", () => {
   assert.equal(reconcileCostLedger(rows, [{ junk: 1 }], "2026-12-22"), null);
   assert.equal(reconcileCostLedger(rows, [], "2026-02-30"), null);
 });
+
+import { seededUsageFixture, validateUsageRows } from "../src/data-core.ts";
+
+test("CORE1 expanded: per-route floor, uncached, exact large bps", () => {
+  const m = providerCacheMetrics(rows);
+  assert.equal(m?.totals.uncachedTokens, 100);
+  assert.deepEqual(m?.routesBelowAlertFloor, []);
+  const mixed = providerCacheMetrics([
+    ...rows,
+    { route: "cold-route", requests: 1, inputTokens: 1000,
+      cachedTokens: 100, outputTokens: 1, costUsdMicros: 1 },
+  ]);
+  assert.deepEqual(mixed?.routesBelowAlertFloor, ["cold-route"]);
+  assert.equal(
+    mixed?.routes.find((r) => r.route === "cold-route")
+      ?.belowAlertFloor, true);
+  // part*10000 overflows doubles at this scale; BigInt stays exact.
+  const big = providerCacheMetrics([{
+    route: "big", requests: 1,
+    inputTokens: Number.MAX_SAFE_INTEGER,
+    cachedTokens: Number.MAX_SAFE_INTEGER - 1,
+    outputTokens: 0, costUsdMicros: 0,
+  }]);
+  assert.equal(big?.totals.cacheHitRateBps, 9999);
+  // Totals overflow in any field refuses, not just cost/input.
+  assert.equal(providerCacheMetrics([
+    { route: "a", requests: Number.MAX_SAFE_INTEGER, inputTokens: 0,
+      cachedTokens: 0, outputTokens: 0, costUsdMicros: 0 },
+    { route: "b", requests: 1, inputTokens: 0,
+      cachedTokens: 0, outputTokens: 0, costUsdMicros: 0 },
+  ]), null);
+});
+
+test("CORE1 expanded: inconsistent + hostile rows fail closed", () => {
+  assert.equal(validateUsageRows([
+    { route: "x", requests: 0, inputTokens: 5, cachedTokens: 0,
+      outputTokens: 0, costUsdMicros: 0 },
+  ]), null);
+  assert.equal(validateUsageRows([
+    { route: "x", requests: 0, inputTokens: 0, cachedTokens: 0,
+      outputTokens: 0, costUsdMicros: 0 },
+  ])?.length, 1);
+  const hostile = { ...rows[0] };
+  Object.defineProperty(hostile, "requests", {
+    enumerable: true,
+    get() { throw new Error("boom"); },
+  });
+  assert.equal(providerCacheMetrics([hostile]), null);
+});
+
+test("CORE2 expanded: route shares + pool-zero flag", () => {
+  const t = usagePoolTransparency(rows, 10_000);
+  assert.equal(t?.poolZero, false);
+  assert.deepEqual(
+    t?.routes.map((r) => [r.route, r.shareOfSpendBps]),
+    [["deepseek-direct", 2500], ["fireworks-flex", 7500]]);
+  const zero = usagePoolTransparency([], 0);
+  assert.equal(zero?.poolZero, true);
+  assert.equal(zero?.spendUsdMicros, 0);
+  assert.deepEqual(zero?.routes, []);
+});
+
+test("seed fixture: deterministic, synthetic, valid, bounded", () => {
+  const a = seededUsageFixture(53);
+  const b = seededUsageFixture(53);
+  assert.deepEqual(a, b);
+  assert.equal(a?.synthetic, true);
+  assert.equal(a?.publishAuthorized, false);
+  assert.equal(a?.rows.length, 3);
+  assert.notDeepEqual(seededUsageFixture(54)?.rows, a?.rows);
+  assert.ok(validateUsageRows(a?.rows));
+  assert.ok(providerCacheMetrics(a?.rows));
+  assert.equal(seededUsageFixture(-1), null);
+  assert.equal(seededUsageFixture(1.5), null);
+  assert.equal(seededUsageFixture(53, 0), null);
+  assert.equal(seededUsageFixture(53, 65), null);
+  assert.equal(seededUsageFixture(53, 64)?.rows.length, 64);
+});

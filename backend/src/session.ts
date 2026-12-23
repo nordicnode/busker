@@ -148,6 +148,12 @@ export class SessionTracker {
     }
     const existing = this.sessions.get(key);
     if (existing && existing.pin.expires_at_ms > now) {
+      // Refresh LRU order on every live pin: capacity eviction
+      // deletes the oldest-inserted entry, so an active session
+      // that never re-pins was evicted ahead of idle newer ones
+      // (bug hunt 2026-12-23).
+      this.sessions.delete(key);
+      this.sessions.set(key, existing);
       if (existing.pin.route === route) {
         return { ok: true, pin: { ...existing.pin } };
       }
@@ -162,8 +168,16 @@ export class SessionTracker {
       return { ok: true, pin: { ...existing.pin } };
     }
     if (!existing && this.sessions.size >= this.maxSessions) {
-      const oldest = this.sessions.keys().next().value;
-      if (oldest !== undefined) this.sessions.delete(oldest);
+      // Purge expired leases before evicting a live session:
+      // expired entries otherwise occupy capacity forever and
+      // force out active pins (bug hunt 2026-12-23).
+      for (const [k, st] of this.sessions) {
+        if (st.pin.expires_at_ms <= now) this.sessions.delete(k);
+      }
+      if (this.sessions.size >= this.maxSessions) {
+        const oldest = this.sessions.keys().next().value;
+        if (oldest !== undefined) this.sessions.delete(oldest);
+      }
     }
     const pin: SessionPin = {
       session_id: sessionId, route, epoch: 1,
