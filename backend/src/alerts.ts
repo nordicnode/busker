@@ -311,7 +311,7 @@ export class AlertStore {
 
   ack(key: string, by: string, reason: string): boolean {
     if (by !== "hal" && by !== "mikey") return false;
-    if (!reason || reason.length > 200 || /[\u0000-\u001f\u007f]/.test(reason)) return false;
+    if (!reason || reason.length > 200 || [...reason].some((c) => { const n = c.charCodeAt(0); return n < 32 || n === 127; })) return false;
     if (!this.active.has(key)) return false;
     this.acks.push({ key, by, reason });
     return true;
@@ -416,7 +416,7 @@ export function createD1AlertStore(
     },
     async ack(key, by, reason) {
       if (by !== "hal" && by !== "mikey") return false;
-      if (!reason || reason.length > 200 || /[\u0000-\u001f\u007f]/.test(reason)) return false;
+      if (!reason || reason.length > 200 || [...reason].some((c) => { const n = c.charCodeAt(0); return n < 32 || n === 127; })) return false;
       const row = await db
         .prepare(
           `SELECT alert_key FROM alert_state
