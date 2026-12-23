@@ -81,7 +81,10 @@ export function validateCreative(input) {
       MIMICRY_PREFIXES.some((p) => c.headline.trim().toLowerCase().startsWith(p)))
     errors.push("headline_mimicry");
   if (c.status !== "approved") errors.push("not_approved");
-  else if (!c.approvedBy || c.approvedAt === null) errors.push("approved_without_approver");
+  else if (typeof c.approvedBy !== "string" || !c.approvedBy.trim() ||
+           !((typeof c.approvedAt === "string" && c.approvedAt.trim()) ||
+             (typeof c.approvedAt === "number" && Number.isFinite(c.approvedAt))))
+    errors.push("approved_without_approver");
   if (typeof c.destinationUrl !== "string" || hasControls(c.destinationUrl) ||
       new TextEncoder().encode(c.destinationUrl).length >= MAX_URL_BYTES)
     errors.push("url_control_or_too_long");
@@ -110,7 +113,8 @@ export function isEligible({
   viewableTodayHouseTotal ??= viewable_today_house_total;
   hasEligiblePaid = has_eligible_paid ?? hasEligiblePaid;
   const reasons = [];
-  if (!ELIGIBLE_PLANS.has(String(plan ?? "").trim().toLowerCase()))
+  if (typeof plan !== "string" ||
+      !ELIGIBLE_PLANS.has(plan.trim().toLowerCase()))
     reasons.push(PLAN_REASON);
   if (!Number.isFinite(turnCount) || turnCount <= FIRST_TURNS_SUPPRESSED) reasons.push(FIRST_TURNS_REASON);
   if (!Number.isFinite(viewableTodayHouseTotal) || viewableTodayHouseTotal < 0 ||
@@ -208,7 +212,10 @@ function rotateOnce(s, boundary, now) {
 
 export function advance(s, { now, lastActivityAt, busy = false, last_activity_at } = {}) {
   lastActivityAt = last_activity_at ?? lastActivityAt;
-  if (!s.creativeIds.length || busy) return s;
+  if (!s || !Array.isArray(s.creativeIds) || !s.creativeIds.length || busy ||
+      !Number.isFinite(now) || !Number.isFinite(lastActivityAt) ||
+      !Number.isFinite(s.nextRotationAt) || !Number.isFinite(s.lastActivityAt))
+    return s;
   s = rotationState({ ...s, lastActivityAt: Math.max(s.lastActivityAt, lastActivityAt) });
 
   if (s.frozen) {

@@ -72,10 +72,44 @@ export function parseKillSwitchOverride(
   value: unknown,
   fallback: KillSwitchConfig,
 ): KillSwitchConfig {
+  try {
+    return parseKillSwitchOverrideInner(value, fallback);
+  } catch {
+    return FAIL_CLOSED;
+  }
+}
+
+function parseKillSwitchOverrideInner(
+  value: unknown,
+  fallback: KillSwitchConfig,
+): KillSwitchConfig {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return FAIL_CLOSED;
   }
   const raw = value as Record<string, unknown>;
+  // Same strict key set as runtime-config.ts (PASS 255): an unknown
+  // key is garbled in both parsers, never unpaused in one of them.
+  const known = [
+    "paused",
+    "signups_enabled",
+    "pool_enabled",
+    "ads_enabled",
+    "global_daily_cap_micro_usd",
+    "disabled_routes",
+    "model_routes_disabled",
+  ];
+  for (const key of Object.keys(raw)) {
+    if (!known.includes(key)) return FAIL_CLOSED;
+  }
+  for (const key of ["signups_enabled", "pool_enabled", "ads_enabled"]) {
+    if (key in raw && typeof raw[key] !== "boolean") return FAIL_CLOSED;
+  }
+  if ("global_daily_cap_micro_usd" in raw) {
+    const cap = raw.global_daily_cap_micro_usd;
+    if (!Number.isSafeInteger(cap) || (cap as number) < 0 || (cap as number) > 1_000_000) {
+      return FAIL_CLOSED;
+    }
+  }
 
   // Only an explicit false unpauses. A present KV value without a
   // boolean paused is garbled (runtime-config agrees) and pauses.
@@ -96,7 +130,14 @@ export function parseKillSwitchOverride(
       const routes = raw[key];
       if (
         !Array.isArray(routes) ||
-        routes.some((r) => typeof r !== "string" || r.trim().length === 0)
+        routes.length > 128 ||
+        routes.some(
+          (r) =>
+            typeof r !== "string" ||
+            r.trim().length === 0 ||
+            r.trim().length > 128 ||
+            [...r.trim()].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127),
+        )
       ) {
         return FAIL_CLOSED;
       }

@@ -1,0 +1,178 @@
+// PASS 255 selective hardening: config/provider/completions junk
+// inputs fail closed; provider results validated before settle.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parseRuntimeConfig, waitlistView } from "../src/runtime-config.ts";
+import {
+  parseKillSwitchConfig,
+  parseKillSwitchOverride,
+} from "../src/kill-switch.ts";
+import {
+  createMockProvider,
+  isPromoModel,
+  parsePromoConfig,
+  providerFromEnv,
+  SessionRoutePins,
+  validateProviderResult,
+} from "../src/provider.ts";
+import { handleCompletions, parseCompletionRequest } from "../src/routes.ts";
+
+const fallback = parseKillSwitchConfig({});
+
+test("config: unknown keys / junk routes / getters fail closed in both parsers", () => {
+  for (const v of [
+    { paused: false, pool_enable: true },
+    { paused: false, spend_everything: true },
+    { paused: false, disabled_routes: ["a b"] },
+    { paused: false, disabled_routes: ["x".repeat(129)] },
+    { paused: false, disabled_routes: Array(129).fill("r") },
+    { paused: false, pool_enabled: "yes" },
+    { paused: false, global_daily_cap_micro_usd: 1_000_001 },
+  ]) {
+    assert.equal(parseRuntimeConfig(v).valid, false, JSON.stringify(v));
+    assert.equal(parseRuntimeConfig(v).paused, true);
+    assert.equal(parseKillSwitchOverride(v, fallback).paused, true);
+    assert.equal(parseKillSwitchOverride(v, fallback).signupsEnabled, false);
+  }
+  const evil = {};
+  Object.defineProperty(evil, "paused", {
+    enumerable: true,
+    get() { throw new Error("boom"); },
+  });
+  assert.equal(parseRuntimeConfig(evil).paused, true);
+  assert.equal(parseKillSwitchOverride(evil, fallback).paused, true);
+  const ok = parseRuntimeConfig({ paused: false, disabled_routes: [" route-a "] });
+  assert.equal(ok.valid, true);
+  assert.deepEqual(ok.disabledRoutes, ["route-a"]);
+  assert.equal(Object.isFrozen(ok.disabledRoutes), true);
+  assert.equal(waitlistView(null as never).state, "paused");
+});
+
+test("provider: promo ids, pins, mock, env junk-safe", async () => {
+  const c = parsePromoConfig(
+    "a/b:free, a/b:free, https://x/y:free, :free, /promo, x/promo-y, paid/model, a b/c:free",
+  );
+  assert.deepEqual(c.models, ["a/b:free", "x/promo-y"]);
+  assert.equal(parsePromoConfig(42 as never).models.length, 0);
+  assert.equal(isPromoModel(c, "a/b:free"), true);
+  assert.equal(isPromoModel(null as never, "a/b:free"), false);
+  const pins = new SessionRoutePins(Number.NaN);
+  assert.equal(pins.pin("s1", "r1"), "r1");
+  assert.equal(pins.pin("s1", "r2"), "r1");
+  assert.equal(pins.pin("", "r3"), "r3");
+  assert.equal(pins.size, 1);
+  assert.equal(providerFromEnv(null as never), null);
+  const mock = createMockProvider("bad model!");
+  const r = await mock.complete({
+    sessionId: "s1", route: "r1", mode: "promo",
+    messages: [{ role: "user", content: "hi" }], maxCostUsdMicros: 0,
+  });
+  assert.equal(r.model, "mock/mock-1");
+  await assert.rejects(() =>
+    mock.complete({
+      sessionId: "s1", route: "r1", mode: "promo",
+      messages: [{ role: "user", content: 42 as never }],
+      maxCostUsdMicros: 0,
+    }),
+  );
+});
+
+test("provider result validation rejects NaN/junk cost and tokens", () => {
+  const good = {
+    text: "ok", model: "a/b", provider: "mock", costUsdMicros: 5,
+    cachedTokens: 1, inputTokens: 2, outputTokens: 3,
+  };
+  assert.deepEqual(validateProviderResult(good), good);
+  for (const bad of [
+    { ...good, costUsdMicros: Number.NaN },
+    { ...good, costUsdMicros: -1 },
+    { ...good, costUsdMicros: 1.5 },
+    { ...good, cachedTokens: 3 },
+    { ...good, text: 42 },
+    { ...good, model: "a b" },
+    null, [], "ok",
+  ]) {
+    assert.equal(validateProviderResult(bad), null);
+  }
+});
+
+const base = {
+  session_id: "s1", mode: "paid", max_cost_usd_micros: 10_000,
+  messages: [{ role: "user", content: "hi" }],
+};
+
+test("completion schema strict and bounded", () => {
+  assert.ok(parseCompletionRequest(base));
+  for (const bad of [
+    { ...base, api_key: "secret" },
+    { ...base, session_id: "s 1" },
+    { ...base, session_id: "x".repeat(129) },
+    { ...base, tier: null },
+    { ...base, route: "r 1" },
+    { ...base, promo_opt_in: "yes" },
+    { ...base, messages: [{ role: "admin", content: "hi" }] },
+    { ...base, messages: [{ role: "user", content: "hi", extra: 1 }] },
+    { ...base, messages: Array(257).fill({ role: "user", content: "hi" }) },
+    { ...base, messages: [{ role: "user", content: "x".repeat(200_001) }] },
+  ]) {
+    assert.equal(parseCompletionRequest(bad), null);
+  }
+});
+
+function deps(provider: unknown, claims?: unknown) {
+  const settled: [string, number][] = [];
+  return {
+    settled,
+    deps: {
+      loadKillSwitch: async () => ({
+        paused: false, signupsEnabled: false, disabledRoutes: new Set<string>(),
+      }),
+      loadPool: async () => ({
+        day: "2026-12-23", poolUsdMicros: 1_000_000,
+        yesterdayRevenueUsdMicros: 0, creditsAllottedUsdMicros: 0,
+        fixedInfraUsdMicros: 0, providers: [],
+      }),
+      budget: {
+        reserve: async () => ({ allowed: true, reservationId: "res1" }),
+        settle: async (id: string, amt: number) => { settled.push([id, amt]); },
+      },
+      today: () => "2026-12-23",
+      newReservationId: () => "res1",
+      provider,
+      promo: parsePromoConfig("a/b:free"),
+      poolEnabled: true,
+      ...(claims
+        ? { authenticate: async () => claims }
+        : {}),
+    } as never,
+  };
+}
+const req = (body: unknown) =>
+  new Request("http://x/v1/agent/completions", {
+    method: "POST", body: JSON.stringify(body),
+    headers: { "content-type": "application/json" },
+  });
+const junkResult = {
+  text: "ok", model: "a/b", provider: "mock",
+  costUsdMicros: Number.NaN, cachedTokens: 0, inputTokens: 1, outputTokens: 1,
+};
+
+test("paid junk provider result settles $0, never NaN", async () => {
+  const { deps: d, settled } = deps({ complete: async () => junkResult });
+  const res = await handleCompletions(req(base), d);
+  assert.equal(res.status, 502);
+  assert.deepEqual(settled, [["res1", 0]]);
+});
+
+test("promo/plus provider throw or junk is 502, not uncaught/echoed", async () => {
+  const throwing = { complete: async () => { throw new Error("down"); } };
+  const promo = { ...base, mode: "promo", promo_opt_in: true, model: "a/b:free" };
+  assert.equal((await handleCompletions(req(promo), deps(throwing).deps)).status, 502);
+  const plus = deps(
+    { complete: async () => ({ ...junkResult, costUsdMicros: 999_999 }) },
+    { sub: "u1", tier: "plus" },
+  );
+  const res = await handleCompletions(req(base), plus.deps);
+  assert.equal(res.status, 502);
+  assert.equal((await res.text()).includes("999999"), false);
+});
