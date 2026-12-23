@@ -87,9 +87,9 @@ project scaffolding. The CLI (an OpenCode fork) is next.
 | Milestone | What ships | State |
 |---|---|---|
 | Phase 0 | Monorepo, CI, backend skeleton, D1 schema, runtime kill-switch | ✅ in progress |
-| Phase 1 | CLI fork, GitHub sign-in, metered model proxy, usage meter | ⏳ next |
+| Phase 1 | CLI fork, BYOK, Godot pack, GitHub sign-in, usage meter | ⏳ next |
 | Phase 2 | Sponsor line, privacy-safe tags, private beta | ⏳ |
-| Phase 3 | Plus / BYOK, abuse controls, public launch | ⏳ |
+| Phase 3 | Plus, abuse controls, public launch | ⏳ |
 
 Want in on the beta? Watch this repo. A waitlist is coming with the site.
 
@@ -97,8 +97,10 @@ Want in on the beta? Watch this repo. A waitlist is coming with the site.
 
 Reach developers in the moment they're building, with a single clean line
 in their terminal. Context-only targeting (language, framework, task type),
-no tracking, no code access. Sponsorship details will be published with the
-site.
+no tracking, no code access. Sponsorship is flat community support
+(sponsor-of-the-week), not CPM: the CLI is open source, so we will not
+claim verified impressions we cannot honestly prove. Sponsorship details
+will be published with the site.
 
 ---
 
