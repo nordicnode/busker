@@ -1064,15 +1064,24 @@ export async function handleCompletions(
         maxCostUsdMicros: parsed.maxCostUsdMicros,
       }),
     );
-    if (
-      !result ||
-      (parsed.model !== null && result.model !== parsed.model)
-    ) {
+    if (!result) {
       throw new Error("invalid provider result");
     }
     // Never settle above the reservation (zero overshoot, ADR-0008);
     // validated safe-integer cost, so settle is never NaN.
     actual = Math.min(result.costUsdMicros, parsed.maxCostUsdMicros);
+    if (parsed.model !== null && result.model !== parsed.model) {
+      // The provider ran and reported a validated cost for a model
+      // we did not ask for: refuse the completion, but settle the
+      // real (capped) spend so the pool is not undercounted. A $0
+      // settle here would release money that was actually spent.
+      await settleOnce(actual);
+      await observePoolAlerts(deps, pool, day);
+      return json(
+        { ...guestField, error: "provider_error", message: "Provider returned a different model; the completion was refused.", fallback: ["promo", "byok"] },
+        502,
+      );
+    }
     if (!(await settleOnce(actual))) {
       // Settle failed: never retry as $0, never echo the completion
       // as paid-for. Reservation expiry reconciles the hold.

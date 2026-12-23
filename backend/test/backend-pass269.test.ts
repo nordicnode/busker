@@ -218,5 +218,47 @@ test("provider model mismatch refused in promo and paid", async () => {
     req({ ...base, model: "other/model" }), paid.deps,
   );
   assert.equal(resPaid.status, 502);
-  assert.equal(paid.calls.settle, 1); // settled $0, nothing echoed
+  assert.equal(paid.calls.settle, 1); // settled once, nothing echoed
+});
+
+test("paid model mismatch settles the provider's real cost, not $0", async () => {
+  // Regression: a validated provider result for a different model
+  // was thrown into the provider-error path and settled at $0,
+  // releasing a reservation the provider had actually spent.
+  const settled: [string, number][] = [];
+  const paid = makeDeps({
+    budget: {
+      reserve: async () => ({ allowed: true, reservationId: "res1" }),
+      settle: async (id: string, amt: number) => { settled.push([id, amt]); },
+    },
+  });
+  const res = await handleCompletions(
+    req({ ...base, model: "other/model" }), paid.deps,
+  );
+  assert.equal(res.status, 502);
+  const body = await res.json() as Record<string, unknown>;
+  assert.equal(body.error, "provider_error");
+  assert.equal("completion" in body, false);
+  assert.deepEqual(settled, [["res1", 500]]);
+
+  // Reported cost above the reservation is still capped at it.
+  const capped: [string, number][] = [];
+  const over = makeDeps({
+    budget: {
+      reserve: async () => ({ allowed: true, reservationId: "res1" }),
+      settle: async (id: string, amt: number) => { capped.push([id, amt]); },
+    },
+    provider: {
+      complete: async () => ({
+        text: "done", model: "a/b", provider: "mock",
+        costUsdMicros: 99_999, cachedTokens: 0, inputTokens: 1,
+        outputTokens: 1,
+      }),
+    },
+  });
+  const res2 = await handleCompletions(
+    req({ ...base, model: "other/model" }), over.deps,
+  );
+  assert.equal(res2.status, 502);
+  assert.deepEqual(capped, [["res1", 10_000]]);
 });
