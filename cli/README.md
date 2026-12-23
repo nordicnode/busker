@@ -1,6 +1,37 @@
 # cli/ (lane CLI)
 
-Stub. OpenCode fork + rebrand is B-002. Not started; no code here yet.
+## B-002 first runnable slice (2026-12-23)
+
+`busker --version` runs. This is the smallest honest runnable slice,
+**not yet the OpenCode fork**: a dependency-free Node shell with
+
+- `busker --version` / `--help`
+- `busker doctor` — BYOK key presence by env-var name only (values
+  never printed/logged), launch allowlist OpenAI paid / Google paid /
+  OpenRouter pinned (legal re-verify 2026-12-23; Anthropic, DeepSeek,
+  Fireworks and unpaid routes excluded at launch), Godot detection
+- `busker godot` — Godot launch-wedge pack status (B-035 seed in
+  `cli/godot/pack.md`)
+
+Run it: `node cli/bin/busker.js --version` (or `npm link` in `cli/`).
+Tests: `npm test --workspace cli`.
+
+## Exact next fork step (B-002 proper)
+
+Upstream: https://github.com/anomalyco/opencode (MIT, default branch
+`dev`, verified 2026-12-23). It is a large Bun monorepo; vendoring it
+blindly into this repo would bury the Busker diff, so the import is
+its own slice:
+
+1. Pin an upstream commit on `dev`; record it here.
+2. Import with `git subtree add --prefix cli/upstream <remote> <pin>
+   --squash`, keeping upstream LICENSE/attribution intact.
+3. Rebrand via overlay only (`cli/src/busker/*` + minimal patches):
+   binary name `busker`, BYOK provider wiring (B-033), Godot pack
+   (B-035), house-ad slot later (B-020). No prompt mutation
+   (docs/CACHING.md).
+4. Acceptance stays plan B-002: `busker --version` runs from the
+   fork, upstream remote documented (this file).
 
 Launch order (ADR-0007): BYOK direct-to-provider and $0 promo-model
 routing first (visible logging/training badge + opt-in for any model

@@ -1,0 +1,18 @@
+{
+  "bin": {
+    "busker": "bin/busker.js"
+  },
+  "description": "Busker CLI: BYOK-first coding agent terminal (B-002 slice)",
+  "engines": {
+    "node": ">=22"
+  },
+  "name": "@busker/cli",
+  "private": true,
+  "scripts": {
+    "lint": "node --check bin/busker.js && node --check src/cli.mjs",
+    "test": "node --test test/cli.test.mjs",
+    "typecheck": "node --check bin/busker.js && node --check src/cli.mjs"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

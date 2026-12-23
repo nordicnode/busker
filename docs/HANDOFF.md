@@ -105,3 +105,12 @@ open-weight Fireworks candidates, verify), Open Books shows buyer,
 amount, pool funding. Larger share funded only by lab revenue/credits
 actually received (zero-loss); no promise before payment. Pitch:
 "donate your traces to open models, get more free usage."
+
+## 2026-12-23 - B-002 first runnable CLI slice
+
+`busker --version` runs (cli/bin/busker.js, dependency-free Node).
+Not yet the OpenCode fork: BYOK `doctor` (key presence by name only,
+launch allowlist OpenAI/Google/OpenRouter) + Godot detection/pack
+seed (B-035). Exact fork-import step in cli/README.md (upstream
+anomalyco/opencode, MIT, pin + git subtree + overlay rebrand).
+Tests 31 backend + 5 cli.
