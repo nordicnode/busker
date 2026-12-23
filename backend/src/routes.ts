@@ -34,6 +34,8 @@ export interface RouteDeps {
   loadKillSwitch(): Promise<KillSwitchConfig>;
   loadPool(): Promise<DailyPaidPool>;
   budget: BudgetPort;
+  /** Server-side active Free user count (D1/DO). Never client-supplied. */
+  loadActiveFreeUsers?(): Promise<number | null>;
   today(): string;
   newReservationId(): string;
 }
@@ -207,9 +209,20 @@ export async function handleUsage(
   deps: RouteDeps,
 ): Promise<Response> {
   const pool = await deps.loadPool();
-  const rawActive = new URL(request.url).searchParams.get("active_free_users");
+  // Share comes from server counts only. A client-supplied
+  // ?active_free_users= must never inflate/deflate a share, so the
+  // query string is ignored entirely; until server counts exist the
+  // share is null (unknown), never faked.
+  void request;
+  const serverActive = deps.loadActiveFreeUsers
+    ? await deps.loadActiveFreeUsers()
+    : null;
   const active =
-    rawActive !== null && /^\d+$/.test(rawActive) ? Number(rawActive) : null;
+    typeof serverActive === "number" &&
+    Number.isInteger(serverActive) &&
+    serverActive > 0
+      ? serverActive
+      : null;
   return json({
     day: pool.day || deps.today(),
     daily_paid_pool_usd_micros: pool.poolUsdMicros,

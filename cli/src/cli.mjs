@@ -5,17 +5,21 @@
 // the launch wedge exists as code, not docs, while the fork import is
 // done properly. See cli/README.md for the exact next fork step.
 //
-// BYOK rules (plan B-033, legal allowlist 2026-12-23): direct
-// CLI-to-provider only, no pooling, key never printed/logged/sent to
-// Busker. Launch allowlist: OpenAI paid, Google paid, OpenRouter
-// pinned. Anthropic/DeepSeek/Fireworks/unpaid routes excluded at
-// launch pending terms.
+// BYOK rules (plan B-033): direct CLI-to-provider only, no pooling,
+// key never printed/logged/sent to Busker. Anthropic + DeepSeek are
+// included for direct user-key use: terms risk is Busker reselling
+// access, not a user plugging their own key straight to the provider
+// (as plain OpenCode allows). Legal re-check pending (2026-12-23);
+// Fireworks/unpaid Busker-routed routes remain excluded.
 import { existsSync, readFileSync } from "node:fs";
+import { FORK_COMMANDS, UPSTREAM_PIN, forkInstalled, runFork } from "./busker/fork.mjs";
 import { join } from "node:path";
 
 export const VERSION = "0.1.0";
 
 export const BYOK_PROVIDERS = [
+  { id: "anthropic", env: "ANTHROPIC_API_KEY", label: "Anthropic (direct user key)" },
+  { id: "deepseek", env: "DEEPSEEK_API_KEY", label: "DeepSeek (direct user key)" },
   { id: "openai", env: "OPENAI_API_KEY", label: "OpenAI (paid)" },
   { id: "google", env: "GOOGLE_API_KEY", label: "Google (paid)" },
   { id: "openrouter", env: "OPENROUTER_API_KEY", label: "OpenRouter (pinned routes)" },
@@ -43,11 +47,19 @@ export function detectGodotProject(cwd = process.cwd()) {
   return { isGodot: true, name };
 }
 
-export function run(argv, { env = process.env, cwd = process.cwd(), out = console.log } = {}) {
+export function run(argv, { env = process.env, cwd = process.cwd(), out = console.log, fork = runFork } = {}) {
   const [cmd, ...rest] = argv;
   if (cmd === "--version" || cmd === "-v" || cmd === "version") {
-    out(`busker ${VERSION}`);
+    out(`busker ${VERSION} (opencode fork ${UPSTREAM_PIN.slice(0, 7)})`);
     return 0;
+  }
+  if (FORK_COMMANDS.includes(cmd)) {
+    const code = fork(argv);
+    if (code === null) {
+      out("OpenCode fork not installed: cli/upstream missing. See cli/README.md.");
+      return 1;
+    }
+    return code;
   }
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
     out(
@@ -58,6 +70,8 @@ export function run(argv, { env = process.env, cwd = process.cwd(), out = consol
         "  busker --version   print version",
         "  busker doctor      BYOK key presence (names only) + Godot detection",
         "  busker godot       Godot launch-wedge pack status for this directory",
+        "  busker run <msg>   agent run via the OpenCode fork (BYOK config: cli/src/busker/fork.mjs)",
+        "  busker mini        interactive TUI via the OpenCode fork",
         "",
         "BYOK: your key, direct CLI-to-provider, never pooled, never sent",
         "to Busker, no cap from us. Sponsors never see your code.",

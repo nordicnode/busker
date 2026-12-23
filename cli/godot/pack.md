@@ -1,8 +1,13 @@
-# Busker Godot pack (B-035 launch wedge, stub)
+# Busker Godot pack (B-035 launch wedge)
 
 The reason to switch from plain OpenCode: Godot/GDScript tooling at
-launch (plan 3.5). This stub is the pack's seed; the full pack lands
-with the OpenCode fork import (cli/README.md).
+launch (plan 3.5).
+
+Proven end to end (2026-12-23, Godot 4.7.2 headless): one real task,
+"add a save system" — `sample-save/save_system.gd` (JSON save/load)
++ `sample-save/tests/test_save_system.gd` round-trip passes:
+`godot --headless --path cli/godot/sample-save --script tests/test_save_system.gd`
+prints `PASS save system round-trip`, exit 0.
 
 - Detect `project.godot`; read `config/name`, main scene, autoloads.
 - GDScript guidance: typed GDScript, signals over polling, `@onready`,
