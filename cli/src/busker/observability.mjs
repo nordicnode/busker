@@ -48,6 +48,7 @@ export const OBSERVABILITY_REASONS = Object.freeze([
   "paid_suppressed_house_only_launch", "not_house_creative",
   "no_current_impression", "render_suppressed", "invalid_input",
   "store_error", "store_lock_error", "corrupt_fail_closed",
+  "abuse_quarantine", "abuse_capacity",
   "unknown_reason",
 ]);
 
