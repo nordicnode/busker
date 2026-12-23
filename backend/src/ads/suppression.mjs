@@ -259,12 +259,30 @@ const SUPPRESSED_CONFIG_KEYS = Object.freeze([
   "applyToNetworks", "contactSponsors",
 ]);
 
+// Never-collect fields are dropped from config without reading
+// their values (Space132 privacy audit): prompt/code/path/repo/
+// remote/identity must not ride along into serving, logs, or
+// storage even if a host config object accidentally carries them.
+const NEVER_CONFIG_FIELDS = new Set([
+  "prompt", "prompts", "code", "sourceCode", "path", "filePath",
+  "filepath", "cwd", "repo", "repository", "remote", "identity",
+  "email", "userId", "user_id", "accountId", "account_id", "ip",
+  "ipAddress", "userAgent", "user_agent", "deviceId", "sessionId",
+  "cookie", "authorization", "password", "installDayHash",
+  "install_day_hash",
+]);
+
 export function guardConfig(config = {}) {
   const input = config && typeof config === "object" && !Array.isArray(config)
     ? config
     : {};
-  const sanitized = { ...input };
-  const stripped = [];
+  const sanitized = {};
+  const droppedNever = [];
+  for (const key of Object.keys(input)) {
+    if (NEVER_CONFIG_FIELDS.has(key)) { droppedNever.push(key); continue; }
+    sanitized[key] = input[key];
+  }
+  const stripped = [...droppedNever];
   for (const key of SUPPRESSED_CONFIG_KEYS) {
     if (sanitized[key] !== undefined && sanitized[key] !== false) {
       stripped.push(key);
