@@ -10,3 +10,5 @@ export * from "./impression.mjs";
 export * from "./counters.mjs";
 export * from "./context-tags.mjs";
 export * from "./waterfall.mjs";
+export * from "./suppression.mjs";
+export * from "./perf.mjs";
