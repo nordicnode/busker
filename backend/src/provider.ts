@@ -44,6 +44,10 @@
 // a3fc477, repo-native): C1 controls (incl. CSI) and bidi
 // override/isolate marks are unsafe in echoed text too, not
 // just C0/DEL.
+// PASS 287 selective hardening (Space PASS 287 tar 074a35c1 vs
+// 75aa311, repo-native): a completion with no non-empty user
+// turn (system/tool/assistant only, or blank user content) is
+// not a request that may reserve or spend; mock agrees.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -206,6 +210,9 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
           if (total > 1_000_000) throw new Error("invalid provider request");
           return { role, content };
         });
+        if (!messages.some((m) => m.role === "user" && m.content.trim().length > 0)) {
+          throw new Error("invalid provider request");
+        }
       } catch {
         throw new Error("invalid provider request");
       }
