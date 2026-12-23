@@ -36,7 +36,7 @@ export const GENERIC_TRAINING_BADGE =
   "This provider may log/train on prompts. Opt-in only.";
 
 const TOKEN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
-const MODEL_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._+\/-]{0,127}$/;
+const MODEL_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._+:\/-]{0,127}$/;
 
 function safeGet(object, key) {
   try {
