@@ -48,16 +48,17 @@ Unknown exclude. Root MIT does not clear dependencies/assets: every
 shipped component needs its own licence/notice row; unknown = exclude.
 
 Recorded inventory (2026-12-23, census not clearance; ship NO-GO):
-`cli/SBOM.json` + `cli/SBOM-licences.json` (921 bun.lock entries,
-licence known 918/921, UNKNOWN 3 workspace packages
+`cli/SBOM.json` + `cli/SBOM-licences.json` (843 bun.lock entries,
+licence known 840/843, UNKNOWN 3 workspace packages
 `@opencode/httpapi-codegen`, `@opencode/latex`, `@opencode/merman`)
 and `cli/ASSETS.json` (1,345 assets, provenance unknown for every
 asset). SBOM flags for legal before distribution: no plain GPL/AGPL;
 LGPL `@img/sharp-libvips-*` 1.2.4, `@img/sharp-win32-*`/`@img/sharp-wasm32`
 0.34.5, `@opentui/core-*` 0.9.18; MPL-2.0 `lightningcss` + 11 platform
-packages 1.33.0; proprietary `@anthropic-ai/claude-agent-sdk` + 8
-platform packages 0.3.301 ("SEE LICENSE IN README.md/LICENSE.md", terms
-still to read); CC-BY `caniuse-lite`, `spdx-exceptions`. Figma skills
+packages 1.33.0; proprietary `@anthropic-ai/claude-agent-sdk` and its
+claude-agent plugin removed entirely 2026-12-23 (BYOK direct API
+only), `@sentry/*` catalog entries dropped, absence gated in CI;
+CC-BY `caniuse-lite`, `spdx-exceptions`. Figma skills
 are not MIT and are excluded from the artefact (PR #14/#15).
 
 Peer legal review hashes (nordicnode008@gmail.com, 2026-12-23):

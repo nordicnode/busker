@@ -4,35 +4,32 @@
   "registry": "https://registry.npmjs.org",
   "note": "Licence is UNKNOWN unless an in-tree manifest (see cli/SBOM.json) or the npm registry document for that exact name@version states it; see licenceSource. Registry metadata is a snapshot at scan time and can be edited by publishers afterwards.",
   "counts": {
-    "total": 921,
-    "uniqueNameVersions": 907,
+    "total": 843,
+    "uniqueNameVersions": 832,
     "workspace": 24,
-    "registry": 897,
-    "licenceKnown": 918,
+    "registry": 819,
+    "licenceKnown": 840,
     "licenceUnknown": 3,
     "byLicence": {
       "(AFL-2.1 OR BSD-3-Clause)": 1,
       "(MIT OR CC0-1.0)": 1,
       "0BSD": 1,
-      "Apache-2.0": 117,
+      "Apache-2.0": 115,
       "Apache-2.0 AND LGPL-3.0-or-later": 3,
       "Apache-2.0 AND LGPL-3.0-or-later AND MIT": 1,
-      "BSD-2-Clause": 15,
-      "BSD-3-Clause": 8,
+      "BSD-2-Clause": 14,
+      "BSD-3-Clause": 6,
       "BlueOak-1.0.0": 15,
       "CC-BY-3.0": 1,
       "CC-BY-4.0": 1,
       "CC0-1.0": 2,
-      "ISC": 77,
+      "ISC": 72,
       "LGPL-3.0-or-later": 10,
-      "MIT": 626,
+      "MIT": 568,
       "MIT AND LGPL-2.1-or-later": 8,
       "MIT OR Apache-2.0": 5,
       "MPL-2.0": 12,
-      "SEE LICENSE IN LICENSE.md": 8,
-      "SEE LICENSE IN README.md": 1,
       "UNKNOWN": 3,
-      "Unlicense": 1,
       "apache-2.0": 4
     }
   },
@@ -168,102 +165,12 @@
       "deprecated": null
     },
     {
-      "key": "@anthropic-ai/claude-agent-sdk",
-      "name": "@anthropic-ai/claude-agent-sdk",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "SEE LICENSE IN README.md",
-      "licenceSource": "registry.npmjs.org @anthropic-ai/claude-agent-sdk@0.3.301",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-darwin-arm64",
-      "name": "@anthropic-ai/claude-agent-sdk-darwin-arm64",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "SEE LICENSE IN LICENSE.md",
-      "licenceSource": "registry.npmjs.org @anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.301",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-darwin-x64",
-      "name": "@anthropic-ai/claude-agent-sdk-darwin-x64",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "SEE LICENSE IN LICENSE.md",
-      "licenceSource": "registry.npmjs.org @anthropic-ai/claude-agent-sdk-darwin-x64@0.3.301",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-linux-arm64",
-      "name": "@anthropic-ai/claude-agent-sdk-linux-arm64",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "SEE LICENSE IN LICENSE.md",
-      "licenceSource": "registry.npmjs.org @anthropic-ai/claude-agent-sdk-linux-arm64@0.3.301",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-linux-arm64-musl",
-      "name": "@anthropic-ai/claude-agent-sdk-linux-arm64-musl",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "SEE LICENSE IN LICENSE.md",
-      "licenceSource": "registry.npmjs.org @anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.301",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-linux-x64",
-      "name": "@anthropic-ai/claude-agent-sdk-linux-x64",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "SEE LICENSE IN LICENSE.md",
-      "licenceSource": "registry.npmjs.org @anthropic-ai/claude-agent-sdk-linux-x64@0.3.301",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-linux-x64-musl",
-      "name": "@anthropic-ai/claude-agent-sdk-linux-x64-musl",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "SEE LICENSE IN LICENSE.md",
-      "licenceSource": "registry.npmjs.org @anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.301",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-win32-arm64",
-      "name": "@anthropic-ai/claude-agent-sdk-win32-arm64",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "SEE LICENSE IN LICENSE.md",
-      "licenceSource": "registry.npmjs.org @anthropic-ai/claude-agent-sdk-win32-arm64@0.3.301",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "@anthropic-ai/claude-agent-sdk-win32-x64",
-      "name": "@anthropic-ai/claude-agent-sdk-win32-x64",
-      "version": "0.3.301",
-      "source": "registry",
-      "licence": "SEE LICENSE IN LICENSE.md",
-      "licenceSource": "registry.npmjs.org @anthropic-ai/claude-agent-sdk-win32-x64@0.3.301",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "@anthropic-ai/sdk",
       "name": "@anthropic-ai/sdk",
-      "version": "1.3.0",
+      "version": "0.71.2",
       "source": "registry",
-      "licence": "Apache-2.0",
-      "licenceSource": "registry.npmjs.org @anthropic-ai/sdk@1.3.0",
+      "licence": "MIT",
+      "licenceSource": "registry.npmjs.org @anthropic-ai/sdk@0.71.2",
       "registryChecked": true,
       "deprecated": null
     },
@@ -1648,16 +1555,6 @@
       "deprecated": null
     },
     {
-      "key": "@hono/node-server",
-      "name": "@hono/node-server",
-      "version": "2.1.5",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org @hono/node-server@2.1.5",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "@img/colour",
       "name": "@img/colour",
       "version": "1.1.0",
@@ -2144,26 +2041,6 @@
       "source": "registry",
       "licence": "Apache-2.0",
       "licenceSource": "registry.npmjs.org @modelcontextprotocol/core@2.4.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "@modelcontextprotocol/sdk",
-      "name": "@modelcontextprotocol/sdk",
-      "version": "1.32.2",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org @modelcontextprotocol/sdk@1.32.2",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "@modelcontextprotocol/sdk/jose",
-      "name": "jose",
-      "version": "6.2.9",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org jose@6.2.9",
       "registryChecked": true,
       "deprecated": null
     },
@@ -2795,16 +2672,6 @@
       "licence": "MIT",
       "licenceSource": "upstream/packages/util/package.json",
       "registryChecked": false,
-      "deprecated": null
-    },
-    {
-      "key": "@opentelemetry/api",
-      "name": "@opentelemetry/api",
-      "version": "1.9.1",
-      "source": "registry",
-      "licence": "Apache-2.0",
-      "licenceSource": "registry.npmjs.org @opentelemetry/api@1.9.1",
-      "registryChecked": true,
       "deprecated": null
     },
     {
@@ -4128,16 +3995,6 @@
       "deprecated": null
     },
     {
-      "key": "@stablelib/base64",
-      "name": "@stablelib/base64",
-      "version": "1.0.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org @stablelib/base64@1.0.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "@standard-schema/spec",
       "name": "@standard-schema/spec",
       "version": "1.1.0",
@@ -4878,16 +4735,6 @@
       "deprecated": null
     },
     {
-      "key": "accepts",
-      "name": "accepts",
-      "version": "2.0.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org accepts@2.0.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "acorn",
       "name": "acorn",
       "version": "8.15.0",
@@ -4904,26 +4751,6 @@
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org agent-base@7.1.4",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "ajv",
-      "name": "ajv",
-      "version": "8.20.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org ajv@8.20.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "ajv-formats",
-      "name": "ajv-formats",
-      "version": "3.0.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org ajv-formats@3.0.1",
       "registryChecked": true,
       "deprecated": null
     },
@@ -5048,26 +4875,6 @@
       "deprecated": null
     },
     {
-      "key": "body-parser",
-      "name": "body-parser",
-      "version": "2.4.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org body-parser@2.4.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "body-parser/content-type",
-      "name": "content-type",
-      "version": "2.1.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org content-type@2.1.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "boolbase",
       "name": "boolbase",
       "version": "1.0.0",
@@ -5168,16 +4975,6 @@
       "deprecated": null
     },
     {
-      "key": "bytes",
-      "name": "bytes",
-      "version": "3.1.2",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org bytes@3.1.2",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "cacache",
       "name": "cacache",
       "version": "20.0.4",
@@ -5194,16 +4991,6 @@
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org call-bind-apply-helpers@1.0.2",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "call-bound",
-      "name": "call-bound",
-      "version": "1.0.4",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org call-bound@1.0.4",
       "registryChecked": true,
       "deprecated": null
     },
@@ -5338,26 +5125,6 @@
       "deprecated": null
     },
     {
-      "key": "content-disposition",
-      "name": "content-disposition",
-      "version": "2.0.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org content-disposition@2.0.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "content-type",
-      "name": "content-type",
-      "version": "1.0.5",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org content-type@1.0.5",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "convert-source-map",
       "name": "convert-source-map",
       "version": "2.0.0",
@@ -5374,26 +5141,6 @@
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org cookie@1.1.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "cookie-signature",
-      "name": "cookie-signature",
-      "version": "1.2.2",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org cookie-signature@1.2.2",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "cors",
-      "name": "cors",
-      "version": "2.8.6",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org cors@2.8.6",
       "registryChecked": true,
       "deprecated": null
     },
@@ -5548,16 +5295,6 @@
       "deprecated": null
     },
     {
-      "key": "depd",
-      "name": "depd",
-      "version": "2.0.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org depd@2.0.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "dequal",
       "name": "dequal",
       "version": "2.0.3",
@@ -5688,16 +5425,6 @@
       "deprecated": null
     },
     {
-      "key": "ee-first",
-      "name": "ee-first",
-      "version": "1.1.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org ee-first@1.1.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "effect",
       "name": "effect",
       "version": "4.1.0",
@@ -5724,16 +5451,6 @@
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org emoji-regex@10.6.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "encodeurl",
-      "name": "encodeurl",
-      "version": "2.0.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org encodeurl@2.0.0",
       "registryChecked": true,
       "deprecated": null
     },
@@ -5848,32 +5565,12 @@
       "deprecated": null
     },
     {
-      "key": "escape-html",
-      "name": "escape-html",
-      "version": "1.0.3",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org escape-html@1.0.3",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "esprima",
       "name": "esprima",
       "version": "4.0.1",
       "source": "registry",
       "licence": "BSD-2-Clause",
       "licenceSource": "registry.npmjs.org esprima@4.0.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "etag",
-      "name": "etag",
-      "version": "1.8.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org etag@1.8.1",
       "registryChecked": true,
       "deprecated": null
     },
@@ -5908,46 +5605,6 @@
       "deprecated": null
     },
     {
-      "key": "express",
-      "name": "express",
-      "version": "5.3.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org express@5.3.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "express-rate-limit",
-      "name": "express-rate-limit",
-      "version": "8.7.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org express-rate-limit@8.7.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "express/content-type",
-      "name": "content-type",
-      "version": "2.1.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org content-type@2.1.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "express/cookie",
-      "name": "cookie",
-      "version": "0.7.2",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org cookie@0.7.2",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "extend",
       "name": "extend",
       "version": "3.0.2",
@@ -5974,36 +5631,6 @@
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org fast-check@4.9.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "fast-deep-equal",
-      "name": "fast-deep-equal",
-      "version": "3.1.3",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org fast-deep-equal@3.1.3",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "fast-sha256",
-      "name": "fast-sha256",
-      "version": "1.3.0",
-      "source": "registry",
-      "licence": "Unlicense",
-      "licenceSource": "registry.npmjs.org fast-sha256@1.3.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "fast-uri",
-      "name": "fast-uri",
-      "version": "3.1.5",
-      "source": "registry",
-      "licence": "BSD-3-Clause",
-      "licenceSource": "registry.npmjs.org fast-uri@3.1.5",
       "registryChecked": true,
       "deprecated": null
     },
@@ -6098,16 +5725,6 @@
       "deprecated": null
     },
     {
-      "key": "finalhandler",
-      "name": "finalhandler",
-      "version": "2.1.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org finalhandler@2.1.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "foreground-child",
       "name": "foreground-child",
       "version": "3.3.1",
@@ -6164,26 +5781,6 @@
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org formdata-polyfill@4.0.10",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "forwarded",
-      "name": "forwarded",
-      "version": "0.2.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org forwarded@0.2.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "fresh",
-      "name": "fresh",
-      "version": "2.0.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org fresh@2.0.0",
       "registryChecked": true,
       "deprecated": null
     },
@@ -6314,16 +5911,6 @@
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org gitlab-ai-provider@6.25.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "gitlab-ai-provider/@anthropic-ai/sdk",
-      "name": "@anthropic-ai/sdk",
-      "version": "0.71.2",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org @anthropic-ai/sdk@0.71.2",
       "registryChecked": true,
       "deprecated": null
     },
@@ -6478,16 +6065,6 @@
       "deprecated": null
     },
     {
-      "key": "hono",
-      "name": "hono",
-      "version": "4.13.13",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org hono@4.13.13",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "hosted-git-info",
       "name": "hosted-git-info",
       "version": "9.0.3",
@@ -6544,16 +6121,6 @@
       "source": "registry",
       "licence": "BSD-2-Clause",
       "licenceSource": "registry.npmjs.org http-cache-semantics@4.3.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "http-errors",
-      "name": "http-errors",
-      "version": "2.0.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org http-errors@2.0.1",
       "registryChecked": true,
       "deprecated": null
     },
@@ -6618,16 +6185,6 @@
       "deprecated": null
     },
     {
-      "key": "inherits",
-      "name": "inherits",
-      "version": "2.0.4",
-      "source": "registry",
-      "licence": "ISC",
-      "licenceSource": "registry.npmjs.org inherits@2.0.4",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "ini",
       "name": "ini",
       "version": "6.0.0",
@@ -6644,16 +6201,6 @@
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org ip-address@10.7.4",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "ipaddr.js",
-      "name": "ipaddr.js",
-      "version": "1.9.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org ipaddr.js@1.9.1",
       "registryChecked": true,
       "deprecated": null
     },
@@ -6724,16 +6271,6 @@
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org is-number@7.0.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "is-promise",
-      "name": "is-promise",
-      "version": "4.0.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org is-promise@4.0.0",
       "registryChecked": true,
       "deprecated": null
     },
@@ -6884,26 +6421,6 @@
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org json-schema-to-ts@3.1.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "json-schema-traverse",
-      "name": "json-schema-traverse",
-      "version": "1.0.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org json-schema-traverse@1.0.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "json-schema-typed",
-      "name": "json-schema-typed",
-      "version": "8.0.2",
-      "source": "registry",
-      "licence": "BSD-2-Clause",
-      "licenceSource": "registry.npmjs.org json-schema-typed@8.0.2",
       "registryChecked": true,
       "deprecated": null
     },
@@ -7218,32 +6735,12 @@
       "deprecated": null
     },
     {
-      "key": "media-typer",
-      "name": "media-typer",
-      "version": "1.1.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org media-typer@1.1.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "merge-anything",
       "name": "merge-anything",
       "version": "5.1.7",
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org merge-anything@5.1.7",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "merge-descriptors",
-      "name": "merge-descriptors",
-      "version": "2.0.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org merge-descriptors@2.0.0",
       "registryChecked": true,
       "deprecated": null
     },
@@ -7698,46 +7195,6 @@
       "deprecated": null
     },
     {
-      "key": "object-assign",
-      "name": "object-assign",
-      "version": "4.1.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org object-assign@4.1.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "object-inspect",
-      "name": "object-inspect",
-      "version": "1.13.4",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org object-inspect@1.13.4",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "on-finished",
-      "name": "on-finished",
-      "version": "2.4.2",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org on-finished@2.4.2",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "once",
-      "name": "once",
-      "version": "1.4.0",
-      "source": "registry",
-      "licence": "ISC",
-      "licenceSource": "registry.npmjs.org once@1.4.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "oniguruma-parser",
       "name": "oniguruma-parser",
       "version": "0.12.2",
@@ -7848,16 +7305,6 @@
       "deprecated": null
     },
     {
-      "key": "parseurl",
-      "name": "parseurl",
-      "version": "1.3.3",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org parseurl@1.3.3",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "path-key",
       "name": "path-key",
       "version": "3.1.1",
@@ -7874,16 +7321,6 @@
       "source": "registry",
       "licence": "BlueOak-1.0.0",
       "licenceSource": "registry.npmjs.org path-scurry@2.0.2",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "path-to-regexp",
-      "name": "path-to-regexp",
-      "version": "8.4.2",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org path-to-regexp@8.4.2",
       "registryChecked": true,
       "deprecated": null
     },
@@ -8018,16 +7455,6 @@
       "deprecated": null
     },
     {
-      "key": "proxy-addr",
-      "name": "proxy-addr",
-      "version": "2.0.8",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org proxy-addr@2.0.8",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "psychoscript",
       "name": "psychoscript",
       "version": "0.21.0",
@@ -8054,36 +7481,6 @@
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org pure-rand@8.4.2",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "qs",
-      "name": "qs",
-      "version": "6.16.1",
-      "source": "registry",
-      "licence": "BSD-3-Clause",
-      "licenceSource": "registry.npmjs.org qs@6.16.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "range-parser",
-      "name": "range-parser",
-      "version": "1.3.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org range-parser@1.3.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "raw-body",
-      "name": "raw-body",
-      "version": "3.0.2",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org raw-body@3.0.2",
       "registryChecked": true,
       "deprecated": null
     },
@@ -8148,16 +7545,6 @@
       "deprecated": null
     },
     {
-      "key": "require-from-string",
-      "name": "require-from-string",
-      "version": "2.0.2",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org require-from-string@2.0.2",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "resolve-pkg-maps",
       "name": "resolve-pkg-maps",
       "version": "1.0.0",
@@ -8184,16 +7571,6 @@
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org rollup@4.62.4",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "router",
-      "name": "router",
-      "version": "2.2.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org router@2.2.0",
       "registryChecked": true,
       "deprecated": null
     },
@@ -8258,16 +7635,6 @@
       "deprecated": null
     },
     {
-      "key": "send",
-      "name": "send",
-      "version": "1.2.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org send@1.2.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "seroval",
       "name": "seroval",
       "version": "1.6.11",
@@ -8284,26 +7651,6 @@
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org seroval-plugins@1.6.11",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "serve-static",
-      "name": "serve-static",
-      "version": "2.2.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org serve-static@2.2.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "setprototypeof",
-      "name": "setprototypeof",
-      "version": "1.2.0",
-      "source": "registry",
-      "licence": "ISC",
-      "licenceSource": "registry.npmjs.org setprototypeof@1.2.0",
       "registryChecked": true,
       "deprecated": null
     },
@@ -8344,46 +7691,6 @@
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org shiki@4.4.3",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "side-channel",
-      "name": "side-channel",
-      "version": "1.1.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org side-channel@1.1.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "side-channel-list",
-      "name": "side-channel-list",
-      "version": "1.0.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org side-channel-list@1.0.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "side-channel-map",
-      "name": "side-channel-map",
-      "version": "1.0.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org side-channel-map@1.0.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "side-channel-weakmap",
-      "name": "side-channel-weakmap",
-      "version": "1.0.2",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org side-channel-weakmap@1.0.2",
       "registryChecked": true,
       "deprecated": null
     },
@@ -8598,26 +7905,6 @@
       "deprecated": null
     },
     {
-      "key": "standardwebhooks",
-      "name": "standardwebhooks",
-      "version": "1.1.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org standardwebhooks@1.1.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "statuses",
-      "name": "statuses",
-      "version": "2.0.2",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org statuses@2.0.2",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "string-width",
       "name": "string-width",
       "version": "7.2.0",
@@ -8718,16 +8005,6 @@
       "deprecated": null
     },
     {
-      "key": "toidentifier",
-      "name": "toidentifier",
-      "version": "1.0.1",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org toidentifier@1.0.1",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "tr46",
       "name": "tr46",
       "version": "0.0.3",
@@ -8804,26 +8081,6 @@
       "source": "registry",
       "licence": "(MIT OR CC0-1.0)",
       "licenceSource": "registry.npmjs.org type-fest@4.41.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "type-is",
-      "name": "type-is",
-      "version": "2.1.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org type-is@2.1.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "type-is/content-type",
-      "name": "content-type",
-      "version": "2.1.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org content-type@2.1.0",
       "registryChecked": true,
       "deprecated": null
     },
@@ -8908,16 +8165,6 @@
       "deprecated": null
     },
     {
-      "key": "unpipe",
-      "name": "unpipe",
-      "version": "1.0.0",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org unpipe@1.0.0",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "update-browserslist-db",
       "name": "update-browserslist-db",
       "version": "1.3.1",
@@ -8954,16 +8201,6 @@
       "source": "registry",
       "licence": "ISC",
       "licenceSource": "registry.npmjs.org validate-npm-package-name@7.0.2",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "vary",
-      "name": "vary",
-      "version": "1.1.2",
-      "source": "registry",
-      "licence": "MIT",
-      "licenceSource": "registry.npmjs.org vary@1.1.2",
       "registryChecked": true,
       "deprecated": null
     },
@@ -9118,16 +8355,6 @@
       "deprecated": null
     },
     {
-      "key": "wrappy",
-      "name": "wrappy",
-      "version": "1.0.2",
-      "source": "registry",
-      "licence": "ISC",
-      "licenceSource": "registry.npmjs.org wrappy@1.0.2",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
       "key": "write-file-atomic",
       "name": "write-file-atomic",
       "version": "7.0.1",
@@ -9224,16 +8451,6 @@
       "source": "registry",
       "licence": "MIT",
       "licenceSource": "registry.npmjs.org zod@4.6.7",
-      "registryChecked": true,
-      "deprecated": null
-    },
-    {
-      "key": "zod-to-json-schema",
-      "name": "zod-to-json-schema",
-      "version": "3.25.2",
-      "source": "registry",
-      "licence": "ISC",
-      "licenceSource": "registry.npmjs.org zod-to-json-schema@3.25.2",
       "registryChecked": true,
       "deprecated": null
     },
