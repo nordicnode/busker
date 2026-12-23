@@ -92,7 +92,7 @@ describe("counters and cap", () => {
   test("eligibility states: Plus/BYOK none, first 3 turns none", () => {
     for (const plan of ["plus", "byok"])
       assert.equal(adsUsage({ ...live, plan, creatives: [approved] }).reason,
-        "plan_no_ads");
+        "plan_not_free_or_guest");
     for (const turnCount of [1, 2, 3])
       assert.equal(adsUsage({ ...live, turnCount, creatives: [approved] })
         .reason, "first_turns_suppressed");
