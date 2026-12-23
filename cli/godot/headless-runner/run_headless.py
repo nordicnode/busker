@@ -21,8 +21,9 @@ sample-boss, sample-stealth,
 sample-vehicle, sample-fishing,
 sample-farming, sample-cooking,
 sample-housing, sample-pet,
-sample-weather-effects, sample-dialogue-choice and
-sample-rhythm templates against disposable copies, and
+sample-weather-effects, sample-dialogue-choice,
+sample-rhythm, sample-pathfind, sample-buffs,
+sample-cooldown, sample-wave and sample-loot templates against disposable copies, and
 reports PASS / FAIL / SKIP per template. No engine
 is downloaded or installed; if no Godot binary is found the
 engine tests SKIP (exit 3) rather than pretending to pass.
@@ -31,7 +32,7 @@ Usage:
     python3 run_headless.py [--godot PATH] [--timeout SECONDS]
                             [--static] [--keep] [TEMPLATE ...]
 
-Templates default to all fifty-four: sample-save sample-settings
+Templates default to all fifty-nine: sample-save sample-settings
 sample-coyote sample-pause sample-transition sample-inventory
 sample-dialogue sample-remap sample-audio sample-export
 sample-state sample-health sample-menu sample-hud
@@ -46,7 +47,8 @@ sample-leaderboard sample-lobby sample-chat sample-procgen
 sample-boss sample-stealth sample-vehicle sample-fishing
 sample-farming sample-cooking sample-housing sample-pet
 sample-weather-effects sample-dialogue-choice
-sample-rhythm.
+sample-rhythm sample-pathfind sample-buffs
+sample-cooldown sample-wave sample-loot.
 --static also runs each template's Python unit tests (no engine).
 
 Godot lookup order: --godot, $GODOT, then PATH names
@@ -81,7 +83,9 @@ SAMPLE_FARMING_PASS / SAMPLE_COOKING_PASS /
 SAMPLE_HOUSING_PASS / SAMPLE_PET_PASS /
 SAMPLE_WEATHER_EFFECTS_PASS /
 SAMPLE_DIALOGUE_CHOICE_PASS /
-SAMPLE_RHYTHM_PASS)
+SAMPLE_RHYTHM_PASS / SAMPLE_PATHFIND_PASS /
+SAMPLE_BUFFS_PASS / SAMPLE_COOLDOWN_PASS /
+SAMPLE_WAVE_PASS / SAMPLE_LOOT_PASS)
 and no FAIL marker.
 Anything else is FAIL, with verbatim stdout/stderr shown.
 
@@ -157,6 +161,11 @@ TEMPLATES = {
     "sample-weather-effects": "SAMPLE_WEATHER_EFFECTS_PASS",
     "sample-dialogue-choice": "SAMPLE_DIALOGUE_CHOICE_PASS",
     "sample-rhythm": "SAMPLE_RHYTHM_PASS",
+    "sample-pathfind": "SAMPLE_PATHFIND_PASS",
+    "sample-buffs": "SAMPLE_BUFFS_PASS",
+    "sample-cooldown": "SAMPLE_COOLDOWN_PASS",
+    "sample-wave": "SAMPLE_WAVE_PASS",
+    "sample-loot": "SAMPLE_LOOT_PASS",
 }
 FAIL_MARKERS = ("SAMPLE_SAVE_FAIL", "SAMPLE_SETTINGS_FAIL",
                 "SAMPLE_COYOTE_FAIL", "SAMPLE_PAUSE_FAIL",
@@ -191,7 +200,12 @@ FAIL_MARKERS = ("SAMPLE_SAVE_FAIL", "SAMPLE_SETTINGS_FAIL",
                 "SAMPLE_PET_FAIL",
                 "SAMPLE_WEATHER_EFFECTS_FAIL",
                 "SAMPLE_DIALOGUE_CHOICE_FAIL",
-                "SAMPLE_RHYTHM_FAIL")
+                "SAMPLE_RHYTHM_FAIL",
+                "SAMPLE_PATHFIND_FAIL",
+                "SAMPLE_BUFFS_FAIL",
+                "SAMPLE_COOLDOWN_FAIL",
+                "SAMPLE_WAVE_FAIL",
+                "SAMPLE_LOOT_FAIL")
 GODOT_NAMES = ("godot", "godot4", "Godot")
 
 
