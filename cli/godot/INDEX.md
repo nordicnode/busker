@@ -10,10 +10,12 @@ Cross-checked by `loader/loader.py check`.
 | `sample-achievements` | 7 | 37792 | 15 | `SAMPLE_ACHIEVEMENTS_PASS` |
 | `sample-audio` | 8 | 14037 | 7 | `SAMPLE_AUDIO_PASS` |
 | `sample-boss` | 7 | 50531 | 17 | `SAMPLE_BOSS_PASS` |
+| `sample-buffs` | 8 | 31380 | 18 | `SAMPLE_BUFFS_PASS` |
 | `sample-camera` | 8 | 28865 | 15 | `SAMPLE_CAMERA_PASS` |
 | `sample-chat` | 7 | 45709 | 14 | `SAMPLE_CHAT_PASS` |
 | `sample-checkpoint` | 9 | 23007 | 14 | `SAMPLE_CHECKPOINT_PASS` |
 | `sample-cooking` | 7 | 50479 | 14 | `SAMPLE_COOKING_PASS` |
+| `sample-cooldown` | 7 | 28782 | 14 | `SAMPLE_COOLDOWN_PASS` |
 | `sample-coyote` | 7 | 14240 | 10 | `SAMPLE_COYOTE_PASS` |
 | `sample-crafting` | 8 | 38822 | 16 | `SAMPLE_CRAFTING_PASS` |
 | `sample-cutscene` | 8 | 27536 | 13 | `SAMPLE_CUTSCENE_PASS` |
@@ -34,11 +36,13 @@ Cross-checked by `loader/loader.py check`.
 | `sample-leaderboard` | 7 | 36968 | 13 | `SAMPLE_LEADERBOARD_PASS` |
 | `sample-levelup` | 8 | 23172 | 12 | `SAMPLE_LEVELUP_PASS` |
 | `sample-lobby` | 7 | 40950 | 16 | `SAMPLE_LOBBY_PASS` |
+| `sample-loot` | 7 | 41284 | 16 | `SAMPLE_LOOT_PASS` |
 | `sample-mainmenu` | 9 | 21413 | 11 | `SAMPLE_MAINMENU_PASS` |
 | `sample-menu` | 9 | 23972 | 13 | `SAMPLE_MENU_PASS` |
 | `sample-minimap` | 8 | 37885 | 16 | `SAMPLE_MINIMAP_PASS` |
 | `sample-parallax` | 8 | 29670 | 16 | `SAMPLE_PARALLAX_PASS` |
 | `sample-particles` | 9 | 20016 | 11 | `SAMPLE_PARTICLES_PASS` |
+| `sample-pathfind` | 8 | 26853 | 17 | `SAMPLE_PATHFIND_PASS` |
 | `sample-pause` | 8 | 15556 | 10 | `SAMPLE_PAUSE_PASS` |
 | `sample-pet` | 7 | 58799 | 18 | `SAMPLE_PET_PASS` |
 | `sample-pickup` | 9 | 27423 | 15 | `SAMPLE_PICKUP_PASS` |
@@ -47,7 +51,7 @@ Cross-checked by `loader/loader.py check`.
 | `sample-questlog` | 8 | 37923 | 13 | `SAMPLE_QUESTLOG_PASS` |
 | `sample-remap` | 8 | 23103 | 14 | `SAMPLE_REMAP_PASS` |
 | `sample-rhythm` | 7 | 60858 | 17 | `SAMPLE_RHYTHM_PASS` |
-| `sample-save` | 10 | 19402 | 7 | `SAMPLE_SAVE_PASS` |
+| `sample-save` | 10 | 19590 | 7 | `SAMPLE_SAVE_PASS` |
 | `sample-settings` | 8 | 11248 | 7 | `SAMPLE_SETTINGS_PASS` |
 | `sample-shop` | 8 | 32148 | 15 | `SAMPLE_SHOP_PASS` |
 | `sample-skills` | 8 | 27374 | 15 | `SAMPLE_SKILLS_PASS` |
@@ -58,7 +62,8 @@ Cross-checked by `loader/loader.py check`.
 | `sample-transition` | 9 | 17073 | 11 | `SAMPLE_TRANSITION_PASS` |
 | `sample-tutorial` | 7 | 42375 | 12 | `SAMPLE_TUTORIAL_PASS` |
 | `sample-vehicle` | 7 | 39301 | 16 | `SAMPLE_VEHICLE_PASS` |
+| `sample-wave` | 7 | 35503 | 15 | `SAMPLE_WAVE_PASS` |
 | `sample-weather` | 8 | 38295 | 14 | `SAMPLE_WEATHER_PASS` |
 | `sample-weather-effects` | 7 | 53580 | 16 | `SAMPLE_WEATHER_EFFECTS_PASS` |
 
-Totals: 54 templates, 422 files, 1737472 bytes, 721 static tests.
+Totals: 59 templates, 459 files, 1901462 bytes, 801 static tests.
