@@ -456,3 +456,15 @@ allowlist above already cover them, and the one-liners wrote to
 Tests: `cli/test/legal-code-checks.test.mjs` (9 tests). No Busker
 licence is granted or assumed by any of this; licence/D1 remains
 Mikey's decision.
+
+More validators from nordicnode008@gmail.com's 2026-12-23 pastes
+(font/audio/SVG one-liners, Godot manifest sha 2851392c...,
+pool reserve sha cdf25aa1...; pastes were summaries, so these
+are repo-native): `asset-category-check.mjs` (font 2 + audio 91
+all excluded, SVG 1,221 shipped only with in-package licence,
+bad 0), `godot-manifest-validator.mjs` (shipped-cleared Godot
+rows denied on UNKNOWN/NC/ND/plain-GPL etc via the shared deny
+list), `pool-reserve-validator.mjs` (integer micro-USD ledger,
+balance never negative, garbled rows fail closed; 100-3-10=87).
+Tests: `cli/test/legal-validators.test.mjs` (4 tests). Policy
+enforcement only, not legal clearance; ship stays NO-GO.
