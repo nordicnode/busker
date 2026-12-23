@@ -211,6 +211,51 @@ test("runFork escalates to SIGKILL on a second signal", async () => {
   assert.deepEqual(kills, ["SIGINT", "SIGKILL"]);
 });
 
+test("runFork heartbeat reports elapsed silence during slow fork boot", async () => {
+  // Regression: real Gemini Godot run sat silent ~14.5 min before
+  // location boot, indistinguishable from hung. Non-interactive run
+  // pipes output and heartbeats on stderr while the fork is silent.
+  const child = fakeChild(779);
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  let seenOpts = null;
+  const errs = [];
+  const outs = [];
+  const promise = runFork(["run", "hi"], {
+    heartbeatMs: 20,
+    out: { write: (c) => outs.push(String(c)) },
+    err: { write: (c) => errs.push(String(c)) },
+    spawn: (cmd, args, opts) => { seenOpts = opts; return child; },
+  });
+  await new Promise((r) => setTimeout(r, 90));
+  child.stdout.emit("data", Buffer.from("hello\n"));
+  child.emit("close", 0, null);
+  assert.equal(await promise, 0);
+  assert.deepEqual(seenOpts.stdio, ["inherit", "pipe", "pipe"]);
+  assert.ok(errs.some((s) => /still starting\/working/.test(s)), errs.join(""));
+  assert.deepEqual(outs, ["hello\n"], "fork stdout forwarded unchanged");
+});
+
+test("runFork heartbeat off via BUSKER_HEARTBEAT_MS=0 and for mini", async () => {
+  for (const [argv, env] of [
+    [["run", "hi"], { BUSKER_HEARTBEAT_MS: "0" }],
+    [["mini"], {}],
+  ]) {
+    let seenOpts = null;
+    const code = await runFork(argv, {
+      env,
+      spawn: (cmd, args, opts) => {
+        seenOpts = opts;
+        const c = fakeChild();
+        setImmediate(() => c.emit("close", 0, null));
+        return c;
+      },
+    });
+    assert.equal(code, 0);
+    assert.equal(seenOpts.stdio, "inherit", `${argv[0]} keeps inherited stdio/TTY`);
+  }
+});
+
 test("prewarm marker round-trips in the cache dir", () => {
   const dir = mkdtempSync(join(tmpdir(), "busker-prewarm-"));
   const env = { XDG_CACHE_HOME: dir };
