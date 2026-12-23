@@ -121,7 +121,7 @@ test("refresh rotation revokes old jti; replay fails", async () => {
   const now = 1_800_000_000;
   const authDeps = {
     githubClientId: "cid",
-    jwtSecret: "test-secret",
+    jwtSecret: "test-fixture-secret-not-a-credential",
     fetchFn: fetch,
     loadKillSwitch: async () => ({ paused: false, signupsEnabled: true, disabledRoutes: new Set<string>() }),
     users: { findByGithubId: async () => null, upsert: async () => ({ id: "u1", tier: "free" as const }) },
@@ -133,7 +133,7 @@ test("refresh rotation revokes old jti; replay fails", async () => {
   // Seed first refresh token via issue path: sign + record hash manually
   const { hashJti } = await import("../src/auth/index.ts");
   await store.record(await hashJti("jti-0"), "u1", now + 1000);
-  const first = await signJwt("test-secret", { sub: "u1", tier: "free", typ: "refresh", jti: "jti-0" }, now, 1000);
+  const first = await signJwt("test-fixture-secret-not-a-credential", { sub: "u1", tier: "free", typ: "refresh", jti: "jti-0" }, now, 1000);
   const post = (t: string) => new Request("https://busker.test/v1/auth/refresh", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ refresh_token: t }),
