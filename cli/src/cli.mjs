@@ -11,10 +11,11 @@
 // access, not a user plugging their own key straight to the provider
 // (as plain OpenCode allows). Legal re-check pending (2026-12-23);
 // Fireworks/unpaid Busker-routed routes remain excluded.
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import {
   FIRST_RUN_NOTICE,
+  detectGodotProject,
   FORK_COMMANDS,
   UPSTREAM_PIN,
   forkInstalled,
@@ -42,19 +43,7 @@ export function byokStatus(env = process.env) {
   }));
 }
 
-export function detectGodotProject(cwd = process.cwd()) {
-  const projectFile = join(cwd, "project.godot");
-  if (!existsSync(projectFile)) return { isGodot: false };
-  let name = null;
-  try {
-    const text = readFileSync(projectFile, "utf8");
-    const match = text.match(/config\/name="([^"]+)"/);
-    if (match) name = match[1];
-  } catch {
-    // Unreadable project file still counts as a Godot project.
-  }
-  return { isGodot: true, name };
-}
+export { detectGodotProject };
 
 export async function run(argv, { env = process.env, cwd = process.cwd(), out = console.log, err = console.error, fork = runFork } = {}) {
   const [cmd, ...rest] = argv;

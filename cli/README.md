@@ -79,8 +79,12 @@ Rebrand is overlay-only (`cli/src/busker/fork.mjs`): binary name
 `busker`, fork commands (`run`, `mini`, `models`, `auth`, ...) delegate
 via `cli/src/busker/fork-entry.mjs` (preloads the Solid JSX runtime,
 then imports upstream `packages/cli/src/index.ts`), BYOK provider
-config (env-var key references only, Anthropic + DeepSeek direct
-included, legal re-check pending). No prompt mutation beyond the
+config injected as `OPENCODE_CONFIG_CONTENT` (env-var key references
+only, never values; Anthropic + DeepSeek direct-only, legal cleared
+2026-12-23; user's own `OPENCODE_CONFIG_CONTENT` wins,
+`BUSKER_DISABLE_BYOK_CONFIG=1` opts out). In a Godot project
+(`project.godot` in cwd) the Godot pack (`cli/godot/pack.md`) is
+injected as fork instructions; absent, no-op. No prompt mutation beyond the
 shared-head path rendering above (docs/CACHING.md). Delegation
 preserves the caller's cwd: the fork
 resolves the session location and project `opencode.json` from
