@@ -19,7 +19,12 @@
 //   - contextual targeting only, coarse categories, no code/prompts;
 //   - an enabled config needs a real https destination (.example
 //     placeholders serve nothing; destinations/approver are Mikey's
-//     decision and stay unset until he names them).
+//     decision and stay unset until he names them), with no URL
+//     credentials, tracking parameters, or loopback/private host;
+//   - copy carries no terminal control/escape sequences, and money
+//     figures are safe integers; enabling also requires net
+//     available (received - clawback - undelivered) above zero, so a
+//     sponsor whose payment is fully reserved cannot go live.
 //
 // Validation only: nothing here serves an ad, enables a route, or
 // changes the disabled-by-default house-ad serving in next.mjs.
@@ -39,7 +44,7 @@ const REQUIRED = [
 ];
 const CATEGORIES = new Set(["godot", "game-dev", "dev-tools", "cli", "open-source"]);
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-const isInt = (v) => Number.isInteger(v);
+const isInt = (v) => Number.isSafeInteger(v);
 // Personal-data / behavioural keys never allowed anywhere (peer validator).
 const FORBIDDEN_KEYS = new Set([
   "user_id", "email", "device_id", "ip", "location", "age", "gender",
@@ -80,6 +85,11 @@ export function validateSponsorConfig(config) {
   if ("body" in config && config.body !== null &&
       (typeof config.body !== "string" || config.body.length > 140))
     errors.push("body_invalid");
+  // Terminal chrome must never carry escape/control sequences from
+  // sponsor copy (ANSI/OSC injection into the user's terminal).
+  const hasControl = (v) => typeof v === "string" && /[\u0000-\u001f\u007f]/.test(v);
+  if (hasControl(config.headline) || hasControl(config.body))
+    errors.push("copy_control_characters");
   if ("url" in config && config.url !== null &&
       (typeof config.url !== "string" || !/^https:\/\//.test(config.url)))
     errors.push("url_not_https");
@@ -157,17 +167,34 @@ export function validateSponsorConfig(config) {
         zero.undelivered_liability_cents;
       if (zero.paid_pool_cents > Math.max(available, 0))
         errors.push("paid_pool_exceeds_received");
-      // Disabled until a sponsor has actually paid (zero-loss).
+      // Disabled until a sponsor has actually paid (zero-loss), and
+      // until some of that payment is net available after reserves.
       if (config.enabled === true && received <= 0)
         errors.push("enabled_before_sponsor_paid");
+      else if (config.enabled === true && available <= 0)
+        errors.push("enabled_without_net_available");
     }
   }
 
   if (config.enabled === true) {
-    let host = null;
-    try { host = new URL(config.url).hostname; } catch { /* invalid */ }
-    if (!host || host === "example" || host.endsWith(".example"))
+    let parsed = null;
+    try { parsed = new URL(config.url); } catch { /* invalid */ }
+    const host = parsed?.hostname.toLowerCase().replace(/\.$/, "") ?? null;
+    const privateHost = !host || host === "localhost" ||
+      host.endsWith(".localhost") || host.endsWith(".local") ||
+      host.endsWith(".internal") || host === "::1" ||
+      /^127\./.test(host) || /^10\./.test(host) ||
+      /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      /^169\.254\./.test(host) || host === "0.0.0.0";
+    if (!host || host === "example" || host.endsWith(".example") || privateHost)
       errors.push("enabled_without_real_destination");
+    if (parsed && (parsed.username || parsed.password))
+      errors.push("destination_url_credentials");
+    if (parsed) {
+      const tracking = [...parsed.searchParams.keys()].some((k) =>
+        /^(utm_|gclid$|fbclid$|msclkid$|mc_cid$|mc_eid$)/i.test(k));
+      if (tracking) errors.push("destination_tracking_parameters");
+    }
   }
   return errors;
 }

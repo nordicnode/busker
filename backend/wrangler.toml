@@ -30,6 +30,9 @@ GITHUB_OAUTH_CLIENT_ID = ""
 # Mock provider off by default; promo $0 allowlist empty = promo off.
 BUSKER_MOCK_PROVIDER = "0"
 PROMO_MODELS = ""
+# Prepaid caps lower-only vs $1/day + $10/mo hard caps (src/prepaid.ts).
+PREPAID_DAILY_CAP_USD_MICROS = "1000000"
+PREPAID_MONTHLY_CAP_USD_MICROS = "10000000"
 
 [triggers]
 crons = ["5 0 * * *"]
@@ -92,6 +95,9 @@ GITHUB_OAUTH_CLIENT_ID = ""
 # Mock provider off by default; promo $0 allowlist empty = promo off.
 BUSKER_MOCK_PROVIDER = "0"
 PROMO_MODELS = ""
+# Prepaid caps lower-only vs $1/day + $10/mo hard caps (src/prepaid.ts).
+PREPAID_DAILY_CAP_USD_MICROS = "1000000"
+PREPAID_MONTHLY_CAP_USD_MICROS = "10000000"
 
 [env.dev.triggers]
 crons = ["5 0 * * *"]
@@ -143,6 +149,9 @@ GITHUB_OAUTH_CLIENT_ID = ""
 # Mock provider off by default; promo $0 allowlist empty = promo off.
 BUSKER_MOCK_PROVIDER = "0"
 PROMO_MODELS = ""
+# Prepaid caps lower-only vs $1/day + $10/mo hard caps (src/prepaid.ts).
+PREPAID_DAILY_CAP_USD_MICROS = "1000000"
+PREPAID_MONTHLY_CAP_USD_MICROS = "10000000"
 
 [env.prod.triggers]
 crons = ["5 0 * * *"]

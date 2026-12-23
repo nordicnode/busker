@@ -48,6 +48,12 @@ function hostMatches(host, list) {
   return list.some((entry) => host === entry || host.endsWith(`.${entry}`));
 }
 
+// BYOK hosts match exactly: a subdomain of a provider host is not
+// the provider API and must not inherit the BYOK allowance.
+function hostExact(host, list) {
+  return list.includes(host);
+}
+
 function isLoopback(host) {
   return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
 }
@@ -65,7 +71,12 @@ export function egressDecision(url, { explicit = false } = {}) {
   } catch {
     return { allow: false, category: "invalid", reason: "unparseable URL", host: null };
   }
-  const host = parsed.hostname.toLowerCase();
+  // Strip a trailing root dot: "opencode.ai." is the same host and
+  // must not slip past the deny list.
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  if (parsed.username || parsed.password) {
+    return { allow: false, category: "credentials-in-url", reason: "URL credentials denied", host };
+  }
   if (parsed.protocol !== "https:" && !isLoopback(host)) {
     return { allow: false, category: "insecure", reason: "non-HTTPS egress denied", host };
   }
@@ -80,7 +91,15 @@ export function egressDecision(url, { explicit = false } = {}) {
       host,
     };
   }
-  if (hostMatches(host, BYOK_HOSTS)) {
+  if (!hostExact(host, BYOK_HOSTS) && hostMatches(host, BYOK_HOSTS)) {
+    return {
+      allow: false,
+      category: "byok-subdomain",
+      reason: "subdomain of a BYOK provider host is not the provider API",
+      host,
+    };
+  }
+  if (hostExact(host, BYOK_HOSTS)) {
     return explicit
       ? { allow: true, category: "byok", reason: "user-configured direct BYOK provider", host }
       : { allow: false, category: "byok-unconfigured", reason: "BYOK host not explicitly configured", host };

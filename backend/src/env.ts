@@ -44,4 +44,8 @@ export interface Env {
    * above-max or malformed fails closed, never clamped. */
   GUEST_QUOTA_DAILY_REQUESTS?: string;
   GUEST_QUOTA_GLOBAL_DAILY_REQUESTS?: string;
+  /** Prepaid caps (src/prepaid.ts): lower-only vs $1/day + $10/mo
+   * hard caps; malformed/above-hard invalid, never clamped. */
+  PREPAID_DAILY_CAP_USD_MICROS?: string;
+  PREPAID_MONTHLY_CAP_USD_MICROS?: string;
 }

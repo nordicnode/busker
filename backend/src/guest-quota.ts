@@ -8,7 +8,8 @@
 // quota. Raw IP/device/user/prompt/code/output fields are refused
 // whole; stored state is hashes/request ids/counts/timestamps only.
 // Reserve counts immediately, exactly once by request_id; complete/
-// release never refund. No guest auth is invented here.
+// release never refund. No guest auth is invented here; completions wiring is
+// createGuestQuotaPort below (HMAC-hashed JWT subject).
 
 export const GUEST_DAILY_MAX = 3;
 export const GUEST_GLOBAL_DAILY_MAX = 300;
@@ -234,4 +235,111 @@ export class GuestQuota {
         : decision.reason === "guest_quota_unavailable" ? 503 : 403,
     });
   }
+}
+
+/** Port the completions route depends on. Subject is the JWT sub;
+ * it is HMAC-hashed before anything is stored or sent to the DO. */
+export interface GuestQuotaPort {
+  reserve(input: {
+    subject: string;
+    requestId: string;
+    day: string;
+  }): Promise<GuestReserveDecision>;
+}
+
+const UNAVAILABLE: GuestReserveDecision = {
+  allowed: false,
+  reason: "guest_quota_unavailable",
+};
+
+function parseDecision(value: unknown): GuestReserveDecision {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return UNAVAILABLE;
+  }
+  const v = value as Record<string, unknown>;
+  if (v.allowed === true) {
+    if (
+      typeof v.replay !== "boolean" ||
+      typeof v.remaining !== "number" ||
+      !Number.isInteger(v.remaining) ||
+      v.remaining < 0 ||
+      v.remaining > GUEST_DAILY_MAX ||
+      v.spend_authorized !== false ||
+      v.pool_micro_usd !== 0
+    ) {
+      return UNAVAILABLE;
+    }
+    return {
+      allowed: true,
+      replay: v.replay,
+      remaining: v.remaining,
+      spend_authorized: false,
+      pool_micro_usd: 0,
+    };
+  }
+  if (
+    v.allowed === false &&
+    (v.reason === "guest_quota_exhausted" ||
+      v.reason === "guest_global_quota_exhausted" ||
+      v.reason === "guest_request_conflict" ||
+      v.reason === "guest_quota_unavailable")
+  ) {
+    return { allowed: false, reason: v.reason };
+  }
+  return UNAVAILABLE;
+}
+
+async function guestKeyHash(secret: string, subject: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`busker-guest-v1:${subject}`),
+  );
+  return [...new Uint8Array(sig)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * Wire the GuestQuota DO into completions. Absent binding or absent
+ * HMAC secret fails closed (guest_quota_unavailable), never admits
+ * and never falls back to a raw/unhashed identity. Any DO/transport
+ * error or malformed decision also fails closed.
+ */
+export function createGuestQuotaPort(input: {
+  namespace?: DurableObjectNamespace;
+  hmacSecret?: string;
+}): GuestQuotaPort {
+  return {
+    async reserve({ subject, requestId, day }) {
+      if (!input.namespace || !input.hmacSecret || !subject) {
+        return UNAVAILABLE;
+      }
+      try {
+        const guest_key_hash = await guestKeyHash(input.hmacSecret, subject);
+        const stub = input.namespace.get(
+          input.namespace.idFromName("guest-quota"),
+        );
+        const response = await stub.fetch("https://guest-quota/reserve", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            guest_key_hash,
+            request_id: requestId,
+            day,
+          }),
+        });
+        return parseDecision(await response.json());
+      } catch {
+        return UNAVAILABLE;
+      }
+    },
+  };
 }

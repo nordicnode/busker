@@ -1,10 +1,16 @@
 import type { SessionClaims } from "./auth/index.ts";
 import type { KillSwitchConfig } from "./kill-switch.ts";
-import { perUserShareUsdMicros, type DailyPaidPool } from "./pool.ts";
+import type { DailyPaidPool } from "./pool.ts";
+import { poolSharePerActiveUser } from "./active-free.ts";
 import {
   POOL_FALLBACK_MESSAGE,
   type ReserveDecision,
 } from "./budget/pool-budget.ts";
+import {
+  authorizeGuestPoolRequest,
+  type GuestQuotaPort,
+} from "./guest-quota.ts";
+import { alertsFromPoolStatus, type AlertPort } from "./alerts.ts";
 import {
   isPromoModel,
   SessionRoutePins,
@@ -37,6 +43,13 @@ export interface BudgetPort {
     maxCostUsdMicros: number;
   }): Promise<ReserveDecision>;
   settle(reservationId: string, actualCostUsdMicros: number): Promise<void>;
+  /** Real settled/reserved state for pool alerts; absent = unknown. */
+  status?(): Promise<{
+    day: string;
+    poolUsdMicros: number;
+    spentUsdMicros: number;
+    reservations: Record<string, number>;
+  } | null>;
 }
 
 export interface RouteDeps {
@@ -60,6 +73,27 @@ export interface RouteDeps {
   promo?: PromoConfig;
   /** Session route pins for cache stability. */
   routePins?: SessionRoutePins;
+  /**
+   * Runtime pool flag (src/runtime-config.ts). Index always sets
+   * it from KV (absent/garbled = false, fail closed); omitted only
+   * in unit tests of the pool logic. Pool-off stops paid
+   * Free/Guest with 503 pool_disabled; BYOK/Plus/promo unaffected.
+   */
+  poolEnabled?: boolean;
+  /**
+   * Guest quota (src/guest-quota.ts). Index always sets it (absent
+   * DO/secret fails closed inside the port); omitted only in unit
+   * tests of the pool logic, where paid guest then fails closed.
+   */
+  guestQuota?: GuestQuotaPort;
+  /**
+   * Alert observe/gate (src/alerts.ts, migration 0010). Index
+   * always sets the D1 store; omitted only in unit tests. A broken
+   * store fails paid Free/Guest closed; BYOK/Plus/promo exempt.
+   */
+  alerts?: AlertPort;
+  /** Runtime daily cap for pool-alert ceiling; absent = $1 hard cap. */
+  dailyCapUsdMicros?: number;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -138,6 +172,44 @@ export function parseCompletionRequest(value: unknown): CompletionRequest | null
       (m) => ({ role: m.role, content: m.content }),
     ),
   };
+}
+
+/** Observe pool alerts from real budget state only. Unknown state
+ * observes null (reconciles nothing); a $0 pool is exhausted
+ * regardless of settled/reserved. Observe failure never spends. */
+async function observePoolAlerts(
+  deps: RouteDeps,
+  pool: DailyPaidPool,
+  day: string,
+): Promise<void> {
+  if (!deps.alerts) return;
+  try {
+    const cap = deps.dailyCapUsdMicros ?? 1_000_000;
+    const status = deps.budget.status ? await deps.budget.status() : null;
+    const alerts =
+      status && status.day === day
+        ? alertsFromPoolStatus({
+            daily_pool_micro_usd: pool.poolUsdMicros,
+            daily_cap_micro_usd: cap,
+            settled_micro_usd: status.spentUsdMicros,
+            reserved_micro_usd: Object.values(status.reservations).reduce(
+              (a, b) => a + b,
+              0,
+            ),
+          })
+        : pool.poolUsdMicros <= 0
+          ? alertsFromPoolStatus({
+              daily_pool_micro_usd: 0,
+              daily_cap_micro_usd: cap,
+              settled_micro_usd: 0,
+              reserved_micro_usd: 0,
+            })
+          : null;
+    await deps.alerts.observe("pool_status", alerts);
+  } catch {
+    // Alert observation is not admission authority; the critical
+    // gate check below is the fail-closed path.
+  }
 }
 
 export async function handleCompletions(
@@ -305,26 +377,124 @@ export async function handleCompletions(
     });
   }
 
-  const pool = await deps.loadPool();
-  const reservationId = deps.newReservationId();
-  const decision = await deps.budget.reserve({
-    day: pool.day || deps.today(),
-    poolUsdMicros: pool.poolUsdMicros,
-    reservationId,
-    tier: effectiveTier,
-    maxCostUsdMicros: parsed.maxCostUsdMicros,
-  });
-  if (!decision.allowed) {
+  if (deps.poolEnabled === false) {
     return json(
       {
-        error: decision.reason,
-        message: decision.message || POOL_FALLBACK_MESSAGE,
-        daily_paid_pool_usd_micros: pool.poolUsdMicros,
+        error: "pool_disabled",
+        message:
+          "The sponsor-funded paid pool is not enabled yet. Promo and BYOK still work.",
         fallback: ["promo", "byok"],
       },
-      402,
+      503,
     );
   }
+  const pool = await deps.loadPool();
+  const day = pool.day || deps.today();
+  // Unacked critical alert blocks paid Free/Guest (never BYOK/Plus/
+  // promo, handled above). Broken alert store fails paid closed.
+  if (deps.alerts) {
+    let blocked: boolean;
+    try {
+      blocked = await deps.alerts.paidGateBlocked();
+    } catch {
+      return json(
+        {
+          error: "alert_gate_unavailable",
+          message: "Paid models are paused; promo and BYOK still work.",
+          fallback: ["promo", "byok"],
+        },
+        503,
+      );
+    }
+    if (blocked) {
+      return json(
+        {
+          error: "alert_gate_blocked",
+          message: "Paid models are paused by an operator alert; promo and BYOK still work.",
+          fallback: ["promo", "byok"],
+        },
+        503,
+      );
+    }
+  }
+  const reservationId = deps.newReservationId();
+  const decisionBox: { current: ReserveDecision | null } = { current: null };
+  let guestRemaining: number | null = null;
+  const reservePool = async (): Promise<ReserveDecision> => {
+    decisionBox.current = await deps.budget.reserve({
+      day,
+      poolUsdMicros: pool.poolUsdMicros,
+      reservationId,
+      tier: effectiveTier,
+      maxCostUsdMicros: parsed.maxCostUsdMicros,
+    });
+    return decisionBox.current as ReserveDecision;
+  };
+  if (effectiveTier === "guest") {
+    // Pool-first (src/guest-quota.ts): pool $0/exhausted refuses
+    // before guest quota is burned; guest refusal releases the
+    // pool hold. No identity/port fails closed after release.
+    const authz = await authorizeGuestPoolRequest({
+      poolUsdMicros: pool.poolUsdMicros,
+      reservePool: async () => {
+        const d = await reservePool();
+        return {
+          allowed: d.allowed,
+          release: async () => {
+            if (d.allowed && d.reservationId) {
+              await deps.budget.settle(d.reservationId, 0);
+            }
+          },
+        };
+      },
+      reserveGuest: async () =>
+        deps.guestQuota && claims?.sub
+          ? deps.guestQuota.reserve({
+              subject: claims.sub,
+              requestId: reservationId,
+              day,
+            })
+          : { allowed: false as const, reason: "guest_quota_unavailable" as const },
+    });
+    await observePoolAlerts(deps, pool, day);
+    if (!authz.allowed) {
+      const poolDecision = decisionBox.current;
+      return json(
+        {
+          error: authz.reason,
+          message:
+            poolDecision && !poolDecision.allowed
+              ? poolDecision.message || POOL_FALLBACK_MESSAGE
+              : POOL_FALLBACK_MESSAGE,
+          daily_paid_pool_usd_micros: pool.poolUsdMicros,
+          fallback: ["promo", "byok"],
+        },
+        authz.status,
+      );
+    }
+    guestRemaining = authz.guest.remaining;
+  } else {
+    const freeDecision = await reservePool();
+    await observePoolAlerts(deps, pool, day);
+    if (!freeDecision.allowed) {
+      return json(
+        {
+          error: freeDecision.reason,
+          message: freeDecision.message || POOL_FALLBACK_MESSAGE,
+          daily_paid_pool_usd_micros: pool.poolUsdMicros,
+          fallback: ["promo", "byok"],
+        },
+        402,
+      );
+    }
+  }
+  const decision = decisionBox.current;
+  if (!decision || !decision.allowed) {
+    // Unreachable: both branches return on refusal. Fail closed.
+    return json({ error: "paid_pool_exhausted", fallback: ["promo", "byok"] }, 402);
+  }
+  const guestField =
+    guestRemaining === null ? {} : { guest_remaining: guestRemaining };
 
   if (!deps.provider) {
     // Admitted by the pool, but no paid provider route configured.
@@ -332,8 +502,10 @@ export async function handleCompletions(
     if (decision.reservationId) {
       await deps.budget.settle(decision.reservationId, 0);
     }
+    await observePoolAlerts(deps, pool, day);
     return json(
       {
+        ...guestField,
         error: "provider_not_configured",
         mode: "paid",
         message:
@@ -361,7 +533,9 @@ export async function handleCompletions(
     if (decision.reservationId) {
       await deps.budget.settle(decision.reservationId, actual);
     }
+    await observePoolAlerts(deps, pool, day);
     return json({
+      ...guestField,
       status: "ok",
       mode: "paid",
       session_id: parsed.sessionId,
@@ -381,8 +555,9 @@ export async function handleCompletions(
     if (decision.reservationId) {
       await deps.budget.settle(decision.reservationId, 0);
     }
+    await observePoolAlerts(deps, pool, day);
     return json(
-      { error: "provider_error", message: "Provider failed; nothing was spent.", fallback: ["promo", "byok"] },
+      { ...guestField, error: "provider_error", message: "Provider failed; nothing was spent.", fallback: ["promo", "byok"] },
       502,
     );
   }
@@ -403,15 +578,32 @@ export async function handleUsage(
   // ?active_free_users= must never inflate/deflate a share, so the
   // query string is ignored entirely; until server counts exist the
   // share is null (unknown), never faked.
-  const serverActive = deps.loadActiveFreeUsers
-    ? await deps.loadActiveFreeUsers()
-    : null;
+  let serverActive: number | null = null;
+  if (deps.loadActiveFreeUsers) {
+    try {
+      serverActive = await deps.loadActiveFreeUsers();
+    } catch {
+      // Broken server count: unknown (null), never fabricated 0.
+      serverActive = null;
+    }
+  }
   const active =
     typeof serverActive === "number" &&
     Number.isInteger(serverActive) &&
-    serverActive > 0
+    serverActive >= 0
       ? serverActive
       : null;
+  // Capped equal split (src/active-free.ts): share * active <= pool,
+  // pool above the $1 interim cap is refused (share null), never
+  // clamped. Proven-empty active (0) shares 0.
+  let share: number | null = null;
+  if (active !== null) {
+    try {
+      share = poolSharePerActiveUser(pool.poolUsdMicros, active).shareUsdMicros;
+    } catch {
+      share = null;
+    }
+  }
   return json({
     day: pool.day || deps.today(),
     daily_paid_pool_usd_micros: pool.poolUsdMicros,
@@ -420,8 +612,7 @@ export async function handleUsage(
     fixed_infra_usd_micros: pool.fixedInfraUsdMicros,
     paid_providers: pool.providers,
     active_free_users: active,
-    your_share_usd_micros:
-      active === null ? null : perUserShareUsdMicros(pool.poolUsdMicros, active),
+    your_share_usd_micros: share,
     user_id: claims?.sub ?? null,
     tier: claims?.tier ?? null,
     // No per-user ledger yet: null, never faked.
