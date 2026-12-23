@@ -115,15 +115,22 @@ describe("full matrix run", () => {
 });
 
 describe("width and placeholder safety", () => {
-  test("width 31 hides the slot in every terminal, width 32 shows label", () => {
+  test("width 31 hides; 32 unfittable fixture suppresses; 80 shows label", () => {
     for (const r of runTerminalMatrix({ width: 31 })) {
       assert.equal(r.row, null, r.id);
       assert.equal(r.labelVisible, false, r.id);
       assert.equal(r.pass, true, r.id);
     }
+    // Main overlay prefix+suffix is 38 cells, so the fixture cannot
+    // fit width 32: suppress whole (Space139), never partial label.
     for (const r of runTerminalMatrix({ width: 32 })) {
       assert.equal(r.pass, true, r.id);
+      assert.equal(r.row, null, r.id);
+    }
+    for (const r of runTerminalMatrix({ width: 80 })) {
+      assert.equal(r.pass, true, r.id);
       assert.ok(r.visibleText.startsWith(LABEL), r.id);
+      assert.ok(r.visibleText.length <= 80, r.id);
     }
   });
 
