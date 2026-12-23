@@ -23,13 +23,14 @@ import {
 } from "../src/busker/suppression.mjs";
 
 // Renderable but for its type/markers: the gap the guard closes.
-// example.com is a reserved domain; test fixture only, never shipped.
+// busker.dev house fixture only, never shipped; reserved domains
+// (example.com/.example) now serve nothing via overlay validation.
 const approved = (over = {}) => ({
   id: "c1",
   headline: "A headline that would otherwise render",
-  displayDomain: "example.com",
-  destinationUrl: "https://example.com/landing",
-  advertiser: "Example",
+  displayDomain: "busker.dev",
+  destinationUrl: "https://busker.dev/landing",
+  advertiser: "Busker",
   status: "approved",
   approvedBy: "test-approver",
   approvedAt: "2026-12-23T12:00:00Z",
