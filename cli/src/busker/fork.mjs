@@ -87,8 +87,17 @@ export function godotPackPath() {
  * own providers/models keep working.
  */
 export function buskerConfigContent(env = process.env, cwd = process.cwd()) {
-  if (env.OPENCODE_CONFIG_CONTENT !== undefined) return undefined;
-  if (env.BUSKER_DISABLE_BYOK_CONFIG === "1") return undefined;
+  // Empty/whitespace user config is no config: it must not silently
+  // suppress the BYOK injection and leave the fork provider-less.
+  if (
+    typeof env.OPENCODE_CONFIG_CONTENT === "string" &&
+    env.OPENCODE_CONFIG_CONTENT.trim().length > 0
+  ) {
+    return undefined;
+  }
+  if (["1", "true"].includes(String(env.BUSKER_DISABLE_BYOK_CONFIG ?? "").trim().toLowerCase())) {
+    return undefined;
+  }
   const config = byokConfig();
   if (detectGodotProject(cwd).isGodot) config.instructions = [godotPackPath()];
   return JSON.stringify(config);

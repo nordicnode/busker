@@ -61,3 +61,50 @@ test("pure append never diverges; an edited head diverges at its index", () => {
   // History rewritten/truncated instead of appended.
   assert.equal(firstDivergence(prev, ["sys", "tools"]), 2);
 });
+
+// DATA lane (nordicnode0011@gmail.com) cache selective landing: the
+// Space snapshot carries no cache group, so only verified gaps in
+// main's helpers land — garbled usage must fail the gate closed
+// (NaN comparisons previously passed), the steady-state window is
+// turns 5-20 exactly, and canonical JSON must not silently collide
+// distinct tool definitions.
+test("garbled usage fails closed, never passes the gate", () => {
+  for (const bad of [
+    { hitTokens: Number.NaN, missTokens: 0 },
+    { hitTokens: Number.POSITIVE_INFINITY, missTokens: 0 },
+    { hitTokens: -5, missTokens: 10 },
+    { hitTokens: 9.5, missTokens: 0.5 },
+  ]) {
+    assert.equal(cacheHitRate(bad), null);
+    const turns = Array.from({ length: 20 }, () => bad);
+    const gate = evaluateCacheGate(turns);
+    assert.equal(gate.pass, false);
+    assert.equal(gate.cumulativeRate, null);
+  }
+});
+
+test("steady-state window is turns 5-20, later turns cannot rescue it", () => {
+  const turns = [
+    ...Array.from({ length: 20 }, () => ({ hitTokens: 9_000, missTokens: 1_000 })),
+    ...Array.from({ length: 20 }, () => ({ hitTokens: 1_000_000, missTokens: 0 })),
+  ];
+  const gate = evaluateCacheGate(turns);
+  assert.equal(gate.steadyStateRate, 0.9);
+  assert.equal(gate.pass, false);
+});
+
+test("canonical JSON refuses values that would collide or vanish", () => {
+  assert.throws(() => canonicalJson({ limit: Number.NaN }), TypeError);
+  assert.throws(() => canonicalJson({ limit: Number.POSITIVE_INFINITY }), TypeError);
+  assert.throws(() => canonicalJson({ limit: 10n }), TypeError);
+  assert.throws(() => canonicalJson({ when: new Date(0) }), TypeError);
+  const circular: Record<string, unknown> = {};
+  circular.self = circular;
+  assert.throws(() => canonicalJson(circular), TypeError);
+  // Shared (non-circular) references still encode fine.
+  const shared = { type: "string" };
+  assert.equal(
+    canonicalJson({ a: shared, b: shared }),
+    '{"a":{"type":"string"},"b":{"type":"string"}}',
+  );
+});
