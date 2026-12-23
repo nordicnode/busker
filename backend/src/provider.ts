@@ -31,6 +31,11 @@
 // d344f43, repo-native): mock validates the whole request
 // envelope (session/route/mode/max-cost), promo max-cost must
 // be exactly $0.
+// PASS 272 selective hardening (Space PASS 272 tar df2eb319 vs
+// 426cc23, repo-native): mock messages snapshotted once (a
+// flipping messages getter cannot validate one list and run
+// another), promo config over the 64-model bound is off rather
+// than silently truncated, allowlist length checked pre-spread.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -127,6 +132,7 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
         const mode = request?.mode;
         const maxCost = request?.maxCostUsdMicros;
         const reqModel = request?.model;
+        const messagesRaw = request?.messages;
         if (typeof reqModel === "string") resultModel = reqModel;
         if (
           !isSaneProviderId(sessionId, 128) ||
@@ -137,14 +143,18 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
           (mode === "promo" && maxCost !== 0) ||
           (reqModel !== undefined && reqModel !== null &&
             !isSaneProviderId(reqModel)) ||
-          !Array.isArray(request.messages) ||
-          request.messages.length === 0 ||
-          request.messages.length > 256
+          !Array.isArray(messagesRaw) ||
+          messagesRaw.length === 0 ||
+          messagesRaw.length > 256
         ) {
           throw new Error("invalid provider request");
         }
         let total = 0;
-        messages = request.messages.map((m) => {
+        const snapshot = [...messagesRaw];
+        if (snapshot.length === 0 || snapshot.length > 256) {
+          throw new Error("invalid provider request");
+        }
+        messages = snapshot.map((m) => {
           const role = m?.role;
           const content = m?.content;
           if (
@@ -198,10 +208,12 @@ export function parsePromoConfig(raw: string | undefined): PromoConfig {
   if (typeof raw !== "string" || raw.length > 16_384) {
     return { models: [], badge: PROMO_BADGE };
   }
+  const parts = raw.split(",");
+  // Over-bound config is garbled, not truncated into validity.
+  if (parts.length > 64) return { models: [], badge: PROMO_BADGE };
   const models = [
     ...new Set(
-      raw
-        .split(",")
+      parts
         .map((s) => s.trim())
         .filter(
           (s) =>
@@ -211,13 +223,14 @@ export function parsePromoConfig(raw: string | undefined): PromoConfig {
             (s.endsWith(":free") || s.includes("/promo")),
         ),
     ),
-  ].slice(0, 64);
+  ];
   return { models, badge: PROMO_BADGE };
 }
 
 export function isPromoModel(config: PromoConfig, model: string): boolean {
   try {
     if (!config || !Array.isArray(config.models)) return false;
+    if (config.models.length > 64) return false;
     const models = [...config.models];
     return (
       models.length >= 1 &&
