@@ -90,6 +90,11 @@ import {
 // - PASS 284 selective hardening (Space PASS 284 tar 855bd30a vs
 //   34ff94d, repo-native): a declared completions body over
 //   8 MiB is refused 413 before JSON parsing.
+// - PASS 287 selective hardening (Space PASS 287 tar 074a35c1 vs
+//   75aa311, repo-native): completions need a non-empty user
+//   turn before they can reserve/spend, and a missing budget
+//   settle port refuses before reserve/provider (unrecordable
+//   spend is never incurred).
 // - PASS 290 selective hardening (Space PASS 290 tar 70f2e555 vs
 //   d265dbf, repo-native): the 8 MiB cap binds the actual body
 //   stream too (chunked/no-length bodies are not read unbounded
@@ -276,6 +281,11 @@ function parseCompletionRequestInner(value: unknown): CompletionRequest | null {
     totalContent += content.length;
     if (totalContent > 1_000_000) return null;
     messages.push({ role, content });
+  }
+  // No non-empty user turn = nothing to complete: system/tool/
+  // assistant-only or blank requests never reserve or spend.
+  if (!messages.some((m) => m.role === "user" && m.content.trim().length > 0)) {
+    return null;
   }
   const model = modelValue === undefined ? null : modelValue;
   if (model !== null && !isSaneProviderId(model)) return null;
@@ -1085,6 +1095,14 @@ export async function handleCompletions(
     decisionBox.current = decision;
     return decision;
   };
+  if (!budgetReserve || !budgetSettle) {
+    // No settle port = spend could never be recorded/released:
+    // refuse before reserving or calling any provider.
+    return json(
+      { error: "budget_unavailable", fallback: ["promo", "byok"] },
+      503,
+    );
+  }
   // Settle is attempted exactly once per reservation: a failed
   // settle is never retried as $0 (that could release real spend).
   let settleAttempted = false;
