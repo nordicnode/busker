@@ -31,13 +31,24 @@ export function forkEntryPath() {
  * "0"/"false" to re-enable: only unset vars get the default.
  * Upstream honours "1"/"true" for both flags
  * (packages/cli/src/services/updater.ts, server-process.ts).
+ *
+ * OPENCODE_API_KEY is stripped: it authenticates the upstream
+ * `opencode` inference provider (Zen successor, opencode.ai/inference),
+ * which Busker does not offer and must never route or resell
+ * (full-tree egress grep 2026-12-23). A user who deliberately wants
+ * that provider sets BUSKER_ALLOW_OPENCODE_KEY=1 to keep the key.
+ * Console sign-in is likewise not offered (no credential, no Console
+ * calls; no env kill-switch upstream), and the remote tunnel stays
+ * opt-in only (`pair --remote` / config.remote, never default).
  */
 export function forkEnv(env = process.env) {
-  return {
+  const out = {
     ...env,
     OPENCODE_DISABLE_AUTOUPDATE: env.OPENCODE_DISABLE_AUTOUPDATE ?? "1",
     OPENCODE_DISABLE_MODELS_FETCH: env.OPENCODE_DISABLE_MODELS_FETCH ?? "1",
   };
+  if (env.BUSKER_ALLOW_OPENCODE_KEY !== "1") delete out.OPENCODE_API_KEY;
+  return out;
 }
 
 /**
