@@ -34,6 +34,14 @@ READMEs, and `packages/ai/test/fixtures` recordings. Imported tree:
 6,076 files, 72 MB. Re-sync: re-pin, re-prune the same paths, subtree
 pull --squash.
 
+Removed after import (2026-12-23, legal): `packages/plugins/figma/skills/`
+(NOTICE.md plus 14 skill dirs, 92 files) — third-party Figma content
+under the Figma Developer Terms, not relicensed by OpenCode's MIT
+licence, so it must not ship in the Busker artefact; and the
+"OpenCode Zen" fixtures in `packages/cli/test/auth.test.ts` — Zen is
+upstream's hosted inference, which Busker does not offer or ship.
+Re-sync must re-apply both removals.
+
 Rebrand is overlay-only (`cli/src/busker/fork.mjs`): binary name
 `busker`, fork commands (`run`, `mini`, `models`, `auth`, ...) delegate
 via `cli/src/busker/fork-entry.mjs` (preloads the Solid JSX runtime,
