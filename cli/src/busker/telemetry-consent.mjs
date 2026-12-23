@@ -225,7 +225,17 @@ const COUNT_BOUNDS = Object.freeze({
 });
 
 export function validateTelemetryPayload(payload) {
+  const { ok, failures } = validatePayloadSnapshot(payload);
+  return { ok, failures };
+}
+
+// Validate and snapshot in one pass: every field is read exactly
+// once, and the gate sends only these snapshotted values. Reading
+// the payload again after validation would let a getter (or a
+// mutating caller) swap a validated token for content, or throw.
+function validatePayloadSnapshot(payload) {
   const failures = [];
+  const values = {};
   if (!isPlainishObject(payload)) {
     return { ok: false, failures: ["payload: not an object"] };
   }
@@ -252,6 +262,7 @@ export function validateTelemetryPayload(payload) {
       continue;
     }
     const value = got.value;
+    values[key] = value;
     if (TELEMETRY_EVENT_KEYS.includes(key)) {
       if (typeof value !== "string" || !TOKEN_PATTERN.test(value)) {
         failures.push(`${key}: not a coarse token`);
@@ -265,9 +276,8 @@ export function validateTelemetryPayload(payload) {
       failures.push("success: not a boolean");
     }
   }
-  const event = safeGet(payload, "event").value;
-  if (event === undefined) failures.push("event: required");
-  return { ok: failures.length === 0, failures };
+  if (values.event === undefined) failures.push("event: required");
+  return { ok: failures.length === 0, failures, values };
 }
 
 // Gate one event: consent first, payload second. Returns a frozen
@@ -281,7 +291,7 @@ export function gateTelemetryEvent(payload, consentInput) {
       failures: Object.freeze([]), event: null,
     });
   }
-  const validation = validateTelemetryPayload(payload);
+  const validation = validatePayloadSnapshot(payload);
   if (!validation.ok) {
     return Object.freeze({
       send: false, reason: "invalid_payload", source: consent.source,
@@ -290,7 +300,7 @@ export function gateTelemetryEvent(payload, consentInput) {
   }
   const event = {};
   for (const key of TELEMETRY_KEYS) {
-    const value = payload[key];
+    const value = validation.values[key];
     if (value !== undefined) event[key] = value;
   }
   return Object.freeze({
@@ -306,10 +316,18 @@ export function gateTelemetryEvent(payload, consentInput) {
 export function createTelemetryGate({ consent, send } = {}) {
   return Object.freeze({
     emit(payload, consentOverride) {
-      const gated = gateTelemetryEvent(
-        payload,
-        consentOverride === undefined ? consent : consentOverride,
-      );
+      let gated;
+      try {
+        gated = gateTelemetryEvent(
+          payload,
+          consentOverride === undefined ? consent : consentOverride,
+        );
+      } catch {
+        return Object.freeze({
+          sent: false, reason: "invalid_payload",
+          failures: Object.freeze([]),
+        });
+      }
       if (!gated.send) {
         return Object.freeze({
           sent: false, reason: gated.reason, failures: gated.failures,
