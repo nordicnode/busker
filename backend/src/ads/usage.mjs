@@ -32,8 +32,12 @@
 // or inject revenue/creatives.
 
 import {
+  DAILY_CAP_REASON,
   DAILY_VIEWABLE_CAP,
+  ELIGIBLE_PLANS,
+  FIRST_TURNS_REASON,
   FIRST_TURNS_SUPPRESSED,
+  PLAN_REASON,
   LABEL,
   PLACEHOLDER_HOUSE_CREATIVES,
   VIEWABLE_FOCUS_MS,
@@ -167,11 +171,11 @@ export function adsUsage({
   let state, reason;
   if (paused) { state = "paused"; reason = "kill_switch"; }
   else if (enabled !== true) { state = "disabled"; reason = "ads_disabled"; }
-  else if (planName === "plus" || planName === "byok") {
-    state = "ineligible"; reason = "plan_no_ads";
+  else if (!ELIGIBLE_PLANS.has(planName ?? "")) {
+    state = "ineligible"; reason = PLAN_REASON;
   } else if (turns !== null && turns <= FIRST_TURNS_SUPPRESSED) {
-    state = "ineligible"; reason = "first_turns_suppressed";
-  } else if (capReached) { state = "capped"; reason = "daily_cap_reached"; }
+    state = "ineligible"; reason = FIRST_TURNS_REASON;
+  } else if (capReached) { state = "capped"; reason = DAILY_CAP_REASON; }
   else if (!summary.valid) { state = "unavailable"; reason = "invalid_creatives"; }
   else if (summary.servable === 0) {
     state = "placeholder"; reason = "no_approved_creative";

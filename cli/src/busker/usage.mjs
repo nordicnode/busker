@@ -136,7 +136,7 @@ function eligibilityReasons(plan, turnCount, viewableToday) {
   if (!["free", "guest"].includes(String(plan ?? "").trim().toLowerCase()))
     reasons.push("plan_not_free_or_guest");
   if (turnCount <= HOUSE_AD_FIRST_TURNS_SUPPRESSED)
-    reasons.push("first_3_turns");
+    reasons.push("first_turns_suppressed");
   if (viewableToday >= HOUSE_AD_DAILY_CAP)
     reasons.push("daily_cap_reached");
   return reasons;
