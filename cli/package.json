@@ -9,9 +9,9 @@
   "name": "@busker/cli",
   "private": true,
   "scripts": {
-    "lint": "node --check bin/busker.js && node --check src/cli.mjs && node --check src/busker/fork.mjs && node --check src/busker/fork-entry.mjs && node --check scripts/sbom.mjs && node --check scripts/cache-harness.mjs",
-    "test": "node --test test/cli.test.mjs test/sbom.test.mjs test/cache-harness.test.mjs",
-    "typecheck": "node --check bin/busker.js && node --check src/cli.mjs && node --check src/busker/fork.mjs && node --check src/busker/fork-entry.mjs && node --check scripts/sbom.mjs && node --check scripts/cache-harness.mjs"
+    "lint": "node --check bin/busker.js && node --check src/cli.mjs && node --check src/busker/fork.mjs && node --check src/busker/fork-entry.mjs && node --check scripts/sbom.mjs && node --check scripts/sbom-licences.mjs && node --check scripts/cache-harness.mjs",
+    "test": "node --test test/cli.test.mjs test/sbom.test.mjs test/sbom-licences.test.mjs test/cache-harness.test.mjs",
+    "typecheck": "node --check bin/busker.js && node --check src/cli.mjs && node --check src/busker/fork.mjs && node --check src/busker/fork-entry.mjs && node --check scripts/sbom.mjs && node --check scripts/sbom-licences.mjs && node --check scripts/cache-harness.mjs"
   },
   "type": "module",
   "version": "0.1.0"
