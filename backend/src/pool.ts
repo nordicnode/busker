@@ -16,6 +16,13 @@
 // mean a pool of exactly $0. Free/Guest then fall back to $0 promo
 // models or BYOK; they are never hard-stopped without that message.
 // All amounts are integer micro-dollars.
+// PASS 272 selective hardening (nordicnode0012@gmail.com Space
+// 52 files PASS 272 tar df2eb319 vs 426cc23, repo-native, not
+// verbatim): pool record fields snapshotted once, amounts must
+// be safe integers (never floored into validity), a pool above
+// the $1/day hard cap or present-but-junk revenue/credits/infra
+// figures read as $0, providers bounded/sane/deduped, and a
+// throwing CONFIG getter reads as $0.
 
 export const DAILY_PAID_POOL_KV_KEY = "daily-paid-pool";
 export const MAX_ROLLOVER_DAYS = 7;
@@ -46,8 +53,25 @@ export const EMPTY_POOL: DailyPaidPool = {
   providers: [],
 };
 
+// PASS 275 selective hardening (nordicnode0012@gmail.com Space 52
+// files PASS 275 tar 9c6c92d5 vs 82dcd9a; Space publishes no
+// read/download actions, so repo-native port, not verbatim):
+// micros are safe integers only (fractional/huge values overflowed
+// to an infinite pool), the sponsor gate opens only on strict
+// true (a truthy "false" string opened it), every input is
+// snapshotted once under try/catch, days are strict YYYY-MM-DD
+// round-trips, junk refunds void an entry instead of counting as
+// $0 refunded, and duplicate rollover days cannot double-count.
 function isValidMicros(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+function strictDayMs(day: unknown): number {
+  if (typeof day !== "string" || !DAY_RE.test(day)) return Number.NaN;
+  const ms = Date.parse(`${day}T00:00:00Z`);
+  if (!Number.isFinite(ms)) return Number.NaN;
+  return new Date(ms).toISOString().slice(0, 10) === day ? ms : Number.NaN;
 }
 
 export interface PoolInputs {
@@ -74,19 +98,34 @@ export interface PoolInputs {
  * is possible because yesterday's overspend is not an input.
  */
 export function computeDailyPaidPoolUsdMicros(inputs: PoolInputs): number {
-  if (!inputs.sponsorGateOpen) return 0;
-  const revenue = inputs.yesterdayRevenueUsdMicros;
-  const credits = inputs.creditsAllottedUsdMicros;
-  const infra = inputs.fixedInfraUsdMicros;
-  const rollover = inputs.rolloverUsdMicros ?? 0;
+  let gate: unknown, revenue: unknown, credits: unknown;
+  let infra: unknown, rollover: unknown, bpsRaw: unknown;
+  try {
+    gate = inputs?.sponsorGateOpen;
+    revenue = inputs?.yesterdayRevenueUsdMicros;
+    credits = inputs?.creditsAllottedUsdMicros;
+    infra = inputs?.fixedInfraUsdMicros;
+    rollover = inputs?.rolloverUsdMicros ?? 0;
+    bpsRaw = inputs?.revenueHoldbackBps;
+  } catch {
+    return 0;
+  }
+  if (gate !== true) return 0;
   if (!isValidMicros(revenue) || !isValidMicros(credits)) return 0;
   if (!isValidMicros(infra) || !isValidMicros(rollover)) return 0;
-  const bps = inputs.revenueHoldbackBps ?? DEFAULT_REVENUE_HOLDBACK_BPS;
+  const bps = bpsRaw ?? DEFAULT_REVENUE_HOLDBACK_BPS;
   // An invalid holdback fails closed to holding back everything.
   const holdback =
-    Number.isFinite(bps) && bps >= 0 && bps <= 10_000 ? bps : 10_000;
-  const spendableRevenue = Math.floor((revenue * (10_000 - holdback)) / 10_000);
-  return Math.max(0, Math.floor(spendableRevenue + credits + rollover - infra));
+    Number.isSafeInteger(bps) && (bps as number) >= 0 && (bps as number) <= 10_000
+      ? (bps as number)
+      : 10_000;
+  // BigInt: revenue * 10_000 overflows float precision long before
+  // the safe-integer bound, and an imprecise pool can overspend.
+  const spendable =
+    (BigInt(revenue) * BigInt(10_000 - holdback)) / 10_000n;
+  const pool = spendable + BigInt(credits) + BigInt(rollover) - BigInt(infra);
+  if (pool <= 0n) return 0;
+  return pool > BigInt(Number.MAX_SAFE_INTEGER) ? 0 : Number(pool);
 }
 
 export interface RevenueEntry {
@@ -104,7 +143,6 @@ export interface RevenueEntry {
 }
 
 const DAY_MS = 86_400_000;
-const dayMs = (day: string): number => Date.parse(`${day}T00:00:00Z`);
 
 /**
  * Revenue recognised on `day`: each payment is spread evenly across the
@@ -117,23 +155,48 @@ export function recognisedRevenueUsdMicros(
   entries: readonly RevenueEntry[],
   day: string,
 ): number {
-  const target = dayMs(day);
-  if (!Number.isFinite(target)) return 0;
+  const target = strictDayMs(day);
+  if (!Number.isFinite(target) || !Array.isArray(entries)) return 0;
+  if (entries.length > 100_000) return 0;
   let total = 0;
   for (const e of entries) {
-    const received = dayMs(e.receivedDay);
-    if (!Number.isFinite(received) || !isValidMicros(e.amountUsdMicros)) continue;
-    const refunded = isValidMicros(e.refundedUsdMicros) ? e.refundedUsdMicros : 0;
-    const net = Math.max(0, e.amountUsdMicros - refunded);
+    let amount: unknown, refundedRaw: unknown, receivedDay: unknown;
+    let periodStart: unknown, periodEnd: unknown;
+    try {
+      amount = e?.amountUsdMicros;
+      refundedRaw = e?.refundedUsdMicros;
+      receivedDay = e?.receivedDay;
+      periodStart = e?.periodStartDay;
+      periodEnd = e?.periodEndDay;
+    } catch {
+      continue;
+    }
+    const received = strictDayMs(receivedDay);
+    if (!Number.isFinite(received) || !isValidMicros(amount)) continue;
+    // A junk refund figure voids the entry: treating it as $0
+    // refunded would recognise money that may have been clawed back.
+    if (refundedRaw !== undefined && !isValidMicros(refundedRaw)) continue;
+    const refunded = refundedRaw === undefined ? 0 : refundedRaw;
+    const net = Math.max(0, amount - refunded);
     if (net === 0) continue;
-    const start = e.periodStartDay ? dayMs(e.periodStartDay) : received;
-    const end = e.periodEndDay ? dayMs(e.periodEndDay) : start;
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
+    if (
+      (periodStart !== undefined && periodStart !== null &&
+        !Number.isFinite(strictDayMs(periodStart))) ||
+      (periodEnd !== undefined && periodEnd !== null &&
+        !Number.isFinite(strictDayMs(periodEnd)))
+    ) {
+      continue;
+    }
+    const start = periodStart ? strictDayMs(periodStart) : received;
+    const end = periodEnd ? strictDayMs(periodEnd) : start;
+    if (end < start) continue;
     const days = Math.round((end - start) / DAY_MS) + 1;
+    if (days > 3660) continue;
     // Nothing is spendable before the money is in hand; period days that
     // passed before receipt are forfeited, never back-filled.
     if (target < Math.max(start, received) || target > end) continue;
     total += net / days;
+    if (!Number.isFinite(total) || total > Number.MAX_SAFE_INTEGER) return 0;
   }
   return Math.floor(total);
 }
@@ -153,20 +216,31 @@ export function rolloverUsdMicros(
   entries: readonly RolloverEntry[],
   today: string,
 ): number {
-  const todayMs = Date.parse(`${today}T00:00:00Z`);
-  if (!Number.isFinite(todayMs)) return 0;
-  let total = 0;
+  const todayMs = strictDayMs(today);
+  if (!Number.isFinite(todayMs) || !Array.isArray(entries)) return 0;
+  if (entries.length > 100_000) return 0;
+  // One allotment per day: duplicates take the max, never the sum,
+  // so a repeated record cannot double-count unused pool.
+  const byDay = new Map<string, number>();
   for (const entry of entries) {
-    const dayMs = Date.parse(`${entry.day}T00:00:00Z`);
-    if (!Number.isFinite(dayMs) || !isValidMicros(entry.unusedUsdMicros)) {
+    let day: unknown, unused: unknown;
+    try {
+      day = entry?.day;
+      unused = entry?.unusedUsdMicros;
+    } catch {
       continue;
     }
+    const dayMs = strictDayMs(day);
+    if (!Number.isFinite(dayMs) || !isValidMicros(unused)) continue;
     const ageDays = (todayMs - dayMs) / 86_400_000;
     if (ageDays >= 1 && ageDays <= MAX_ROLLOVER_DAYS) {
-      total += entry.unusedUsdMicros;
+      const key = day as string;
+      byDay.set(key, Math.max(byDay.get(key) ?? 0, unused));
     }
   }
-  return Math.floor(total);
+  let total = 0n;
+  for (const v of byDay.values()) total += BigInt(v);
+  return total > BigInt(Number.MAX_SAFE_INTEGER) ? 0 : Number(total);
 }
 
 /**
@@ -179,30 +253,66 @@ export function rolloverUsdMicros(
  * Anything missing, garbled, or for a different day than `today` fails
  * closed to a $0 pool: a stale record must never fund today's spend.
  */
+const SANE_PROVIDER = /^[A-Za-z0-9][A-Za-z0-9._\-/:]*$/;
+function isSafeMicros(v: unknown, max: number): v is number {
+  return Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= max;
+}
+
 export function parseDailyPaidPool(
   value: unknown,
   today: string,
 ): DailyPaidPool {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  try {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return EMPTY_POOL;
+    }
+    const raw = value as Record<string, unknown>;
+    const day = raw.day;
+    const pool = raw.daily_paid_pool_usd_micros;
+    const yesterday = raw.yesterday_revenue_usd_micros;
+    const credits = raw.credits_allotted_usd_micros;
+    const infra = raw.fixedInfra_usd_micros;
+    const providersRaw = raw.providers;
+    if (!Number.isFinite(strictDayMs(today))) return EMPTY_POOL;
+    if (day !== today) return EMPTY_POOL;
+    if (!isSafeMicros(pool, 1_000_000)) return EMPTY_POOL;
+    for (const v of [yesterday, credits, infra]) {
+      if (v !== undefined && v !== null && !isSafeMicros(v, 1_000_000_000)) {
+        return EMPTY_POOL;
+      }
+    }
+    let providers: string[] = [];
+    if (providersRaw !== undefined && providersRaw !== null) {
+      if (!Array.isArray(providersRaw) || providersRaw.length > 64) {
+        return EMPTY_POOL;
+      }
+      const snapshot = [...providersRaw];
+      if (snapshot.length > 64) return EMPTY_POOL;
+      providers = [
+        ...new Set(
+          snapshot.filter(
+            (p): p is string =>
+              typeof p === "string" &&
+              p.length >= 1 &&
+              p.length <= 128 &&
+              SANE_PROVIDER.test(p),
+          ),
+        ),
+      ];
+    }
+    const optional = (v: unknown): number | null =>
+      isSafeMicros(v, 1_000_000_000) ? v : null;
+    return {
+      day: today,
+      poolUsdMicros: pool,
+      yesterdayRevenueUsdMicros: optional(yesterday),
+      creditsAllottedUsdMicros: optional(credits),
+      fixedInfraUsdMicros: optional(infra),
+      providers,
+    };
+  } catch {
     return EMPTY_POOL;
   }
-  const raw = value as Record<string, unknown>;
-  if (raw.day !== today) return EMPTY_POOL;
-  if (!isValidMicros(raw.daily_paid_pool_usd_micros)) return EMPTY_POOL;
-  const optional = (v: unknown): number | null =>
-    isValidMicros(v) ? Math.floor(v) : null;
-  return {
-    day: today,
-    poolUsdMicros: Math.floor(raw.daily_paid_pool_usd_micros),
-    yesterdayRevenueUsdMicros: optional(raw.yesterday_revenue_usd_micros),
-    creditsAllottedUsdMicros: optional(raw.credits_allotted_usd_micros),
-    fixedInfraUsdMicros: optional(raw.fixed_infra_usd_micros),
-    providers: Array.isArray(raw.providers)
-      ? raw.providers.filter(
-          (p): p is string => typeof p === "string" && p.length > 0,
-        )
-      : [],
-  };
 }
 
 /** Read today's pool from KV. Absent key or read error -> $0. Never throws. */
@@ -212,7 +322,10 @@ export async function loadDailyPaidPool(
 ): Promise<DailyPaidPool> {
   let stored: unknown;
   try {
-    stored = await env.CONFIG.get(DAILY_PAID_POOL_KV_KEY, {
+    const config = env.CONFIG;
+    const get = config?.get;
+    if (typeof get !== "function") return EMPTY_POOL;
+    stored = await (get as (key: string, options: { type: "json"; cacheTtl: number }) => Promise<unknown>).call(config, DAILY_PAID_POOL_KV_KEY, {
       type: "json",
       cacheTtl: 30,
     });
@@ -232,6 +345,6 @@ export function perUserShareUsdMicros(
   activeFreeUsers: number,
 ): number {
   if (!isValidMicros(poolUsdMicros) || poolUsdMicros === 0) return 0;
-  if (!Number.isFinite(activeFreeUsers) || activeFreeUsers <= 0) return 0;
+  if (!Number.isSafeInteger(activeFreeUsers) || activeFreeUsers <= 0) return 0;
   return Math.floor(poolUsdMicros / activeFreeUsers);
 }
