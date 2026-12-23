@@ -28,6 +28,8 @@ import {
   handlePlusSignup,
   type EntitlementDeps,
 } from "./entitlement.ts";
+import { createD1ActiveFreeCounter } from "./active-free.ts";
+import { loadRuntimeConfig, waitlistView } from "./runtime-config.ts";
 
 // House ads stay disabled until HAL flips this on approved
 // destinations/approver (Mikey's call). Placeholder creatives are
@@ -60,6 +62,13 @@ export { GuestQuota } from "./guest-quota.ts";
 // pool-first, spend_authorized false), alerts adapters
 // (src/alerts.ts, pure/unwired, sink injected) and ledger events
 // (src/ledger.ts, audit-only) landed inert/fail-closed.
+// Prepaid/active/config (src/prepaid.ts, src/active-free.ts,
+// src/runtime-config.ts, migration 0009): prepaid manual-only
+// caps ($1/day, $10/mo, auto-recharge unstoreable, frozen on
+// auto/bad rows; no writer/spend wired), server-counted active
+// Free denominator for /v1/usage share, KV pool/ads flags
+// fail-closed (absent/garbled = off) gating paid Free/Guest and
+// house ads, /v1/config waitlist descriptor collecting nothing.
 // DATA lane modules landed, not yet traffic-wired: abuse rate
 // limits (src/abuse/, HAL-SET env, params_unset denies all; needs
 // DO serialisation before gating), telemetry rollup/retention
@@ -95,10 +104,12 @@ function entitlementDeps(env: Env): EntitlementDeps {
   };
 }
 
-function routeDeps(env: Env): RouteDeps {
+async function routeDeps(env: Env): Promise<RouteDeps> {
   const stub = env.GLOBAL_BUDGET.get(
     env.GLOBAL_BUDGET.idFromName("global"),
   ) as unknown as BudgetPort;
+  const runtime = await loadRuntimeConfig(env);
+  const activeFree = createD1ActiveFreeCounter(env.DB);
   return {
     loadKillSwitch: () => loadKillSwitchConfig(env),
     loadPool: () => loadDailyPaidPool(env),
@@ -109,6 +120,10 @@ function routeDeps(env: Env): RouteDeps {
     provider: providerFromEnv(env),
     promo: parsePromoConfig(env.PROMO_MODELS),
     routePins: routePins,
+    // KV pool flag, fail closed: absent/garbled KV = pool off.
+    poolEnabled: runtime.valid && runtime.poolEnabled,
+    loadActiveFreeUsers: () =>
+      activeFree.countActiveFreeUsers(new Date().toISOString().slice(0, 10)),
   };
 }
 
@@ -120,23 +135,51 @@ export default {
     }
     if (request.method === "GET" && url.pathname === "/v1/config") {
       // Live switch + today's revenue-pegged pool from KV (plan 9.5,
-      // ADR-0007). Radical transparency: the pool and yesterday's
-      // revenue are public figures, shown in /usage and Open Books.
-      // Missing/garbled/stale pool record reads as $0, never invented.
-      const [killSwitch, pool] = await Promise.all([
+      // ADR-0007). Deliberately not CONFIG-paused: clients must be
+      // able to read paused:true. Public aggregate only, strict
+      // no-query, disabled-route patterns never exposed. Reported
+      // pool is capped at the runtime daily cap; the raw snapshot
+      // is separate. Garbled config: pool $0, caps_valid false,
+      // signups/pool/ads off, never clamped.
+      if (url.search !== "") {
+        return json({ error: "invalid_request", detail: "no query" }, 400);
+      }
+      const [killSwitch, pool, runtime] = await Promise.all([
         loadKillSwitchConfig(env),
         loadDailyPaidPool(env),
+        loadRuntimeConfig(env),
       ]);
-      return json({
-        stub: true,
-        min_cli_version: env.MIN_CLI_VERSION,
-        signups_enabled: killSwitch.signupsEnabled,
-        service_paused: killSwitch.paused,
-        daily_paid_pool_usd_micros: pool.poolUsdMicros,
-        yesterday_revenue_usd_micros: pool.yesterdayRevenueUsdMicros,
-        paid_providers: pool.providers,
-        models: [],
-      });
+      const paused = killSwitch.paused || !runtime.valid || runtime.paused;
+      const waitlist = waitlistView({ ...runtime, paused });
+      return new Response(
+        JSON.stringify({
+          stub: true,
+          min_cli_version: env.MIN_CLI_VERSION,
+          signups_enabled: killSwitch.signupsEnabled,
+          signups_available: waitlist.signups_available,
+          signup_disabled: !waitlist.signups_available,
+          service_paused: paused,
+          pool_enabled: runtime.valid && runtime.poolEnabled,
+          ads_enabled:
+            HOUSE_ADS_ENABLED && runtime.valid && runtime.adsEnabled,
+          caps_valid: runtime.valid,
+          daily_paid_pool_usd_micros: runtime.valid
+            ? Math.min(pool.poolUsdMicros, runtime.dailyCapUsdMicros)
+            : 0,
+          snapshot_pool_usd_micros: pool.poolUsdMicros,
+          yesterday_revenue_usd_micros: pool.yesterdayRevenueUsdMicros,
+          paid_providers: pool.providers,
+          completions_disabled: paused,
+          waitlist,
+          models: [],
+        }),
+        {
+          headers: {
+            "content-type": "application/json",
+            "cache-control": "no-store",
+          },
+        },
+      );
     }
     if (request.method === "POST" && url.pathname === "/v1/auth/device/start") {
       return handleDeviceStart(request, authDeps(env));
@@ -157,10 +200,10 @@ export default {
       return handlePlusSignup(request, entitlementDeps(env));
     }
     if (request.method === "POST" && url.pathname === "/v1/agent/completions") {
-      return handleCompletions(request, routeDeps(env));
+      return handleCompletions(request, await routeDeps(env));
     }
     if (request.method === "GET" && url.pathname === "/v1/usage") {
-      return handleUsage(request, routeDeps(env));
+      return handleUsage(request, await routeDeps(env));
     }
     if (
       request.method === "GET" &&
@@ -182,9 +225,12 @@ export default {
       // overrides. No session/counter context yet, so plan/turn/cap
       // come from query only and can never enable ads or inject
       // creatives. Ad is a separate JSON field, outside model output.
-      const killSwitch = await loadKillSwitchConfig(env);
+      const [killSwitch, runtime] = await Promise.all([
+        loadKillSwitchConfig(env),
+        loadRuntimeConfig(env),
+      ]);
       const handler = createAdsNextHandler({
-        enabled: HOUSE_ADS_ENABLED,
+        enabled: HOUSE_ADS_ENABLED && runtime.valid && runtime.adsEnabled,
         killSwitch: killSwitch.paused,
       });
       const result = handler({
@@ -220,7 +266,8 @@ export default {
           { status: 200, headers },
         );
       }
-      if (!HOUSE_ADS_ENABLED) {
+      const runtime = await loadRuntimeConfig(env);
+      if (!(HOUSE_ADS_ENABLED && runtime.valid && runtime.adsEnabled)) {
         return new Response(
           JSON.stringify({ counted: false, errors: ["ads_disabled"] }),
           { status: 200, headers },
