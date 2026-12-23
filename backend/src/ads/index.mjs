@@ -15,3 +15,4 @@ export * from "./perf.mjs";
 export * from "./kill-switch.mjs";
 export * from "./usage.mjs";
 export * from "./ledger.mjs";
+export * from "./unlock.mjs";
