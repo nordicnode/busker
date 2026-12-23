@@ -1,0 +1,89 @@
+// Busker CLI — B-002 first runnable slice.
+//
+// Honest scope: this is NOT yet the OpenCode fork. It is the smallest
+// runnable BYOK-first shell (`busker --version`, `doctor`, `godot`) so
+// the launch wedge exists as code, not docs, while the fork import is
+// done properly. See cli/README.md for the exact next fork step.
+//
+// BYOK rules (plan B-033, legal allowlist 2026-12-23): direct
+// CLI-to-provider only, no pooling, key never printed/logged/sent to
+// Busker. Launch allowlist: OpenAI paid, Google paid, OpenRouter
+// pinned. Anthropic/DeepSeek/Fireworks/unpaid routes excluded at
+// launch pending terms.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export const VERSION = "0.1.0";
+
+export const BYOK_PROVIDERS = [
+  { id: "openai", env: "OPENAI_API_KEY", label: "OpenAI (paid)" },
+  { id: "google", env: "GOOGLE_API_KEY", label: "Google (paid)" },
+  { id: "openrouter", env: "OPENROUTER_API_KEY", label: "OpenRouter (pinned routes)" },
+];
+
+export function byokStatus(env = process.env) {
+  return BYOK_PROVIDERS.map((p) => ({
+    ...p,
+    // Presence only. The key value is never returned, printed or logged.
+    configured: typeof env[p.env] === "string" && env[p.env].length > 0,
+  }));
+}
+
+export function detectGodotProject(cwd = process.cwd()) {
+  const projectFile = join(cwd, "project.godot");
+  if (!existsSync(projectFile)) return { isGodot: false };
+  let name = null;
+  try {
+    const text = readFileSync(projectFile, "utf8");
+    const match = text.match(/config\/name="([^"]+)"/);
+    if (match) name = match[1];
+  } catch {
+    // Unreadable project file still counts as a Godot project.
+  }
+  return { isGodot: true, name };
+}
+
+export function run(argv, { env = process.env, cwd = process.cwd(), out = console.log } = {}) {
+  const [cmd, ...rest] = argv;
+  if (cmd === "--version" || cmd === "-v" || cmd === "version") {
+    out(`busker ${VERSION}`);
+    return 0;
+  }
+  if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
+    out(
+      [
+        `busker ${VERSION} — free coding agent terminal (BYOK-first slice)`,
+        "",
+        "Usage:",
+        "  busker --version   print version",
+        "  busker doctor      BYOK key presence (names only) + Godot detection",
+        "  busker godot       Godot launch-wedge pack status for this directory",
+        "",
+        "BYOK: your key, direct CLI-to-provider, never pooled, never sent",
+        "to Busker, no cap from us. Sponsors never see your code.",
+      ].join("\n"),
+    );
+    return 0;
+  }
+  if (cmd === "doctor") {
+    out("BYOK providers (launch allowlist; presence only, keys never shown):");
+    for (const p of byokStatus(env)) {
+      out(`  ${p.configured ? "configured" : "not set   "}  ${p.label}  (${p.env})`);
+    }
+    const godot = detectGodotProject(cwd);
+    out(godot.isGodot ? `Godot project: yes${godot.name ? ` (${godot.name})` : ""}` : "Godot project: no (no project.godot here)");
+    if (!byokStatus(env).some((p) => p.configured)) {
+      out("No BYOK key set. Set one of the env vars above to use your own provider key.");
+    }
+    return 0;
+  }
+  if (cmd === "godot") {
+    const godot = detectGodotProject(cwd);
+    out(godot.isGodot ? `Godot project detected${godot.name ? `: ${godot.name}` : ""}` : "No project.godot in this directory.");
+    out("Godot pack (B-035 launch wedge): cli/godot/pack.md — GDScript guidance + headless test awareness.");
+    out("Headless check: godot --headless --path . --quit (run by you; Busker never uploads your project).");
+    return 0;
+  }
+  out(`Unknown command: ${[cmd, ...rest].join(" ")}. Try: busker --help`);
+  return 1;
+}
