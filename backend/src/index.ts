@@ -41,6 +41,11 @@ export { GlobalBudget } from "./budget/global-budget.ts";
 // enforcing the runtime kill-switch + daily paid pool reserve/settle
 // (src/routes.ts). No provider route yet, so admitted paid/promo
 // requests settle at $0 with provider_not_configured.
+// DATA lane modules landed, not yet traffic-wired: abuse rate
+// limits (src/abuse/, HAL-SET env, params_unset denies all; needs
+// DO serialisation before gating), telemetry rollup/retention
+// (src/telemetry-rollup.ts, migration 0006), Open Books record +
+// static generator (src/open-books*.ts, plan-only, no hosting).
 // Do not expose to external users.
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
