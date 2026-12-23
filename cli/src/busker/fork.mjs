@@ -18,11 +18,22 @@ export function forkInstalled() {
   return existsSync(join(upstreamCliDir(), "src", "index.ts"));
 }
 
-/** Delegate to the fork: bun packages/cli/src/index.ts <args> */
-export function runFork(argv, { spawn = spawnSync } = {}) {
+export function forkEntryPath() {
+  const here = dirname(fileURLToPath(import.meta.url)); // cli/src/busker
+  return join(here, "fork-entry.mjs");
+}
+
+/**
+ * Delegate to the fork via the overlay entry wrapper, preserving the
+ * caller's cwd: the fork resolves the session location and project
+ * config (opencode.json providers) from process.cwd(), so delegating
+ * with cwd=upstream made it operate on the upstream tree and ignore
+ * the user's project. See fork-entry.mjs for the JSX preload reason.
+ */
+export function runFork(argv, { spawn = spawnSync, cwd = process.cwd() } = {}) {
   if (!forkInstalled()) return null;
-  const result = spawn("bun", ["src/index.ts", ...argv], {
-    cwd: upstreamCliDir(),
+  const result = spawn("bun", [forkEntryPath(), ...argv], {
+    cwd,
     stdio: "inherit",
     env: process.env,
   });

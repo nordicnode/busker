@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { VERSION, byokStatus, detectGodotProject, run } from "../src/cli.mjs";
-import { byokConfig, forkInstalled } from "../src/busker/fork.mjs";
+import { byokConfig, forkEntryPath, forkInstalled, runFork } from "../src/busker/fork.mjs";
 
 function capture(argv, opts = {}) {
   const lines = [];
@@ -59,4 +59,21 @@ test("fork commands delegate to the OpenCode fork", () => {
   });
   assert.equal(code, 0);
   assert.deepEqual(seen, ["run", "edit hello.txt"]);
+});
+
+test("runFork preserves caller cwd and enters via the overlay wrapper", () => {
+  // Regression: delegating with cwd=upstream made the fork resolve the
+  // session location/project config from the upstream tree, ignoring
+  // the user's opencode.json (mock provider never reached). Entering
+  // upstream index.ts directly from a project cwd dies on the Solid
+  // JSX runtime, hence fork-entry.mjs preloads it.
+  let seen = null;
+  const code = runFork(["run", "--standalone", "hi"], {
+    cwd: "/tmp/some-project",
+    spawn: (cmd, args, opts) => { seen = { cmd, args, opts }; return { status: 0 }; },
+  });
+  assert.equal(code, 0);
+  assert.equal(seen.cmd, "bun");
+  assert.deepEqual(seen.args, [forkEntryPath(), "run", "--standalone", "hi"]);
+  assert.equal(seen.opts.cwd, "/tmp/some-project");
 });

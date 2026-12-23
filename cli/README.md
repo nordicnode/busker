@@ -36,22 +36,47 @@ pull --squash.
 
 Rebrand is overlay-only (`cli/src/busker/fork.mjs`): binary name
 `busker`, fork commands (`run`, `mini`, `models`, `auth`, ...) delegate
-to `bun cli/upstream/packages/cli/src/index.ts`, BYOK provider config
-(env-var key references only, Anthropic + DeepSeek direct included,
-legal re-check pending). No prompt mutation (docs/CACHING.md).
+via `cli/src/busker/fork-entry.mjs` (preloads the Solid JSX runtime,
+then imports upstream `packages/cli/src/index.ts`), BYOK provider
+config (env-var key references only, Anthropic + DeepSeek direct
+included, legal re-check pending). No prompt mutation
+(docs/CACHING.md). Delegation preserves the caller's cwd: the fork
+resolves the session location and project `opencode.json` from
+`process.cwd()`.
 
 Verified 2026-12-23: `bun install --filter @opencode/cli` in
 `cli/upstream` (665 packages, Bun 1.4.4), fork
 `bun src/index.ts --version` -> `opencode vlocal`,
 `busker --version` -> `busker 0.1.0 (opencode fork 1b18877)`.
 
-**Edit-a-file blocker (exact):** `busker run --standalone --auto
---model mock/mock-1 "Say hello" <dir>` against a local mock
-OpenAI-compatible provider hangs >90 s after server DB bootstrap
-(80 migrations, 53 ms) with no provider request reaching the mock.
-Agent edit end-to-end is therefore NOT yet proven; next step is
-diagnosing the client/server handshake after bootstrap (models
-catalog fetch is the prime suspect) before any edit claim.
+**Edit-a-file proven 2026-12-23** against a local mock
+OpenAI-compatible provider (`mock/mock-1` in the project
+`opencode.json`, package `@opencode/ai/providers/openai-compatible`,
+baseURL `http://127.0.0.1:18765/v1`; mock answers the first chat
+request with an `execute` tool call running
+`tools.edit({path:"hello.txt",oldString:"hello",newString:"hello busker"})`,
+then final text after the tool result):
+
+```
+$ timeout 60 busker run --standalone --auto --model mock/mock-1 \
+    "Edit hello.txt: change hello to hello busker"
+> build · mock-1
+⚙ execute {"code":"return await tools.edit(...)"}
+> build · mock-1
+Edited hello.txt.        # exit 0, ~11-14 s
+$ diff hello.txt.before hello.txt
+-hello
++hello busker
+```
+
+Root cause of the earlier hang/no-provider-request: delegation ran
+the fork with cwd=`cli/upstream/packages/cli`, so the session
+location was the upstream tree and the project's `opencode.json`
+(mock provider) was ignored. Running upstream `index.ts` directly
+from a project cwd instead died on `react/jsx-dev-runtime` (Solid
+JSX preload only wired via upstream bunfig/tsconfig), including in
+the standalone server child, which respawns `process.argv[1]` —
+hence the overlay entry wrapper, which the child respawns too.
 
 Launch order (ADR-0007): BYOK direct-to-provider and $0 promo-model
 routing first (visible logging/training badge + opt-in for any model
