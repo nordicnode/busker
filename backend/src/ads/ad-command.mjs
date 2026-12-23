@@ -13,7 +13,7 @@
 // performs no network I/O and launches nothing by default; the host
 // supplies the real platform opener on landing.
 
-import { normalizeCreative, validateCreative } from "./house.mjs";
+import { LABEL, normalizeCreative, validateCreative } from "./house.mjs";
 
 export const AD_COMMAND = "/ad";
 
@@ -146,7 +146,7 @@ export function runAdCommand(argv = [], {
   command.remember(stored);
   const result = command.invoke(AD_COMMAND, { now });
   if (result.opened)
-    stdout(`Opening [Ad] ${result.advertiser}: ${result.destinationUrl}\n`);
+    stdout(`Opening ${LABEL} ${result.advertiser}: ${result.destinationUrl}\n`);
   else
     stdout(`No ad to open (${result.reasons.join(", ")})\n`);
   return 0;
