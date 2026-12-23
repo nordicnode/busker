@@ -32,10 +32,13 @@ class TestProjectShape(unittest.TestCase):
                     continue
                 found.append(os.path.relpath(
                     os.path.join(dirpath, name), ROOT))
+        # save_system.gd + its test are the repo's own save system,
+        # kept alongside the consolidated template (PR #67).
         self.assertEqual(sorted(found), [
             ".gitignore", "README.md", "game.gd", "main.tscn",
-            "player.gd", "project.godot",
+            "player.gd", "project.godot", "save_system.gd",
             "tests/engine_test.gd", "tests/test_sample_save.py",
+            "tests/test_save_system.gd",
         ])
         # Fixture traps explicitly absent.
         for trap in ("secret.gd", ".env", "ignored.gd", "Player.cs",
