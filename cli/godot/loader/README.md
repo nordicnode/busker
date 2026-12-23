@@ -6,8 +6,8 @@ Licence ⟨LICENCE-DECISION: OPEN⟩ / holder ⟨HOLDER: UNNAMED⟩ /
 D1 ⟨D1-DECISION: OPEN⟩ — no `LICENSE` file, no licence assumption.
 
 Minimal read-only loader for the consolidated delivery
-(`busker-consolidated-v5.tar.gz`, 578,790 B, SHA-256
-`9ae6edb502edb82f2aba2dab5f82dac2a60513170aaa449f57f6566e98a0254e`).
+(`busker-consolidated-v6.tar.gz`, 625,347 B, SHA-256
+`d396ac050eb9d1da086bb64bff89815d410aff68a11484b1aa31ed31b3bd9daa`).
 Python 3 standard library only; writes nothing, downloads nothing,
 installs nothing.
 
@@ -47,14 +47,14 @@ installs nothing.
 
 ```sh
 # from an extracted consolidated tree
-python3 loader.py --root /path/to/busker-consolidated-v5 list
-python3 loader.py --root /path/to/busker-consolidated-v5 show sample-save
-python3 loader.py --root /path/to/busker-consolidated-v5 verify --strict
-python3 loader.py --root /path/to/busker-consolidated-v5 check --strict
-python3 loader.py --root /path/to/busker-consolidated-v5 check --json
-python3 loader.py --root /path/to/busker-consolidated-v5 \
+python3 loader.py --root /path/to/busker-consolidated-v6 list
+python3 loader.py --root /path/to/busker-consolidated-v6 show sample-save
+python3 loader.py --root /path/to/busker-consolidated-v6 verify --strict
+python3 loader.py --root /path/to/busker-consolidated-v6 check --strict
+python3 loader.py --root /path/to/busker-consolidated-v6 check --json
+python3 loader.py --root /path/to/busker-consolidated-v6 \
     run --static --dry-run sample-save sample-rhythm
-python3 loader.py --root /path/to/busker-consolidated-v5 \
+python3 loader.py --root /path/to/busker-consolidated-v6 \
     run --static --godot /path/to/godot sample-save
 
 # dev layout (this workspace): manifest SKIP, discovery/cross-check live
@@ -77,8 +77,8 @@ dependence on the tarball. Real-tree verification (extract, `check
 
 ## Blockers / non-goals
 
-Engine proof for all 54 templates: Godot 4.7.2 headless run of the
-consolidated v5 payload passed 54/54 (landed PR #67); local SKIP
+Engine proof for all 59 templates: Godot 4.7.2 headless run of the
+consolidated v6 payload passed 59/59; local SKIP
 exit 3 when no engine is present, never fake-PASS. Licence/D1/provider/
 clearance C-37b UNKNOWN/owners/publish unchanged; draft PR only,
 HAL merges. Not an installer: no copy/install/uninstall, no PATH or
