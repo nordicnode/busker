@@ -18,6 +18,14 @@ workers_dev = true
 SIGNUPS_ENABLED = "false"
 MODEL_ROUTES_DISABLED = ""
 MIN_CLI_VERSION = "0.0.0"
+# Nightly pool fixed infra/day (micro-dollars). 333334 = $10/month cap
+# spread daily, the conservative ceiling until real infra is billed.
+# Missing/invalid fails the pool closed to $0. No paid providers yet.
+FIXED_INFRA_USD_MICROS_PER_DAY = "333334"
+PAID_PROVIDERS = ""
+
+[triggers]
+crons = ["5 0 * * *"]
 
 [[d1_databases]]
 binding = "DB"
@@ -60,6 +68,14 @@ name = "busker-backend-dev"
 SIGNUPS_ENABLED = "false"
 MODEL_ROUTES_DISABLED = ""
 MIN_CLI_VERSION = "0.0.0"
+# Nightly pool fixed infra/day (micro-dollars). 333334 = $10/month cap
+# spread daily, the conservative ceiling until real infra is billed.
+# Missing/invalid fails the pool closed to $0. No paid providers yet.
+FIXED_INFRA_USD_MICROS_PER_DAY = "333334"
+PAID_PROVIDERS = ""
+
+[env.dev.triggers]
+crons = ["5 0 * * *"]
 
 [[env.dev.d1_databases]]
 binding = "DB"
@@ -95,6 +111,14 @@ workers_dev = false
 SIGNUPS_ENABLED = "false"
 MODEL_ROUTES_DISABLED = ""
 MIN_CLI_VERSION = "0.0.0"
+# Nightly pool fixed infra/day (micro-dollars). 333334 = $10/month cap
+# spread daily, the conservative ceiling until real infra is billed.
+# Missing/invalid fails the pool closed to $0. No paid providers yet.
+FIXED_INFRA_USD_MICROS_PER_DAY = "333334"
+PAID_PROVIDERS = ""
+
+[env.prod.triggers]
+crons = ["5 0 * * *"]
 
 [[env.prod.d1_databases]]
 binding = "DB"
