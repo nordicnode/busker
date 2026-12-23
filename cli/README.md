@@ -483,3 +483,17 @@ list), `pool-reserve-validator.mjs` (integer micro-USD ledger,
 balance never negative, garbled rows fail closed; 100-3-10=87).
 Tests: `cli/test/legal-validators.test.mjs` (4 tests). Policy
 enforcement only, not legal clearance; ship stays NO-GO.
+
+Claims/telemetry/licence-allowlist (nordicnode008@gmail.com
+2026-12-23 reports; exact pastes never arrived — file send
+cancelled recipient-storage-full — so repo-native, semantics per
+report): `claims-register-validator.mjs` (used claim must be
+registered, approved, evidenced, unexpired; banned/unregistered/
+expired/pending fail closed), `telemetry-absence-scanner.mjs`
+(broader vendor/beacon/collect scan of own CLI code, real tree
+ok 0, plus `validateAdPayload` default-deny: coarse tags only,
+code/prompt/path/repo/identity fields rejected), and
+`licence-validator.mjs --allowlist` (shipped licence expressions
+must be solely allowlisted permissive SPDX ids; UNKNOWN/GPL/NC/
+LGPL/CC-BY/custom fail; opt-in, not CI-gated, current SBOM does
+not pass it). Tests: `cli/test/legal-claims-telemetry.test.mjs`.
