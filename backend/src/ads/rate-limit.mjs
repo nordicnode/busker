@@ -275,6 +275,12 @@ export function createAdsRateLimiter({
 export const isAdsRateLimiter = (v) =>
   !!v && typeof v === "object" && BRAND.has(v);
 
+// Shared with distributed-limiter.mjs so the D1 bound resolves the
+// exact same limits, bucket-key shape, and digest as memory.
+export const resolveRateLimits = resolveLimits;
+export const isRateLimitBucketKey = isBucketKey;
+export const rateLimitBucketDigest = digest;
+
 // Process-wide named limiter: independently wired routes asking for
 // the same name share one bound instead of each minting their own.
 // Reconfiguring an existing name throws (wiring bug, fail loud).
