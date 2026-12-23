@@ -15,6 +15,12 @@
 // PASS 260: fields are read exactly once into locals (a getter
 // that changes its answer cannot validate one value and ship
 // another); waitlistView requires strict booleans.
+// PASS 269 selective hardening (nordicnode0012@gmail.com Space 52
+// files PASS 269 tar 7573cf8e vs d344f43, repo-native, not
+// verbatim): route-list entries are snapshotted once before the
+// size bound (entry getters cannot flip after sizing), and a KV
+// read returning undefined is garbled/closed, agreeing with
+// kill-switch.ts instead of falling back to bootstrap.
 //
 // code): exactly BETA_CONFIG_SEED below, daily_paid_pool absent
 // ($0), sponsors off, enabling vars unset.
@@ -113,8 +119,13 @@ function parseRuntimeConfigInner(value: unknown): RuntimeConfig {
   const poolFlag = raw.pool_enabled;
   const adsFlag = raw.ads_enabled;
   const capValue = raw.global_daily_cap_micro_usd;
-  const disabledValue = raw.disabled_routes;
-  const legacyRoutesValue = raw.model_routes_disabled;
+  const disabledRaw = raw.disabled_routes;
+  const legacyRaw = raw.model_routes_disabled;
+  // Snapshot entries once: sizing and validation see the same list.
+  const disabledValue = Array.isArray(disabledRaw)
+    ? [...disabledRaw] : disabledRaw;
+  const legacyRoutesValue = Array.isArray(legacyRaw)
+    ? [...legacyRaw] : legacyRaw;
   // Size bound from the snapshot, never re-reading the source.
   let bytes: number;
   try {
@@ -197,6 +208,8 @@ export async function loadRuntimeConfig(env: {
     return FAIL_CLOSED;
   }
   if (stored === null) return BOOTSTRAP_RUNTIME_CONFIG;
+  // KV absent is null; undefined is a garbled read, never bootstrap.
+  if (stored === undefined) return FAIL_CLOSED;
   return parseRuntimeConfig(stored);
 }
 

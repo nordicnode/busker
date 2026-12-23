@@ -58,6 +58,13 @@ import {
 //   snapshotted once (getters cannot flip a validated value), a
 //   pinned route that has since been disabled is refused, and a
 //   junk poolEnabled flag fails closed like pool-off.
+// - PASS 269 selective hardening (Space PASS 269 tar 7573cf8e vs
+//   d344f43, repo-native): injected dep functions are snapshotted
+//   once (throwing/flipping getters fail closed, never uncaught),
+//   expired/junk-dated claims are refused, a stale/future-dated
+//   pool never funds spend, reserve decisions are single-read,
+//   and a provider result for a different model than requested
+//   is refused in promo/Plus/paid.
 
 export interface BudgetPort {
   reserve(input: {
@@ -212,6 +219,9 @@ function parseCompletionRequestInner(value: unknown): CompletionRequest | null {
   let totalContent = 0;
   const messages: { role: string; content: string }[] = [];
   for (const message of messagesValue) {
+    // A proxy/array-like whose iterator yields more than its
+    // declared length is refused, not truncated into validity.
+    if (messages.length >= 256) return null;
     if (typeof message !== "object" || message === null || Array.isArray(message)) {
       return null;
     }
@@ -256,10 +266,19 @@ async function observePoolAlerts(
   pool: DailyPaidPool,
   day: string,
 ): Promise<void> {
-  if (!deps.alerts) return;
+  let alertPort: AlertPort | undefined;
+  try {
+    alertPort = deps.alerts;
+  } catch {
+    return;
+  }
+  if (!alertPort) return;
   try {
     const cap = deps.dailyCapUsdMicros ?? 1_000_000;
-    const status = deps.budget.status ? await deps.budget.status() : null;
+    const budget = deps.budget;
+    const statusFn = budget?.status;
+    const status = typeof statusFn === "function"
+      ? await statusFn.call(budget) : null;
     const alerts =
       status && status.day === day
         ? alertsFromPoolStatus({
@@ -279,7 +298,7 @@ async function observePoolAlerts(
               reserved_micro_usd: 0,
             })
           : null;
-    await deps.alerts.observe("pool_status", alerts);
+    await alertPort.observe("pool_status", alerts);
   } catch {
     // Alert observation is not admission authority; the critical
     // gate check below is the fail-closed path.
@@ -304,6 +323,18 @@ function validClaims(value: unknown): SessionClaims | null {
     if (!isSaneProviderId(sub, 128)) return null;
     if (tier !== "free" && tier !== "guest" && tier !== "plus") return null;
     if (typ !== undefined && typ !== "session") return null;
+    // Dated claims must be sane and live: junk/expired dates never
+    // admit spend. (Undated claims occur only in unit fixtures;
+    // the real auth dep always issues iat/exp, PASS 258.)
+    if (iat !== undefined || exp !== undefined) {
+      if (
+        !Number.isSafeInteger(iat) || !Number.isSafeInteger(exp) ||
+        (iat as number) < 0 || (exp as number) <= (iat as number) ||
+        (exp as number) <= Math.floor(Date.now() / 1000)
+      ) {
+        return null;
+      }
+    }
     // Snapshot: later reads must not see a getter-flipped tier/sub.
     return {
       sub,
@@ -321,10 +352,19 @@ async function authenticateSafe(
   request: Request,
   deps: RouteDeps,
 ): Promise<SessionClaims | Response | null> {
-  if (!deps.authenticate) return null;
+  let authenticate: RouteDeps["authenticate"];
+  try {
+    authenticate = deps.authenticate;
+  } catch {
+    return json({ error: "auth_unavailable", fallback: ["byok"] }, 503);
+  }
+  if (!authenticate) return null;
+  if (typeof authenticate !== "function") {
+    return json({ error: "auth_unavailable", fallback: ["byok"] }, 503);
+  }
   let auth: unknown;
   try {
-    auth = await deps.authenticate(request);
+    auth = await authenticate(request);
   } catch {
     return json({ error: "auth_unavailable", fallback: ["byok"] }, 503);
   }
@@ -363,10 +403,12 @@ function validPool(value: unknown): DailyPaidPool | null {
         return null;
       }
     }
+    if (!Array.isArray(providers) || providers.length > 64) return null;
+    // Snapshot once: entry getters cannot flip after validation.
+    const providerList = [...providers];
     if (
-      !Array.isArray(providers) ||
-      providers.length > 64 ||
-      providers.some((provider) => !isSaneProviderId(provider, 128))
+      providerList.length > 64 ||
+      providerList.some((provider) => !isSaneProviderId(provider, 128))
     ) {
       return null;
     }
@@ -376,7 +418,7 @@ function validPool(value: unknown): DailyPaidPool | null {
       yesterdayRevenueUsdMicros: yesterday as number | null,
       creditsAllottedUsdMicros: credits as number | null,
       fixedInfraUsdMicros: infra as number | null,
-      providers: [...(providers as string[])],
+      providers: providerList as string[],
     };
   } catch {
     return null;
@@ -385,15 +427,27 @@ function validPool(value: unknown): DailyPaidPool | null {
 
 async function loadPoolSafe(deps: RouteDeps): Promise<DailyPaidPool | null> {
   try {
-    return validPool(await deps.loadPool());
+    const loadPool = deps.loadPool;
+    if (typeof loadPool !== "function") return null;
+    return validPool(await loadPool.call(deps));
   } catch {
     return null;
   }
 }
 
+/** Pool must be for today: a stale/future record never funds spend.
+ * Empty day (EMPTY_POOL) adopts today at $0. */
+function poolDay(pool: DailyPaidPool, deps: RouteDeps): string | null {
+  const today = todaySafe(deps);
+  if (!today) return null;
+  return pool.day === "" || pool.day === today ? today : null;
+}
+
 function todaySafe(deps: RouteDeps): string | null {
   try {
-    const day = deps.today();
+    const today = deps.today;
+    if (typeof today !== "function") return null;
+    const day = today.call(deps);
     return isValidDay(day) ? day : null;
   } catch {
     return null;
@@ -408,25 +462,48 @@ function validReserveDecision(value: unknown): ReserveDecision | null {
       return null;
     }
     const d = value as Record<string, unknown>;
-    if (d.allowed === true) {
-      return isSaneProviderId(d.reservationId, 128)
-        ? { allowed: true, reservationId: d.reservationId }
+    // Single-read snapshot: getters cannot flip allowed/id/reason.
+    const allowed = d.allowed;
+    const reservationId = d.reservationId;
+    const reasonValue = d.reason;
+    const messageValue = d.message;
+    if (allowed === true) {
+      return isSaneProviderId(reservationId, 128)
+        ? { allowed: true, reservationId }
         : null;
     }
-    if (d.allowed === false) {
+    if (allowed === false) {
       const reason =
-        d.reason === "paid_pool_empty" || d.reason === "paid_pool_exhausted"
-          ? d.reason
+        reasonValue === "paid_pool_empty" ||
+        reasonValue === "paid_pool_exhausted"
+          ? reasonValue
           : "paid_pool_exhausted";
       const message =
-        typeof d.message === "string" &&
-        d.message.length >= 1 &&
-        d.message.length <= 512
-          ? d.message
+        typeof messageValue === "string" &&
+        messageValue.length >= 1 &&
+        messageValue.length <= 512 &&
+        ![...messageValue].some(
+          (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
+        )
+          ? messageValue
           : POOL_FALLBACK_MESSAGE;
       return { allowed: false, reason, message };
     }
     return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Snapshot provider.complete once, bound to its provider. */
+function providerComplete(
+  provider: ProviderPort | null,
+): ProviderPort["complete"] | null {
+  try {
+    if (!provider) return null;
+    const complete: unknown = provider.complete;
+    return typeof complete === "function"
+      ? (complete as ProviderPort["complete"]).bind(provider) : null;
   } catch {
     return null;
   }
@@ -466,20 +543,24 @@ export async function handleCompletions(
       : parsed.tier;
 
   let killPaused: boolean;
-  let killDisabledRoutes: ReadonlySet<string>;
+  let killHas: (route: string) => unknown;
   try {
-    const killSwitch: KillSwitchConfig = await deps.loadKillSwitch();
+    const loadKillSwitch = deps.loadKillSwitch;
+    if (typeof loadKillSwitch !== "function") throw new Error("junk dep");
+    const killSwitch: KillSwitchConfig = await loadKillSwitch.call(deps);
     const paused: unknown = killSwitch?.paused;
     const disabledRoutes: unknown = killSwitch?.disabledRoutes;
+    const has: unknown = disabledRoutes
+      ? (disabledRoutes as ReadonlySet<string>).has : undefined;
     if (
-      typeof paused !== "boolean" ||
-      !disabledRoutes ||
-      typeof (disabledRoutes as ReadonlySet<string>).has !== "function"
+      typeof paused !== "boolean" || !disabledRoutes ||
+      typeof has !== "function"
     ) {
       throw new Error("junk kill-switch");
     }
     killPaused = paused;
-    killDisabledRoutes = disabledRoutes as ReadonlySet<string>;
+    // Snapshot has() once, bound: a flipping getter cannot swap it.
+    killHas = (has as (route: string) => unknown).bind(disabledRoutes);
   } catch {
     return json(
       {
@@ -500,7 +581,7 @@ export async function handleCompletions(
   }
   const isRouteDisabled = (route: string): boolean => {
     try {
-      return killDisabledRoutes.has(route) !== false;
+      return killHas(route) !== false;
     } catch {
       return true;
     }
@@ -529,9 +610,11 @@ export async function handleCompletions(
   } catch {
     pinnedRoute = parsed.route;
   }
-  if (deps.sessionTracker) {
+  let sessionTracker: RouteDeps["sessionTracker"];
+  try { sessionTracker = deps.sessionTracker; } catch { sessionTracker = undefined; }
+  if (sessionTracker) {
     try {
-      const pinned = deps.sessionTracker.pin({
+      const pinned = sessionTracker.pin({
         session_id: parsed.sessionId,
         route: pinnedRoute,
         now: Date.now(),
@@ -549,13 +632,15 @@ export async function handleCompletions(
     return json({ error: "route_disabled", route: pinnedRoute }, 503);
   }
   const recordCacheTurn = async (inputTokens: number, cachedTokens: number) => {
-    if (!deps.sessionTracker || !deps.alerts) return;
+    let alertsDep: RouteDeps["alerts"];
+    try { alertsDep = deps.alerts; } catch { return; }
+    if (!sessionTracker || !alertsDep) return;
     try {
-      const rec = deps.sessionTracker.recordUsage(
+      const rec = sessionTracker.recordUsage(
         parsed.sessionId, inputTokens, cachedTokens,
       );
       if (rec.ok) {
-        await observeCacheAlerts({ alerts: deps.alerts, stats: rec.stats });
+        await observeCacheAlerts({ alerts: alertsDep, stats: rec.stats });
       }
     } catch {
       // Cache alert verdict never changes admission/settle.
@@ -577,6 +662,7 @@ export async function handleCompletions(
       promoProvider = null;
     }
     const promo = { models: promoModels, badge: promoBadge };
+    const promoComplete = providerComplete(promoProvider);
     if (
       promoModels.length === 0 ||
       promoBadge.length === 0 ||
@@ -584,8 +670,7 @@ export async function handleCompletions(
       [...promoBadge].some(
         (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
       ) ||
-      !promoProvider ||
-      typeof promoProvider.complete !== "function"
+      !promoComplete
     ) {
       return json(
         {
@@ -619,10 +704,11 @@ export async function handleCompletions(
     let result;
     try {
       result = validateProviderResult(
-        await promoProvider.complete({
+        await promoComplete({
           sessionId: parsed.sessionId,
           route: pinnedRoute,
           mode: "promo",
+          model,
           messages: parsed.messages,
           maxCostUsdMicros: 0,
         }),
@@ -630,7 +716,7 @@ export async function handleCompletions(
     } catch {
       return json({ error: "provider_error", fallback: ["byok"] }, 502);
     }
-    if (!result) {
+    if (!result || result.model !== model) {
       return json({ error: "provider_error", fallback: ["byok"] }, 502);
     }
     await recordCacheTurn(result.inputTokens, result.cachedTokens);
@@ -665,7 +751,8 @@ export async function handleCompletions(
     } catch {
       plusProvider = null;
     }
-    if (!plusProvider || typeof plusProvider.complete !== "function") {
+    const plusComplete = providerComplete(plusProvider);
+    if (!plusComplete) {
       return json(
         {
           error: "provider_not_configured",
@@ -680,10 +767,11 @@ export async function handleCompletions(
     let result;
     try {
       result = validateProviderResult(
-        await plusProvider.complete({
+        await plusComplete({
           sessionId: parsed.sessionId,
           route: pinnedRoute,
           mode: "paid",
+          model: parsed.model,
           messages: parsed.messages,
           maxCostUsdMicros: parsed.maxCostUsdMicros,
         }),
@@ -691,7 +779,10 @@ export async function handleCompletions(
     } catch {
       return json({ error: "provider_error", fallback: ["byok"] }, 502);
     }
-    if (!result || result.costUsdMicros > parsed.maxCostUsdMicros) {
+    if (
+      !result || result.costUsdMicros > parsed.maxCostUsdMicros ||
+      (parsed.model !== null && result.model !== parsed.model)
+    ) {
       return json({ error: "provider_error", fallback: ["byok"] }, 502);
     }
     await recordCacheTurn(result.inputTokens, result.cachedTokens);
@@ -731,7 +822,7 @@ export async function handleCompletions(
     );
   }
   const pool = await loadPoolSafe(deps);
-  const day = pool ? pool.day || todaySafe(deps) : null;
+  const day = pool ? poolDay(pool, deps) : null;
   if (!pool || !day) {
     return json(
       {
@@ -745,10 +836,25 @@ export async function handleCompletions(
   }
   // Unacked critical alert blocks paid Free/Guest (never BYOK/Plus/
   // promo, handled above). Broken alert store fails paid closed.
-  if (deps.alerts) {
+  let alertsGate: RouteDeps["alerts"];
+  let alertsGateBroken = false;
+  try { alertsGate = deps.alerts; } catch { alertsGateBroken = true; }
+  if (alertsGateBroken) {
+    return json(
+      {
+        error: "alert_gate_unavailable",
+        message: "Paid models are paused; promo and BYOK still work.",
+        fallback: ["promo", "byok"],
+      },
+      503,
+    );
+  }
+  if (alertsGate) {
     let blocked: boolean;
     try {
-      const verdict: unknown = await deps.alerts.paidGateBlocked();
+      const paidGateBlocked = alertsGate.paidGateBlocked;
+      if (typeof paidGateBlocked !== "function") throw new Error("junk");
+      const verdict: unknown = await paidGateBlocked.call(alertsGate);
       if (typeof verdict !== "boolean") throw new Error("junk alert gate");
       blocked = verdict;
     } catch {
@@ -774,7 +880,9 @@ export async function handleCompletions(
   }
   let reservationId: string;
   try {
-    reservationId = deps.newReservationId();
+    const newReservationId = deps.newReservationId;
+    if (typeof newReservationId !== "function") throw new Error("junk");
+    reservationId = newReservationId.call(deps);
   } catch {
     reservationId = "";
   }
@@ -786,9 +894,14 @@ export async function handleCompletions(
   }
   const decisionBox: { current: ReserveDecision | null } = { current: null };
   let guestRemaining: number | null = null;
+  let budget: BudgetPort | null = null;
+  try { budget = deps.budget ?? null; } catch { budget = null; }
   const reservePool = async (): Promise<ReserveDecision> => {
+    if (!budget || typeof budget.reserve !== "function") {
+      throw new Error("junk budget");
+    }
     const decision = validReserveDecision(
-      await deps.budget.reserve({
+      await budget.reserve({
         day,
         poolUsdMicros: pool.poolUsdMicros,
         reservationId,
@@ -807,7 +920,8 @@ export async function handleCompletions(
     if (settleAttempted) return false;
     settleAttempted = true;
     try {
-      await deps.budget.settle(reservationId, amount);
+      if (!budget || typeof budget.settle !== "function") return false;
+      await budget.settle(reservationId, amount);
       return true;
     } catch {
       return false;
@@ -830,14 +944,18 @@ export async function handleCompletions(
             },
           };
         },
-        reserveGuest: async () =>
-          deps.guestQuota && claims?.sub
-            ? deps.guestQuota.reserve({
+        reserveGuest: async () => {
+          let guestQuota: RouteDeps["guestQuota"];
+          try { guestQuota = deps.guestQuota; } catch { guestQuota = undefined; }
+          return guestQuota && claims?.sub &&
+            typeof guestQuota.reserve === "function"
+            ? guestQuota.reserve({
                 subject: claims.sub,
                 requestId: reservationId,
                 day,
               })
-            : { allowed: false as const, reason: "guest_quota_unavailable" as const },
+            : { allowed: false as const, reason: "guest_quota_unavailable" as const };
+        },
       });
     } catch {
       return json(
@@ -915,7 +1033,8 @@ export async function handleCompletions(
   } catch {
     paidProvider = null;
   }
-  if (!paidProvider || typeof paidProvider.complete !== "function") {
+  const paidComplete = providerComplete(paidProvider);
+  if (!paidComplete) {
     // Admitted by the pool, but no paid provider route configured.
     // Settle at $0 so the reservation is released, nothing spent.
     await settleOnce(0);
@@ -936,15 +1055,21 @@ export async function handleCompletions(
   let actual = 0;
   try {
     const result = validateProviderResult(
-      await paidProvider.complete({
+      await paidComplete({
         sessionId: parsed.sessionId,
         route: pinnedRoute,
         mode: "paid",
+        model: parsed.model,
         messages: parsed.messages,
         maxCostUsdMicros: parsed.maxCostUsdMicros,
       }),
     );
-    if (!result) throw new Error("invalid provider result");
+    if (
+      !result ||
+      (parsed.model !== null && result.model !== parsed.model)
+    ) {
+      throw new Error("invalid provider result");
+    }
     // Never settle above the reservation (zero overshoot, ADR-0008);
     // validated safe-integer cost, so settle is never NaN.
     actual = Math.min(result.costUsdMicros, parsed.maxCostUsdMicros);
@@ -994,7 +1119,7 @@ export async function handleUsage(
   if (auth instanceof Response) return auth;
   const claims: SessionClaims | null = auth;
   const pool = await loadPoolSafe(deps);
-  const day = pool ? pool.day || todaySafe(deps) : null;
+  const day = pool ? poolDay(pool, deps) : null;
   if (!pool || !day) {
     return json({ error: "usage_unavailable" }, 503);
   }
@@ -1003,9 +1128,12 @@ export async function handleUsage(
   // query string is ignored entirely; until server counts exist the
   // share is null (unknown), never faked.
   let serverActive: number | null = null;
-  if (deps.loadActiveFreeUsers) {
+  let loadActive: RouteDeps["loadActiveFreeUsers"];
+  try { loadActive = deps.loadActiveFreeUsers; } catch { loadActive = undefined; }
+  if (loadActive) {
     try {
-      serverActive = await deps.loadActiveFreeUsers();
+      if (typeof loadActive !== "function") throw new Error("junk");
+      serverActive = await loadActive.call(deps);
     } catch {
       // Broken server count: unknown (null), never fabricated 0.
       serverActive = null;
