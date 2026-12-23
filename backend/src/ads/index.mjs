@@ -17,3 +17,4 @@ export * from "./usage.mjs";
 export * from "./ledger.mjs";
 export * from "./unlock.mjs";
 export * from "./export.mjs";
+export * from "./shared-store.mjs";

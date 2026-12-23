@@ -147,6 +147,16 @@ export function killSwitchRenderSlot(creative, { killSwitch = false, ...opts } =
 // never re-arms a stale ad. Opening requires a host-supplied
 // opener; without one invokeAd opens nothing. No counters,
 // rotation, or focus measurement is claimed here.
+//
+// Shared cap (Space104 shared-store, adapted): hosts running
+// several slots/sessions pass ONE sharedState object
+// ({viewableToday}) to every slot, so the daily cap total is
+// shared instead of each slot minting its own headroom. Render
+// reads the shared total (junk/throwing reads fail closed at
+// cap via houseAdEligibility); update({viewableToday}) writes
+// through and never lowers a valid shared total, so a stale
+// session cannot resurrect headroom. Without sharedState the
+// slot keeps its own context total, as before.
 export function createKillSwitchSlot({
   killSwitch = null,
   paused = false,
@@ -157,7 +167,14 @@ export function createKillSwitchSlot({
   viewableToday = 0,
   link = true,
   open = null,
+  sharedState = null,
 } = {}) {
+  const shared = sharedState && typeof sharedState === "object" &&
+      !Array.isArray(sharedState)
+    ? sharedState : null;
+  const sharedTotal = () => {
+    try { return shared.viewableToday; } catch { return null; }
+  };
   const sw = killSwitch && typeof killSwitch === "object" &&
       typeof killSwitch.isPaused === "function" &&
       typeof killSwitch.pause === "function"
@@ -186,13 +203,24 @@ export function createKillSwitchSlot({
     update(patch = {}) {
       const { killSwitch: _ignored, paused: _paused, ...rest } = patch;
       context = { ...context, ...rest };
+      if (shared && "viewableToday" in rest) {
+        const current = sharedTotal();
+        const next = rest.viewableToday;
+        try {
+          shared.viewableToday =
+            Number.isInteger(current) && current >= 0 &&
+            Number.isInteger(next) && next >= 0
+              ? Math.max(current, next)
+              : current === undefined ? next : current;
+        } catch { /* frozen shared state: render reads fail closed */ }
+      }
     },
     render() {
       if (sw.isPaused()) { stored = null; opened = false; return hidden([KILL_SWITCH_REASON]); }
       const gate = houseAdEligibility({
         enabled: context.enabled, killSwitch: false,
         tier: context.tier, turnCount: context.turnCount,
-        viewableToday: context.viewableToday,
+        viewableToday: shared ? sharedTotal() : context.viewableToday,
       });
       if (!gate.eligible) { stored = null; opened = false; return hidden([gate.reason]); }
       const decision = guardedNextAd({
