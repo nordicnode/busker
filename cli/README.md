@@ -94,3 +94,25 @@ that logs/trains), house ads only. `/usage` must show today's pool,
 your share, yesterday's revenue, model/provider, and real cost of the
 last request (docs/TRANSPARENCY.md). Empty pool falls back to promo
 models or BYOK with a clear message, never a bare hard stop.
+
+## Process cleanup + first-run cold start (2026-12-23)
+
+Real Gemini BYOK test found 2 warts, fixed overlay-only in
+`src/busker/fork.mjs` + `src/cli.mjs`:
+
+- Killing/timing-out the node wrapper orphaned bun `run`/`serve`
+  children, which kept working after the timeout. Delegation is now
+  async: the fork runs in its own process group and
+  SIGINT/SIGTERM/SIGHUP to the wrapper are forwarded to the whole
+  group, escalating to SIGKILL on a second signal or after 5 s.
+  Exit code is 128+signal. (SIGKILL to the wrapper itself still
+  orphans children; nothing can intercept that.)
+- Fresh-HOME first runs bootstrap the fork database and install
+  provider packages with minutes of near-silence, looking hung.
+  Bundling provider deps is a packaging decision (upstream
+  `node_modules` ~1.2 GB locally), so until then: first fork command
+  prints a clear first-run notice to stderr, `busker prewarm
+  [--model provider/model]` pays the cost up front (tiny BYOK probe
+  from a temp dir with `--model`), `busker doctor` reports prewarm
+  status, and a successful fork run marks
+  `$XDG_CACHE_HOME/busker/prewarmed` (default `~/.cache/busker/`).

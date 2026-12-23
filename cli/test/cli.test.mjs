@@ -1,50 +1,73 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { VERSION, byokStatus, detectGodotProject, run } from "../src/cli.mjs";
-import { byokConfig, forkEntryPath, forkEnv, forkInstalled, runFork } from "../src/busker/fork.mjs";
+import {
+  byokConfig,
+  forkEntryPath,
+  forkEnv,
+  forkInstalled,
+  isPrewarmed,
+  markPrewarmed,
+  prewarmMarkerPath,
+  runFork,
+} from "../src/busker/fork.mjs";
 
-function capture(argv, opts = {}) {
+async function capture(argv, opts = {}) {
   const lines = [];
-  const code = run(argv, { out: (s) => lines.push(s), ...opts });
-  return { code, text: lines.join("\n") };
+  const errs = [];
+  const code = await run(argv, {
+    out: (s) => lines.push(s),
+    err: (s) => errs.push(s),
+    ...opts,
+  });
+  return { code, text: lines.join("\n"), errText: errs.join("\n") };
 }
 
-test("--version prints busker version", () => {
-  const { code, text } = capture(["--version"]);
+// Fake fork child: an EventEmitter with a pid, closed by the test.
+function fakeChild(pid = 4242) {
+  const child = new EventEmitter();
+  child.pid = pid;
+  child.kill = () => true;
+  return child;
+}
+
+test("--version prints busker version", async () => {
+  const { code, text } = await capture(["--version"]);
   assert.equal(code, 0);
   assert.match(text, new RegExp(`^busker ${VERSION} \\(opencode fork [0-9a-f]{7}\\)$`));
 });
 
-test("doctor reports key presence by name only, never the value", () => {
+test("doctor reports key presence by name only, never the value", async () => {
   const secret = "sk-test-do-not-print";
-  const { code, text } = capture(["doctor"], { env: { OPENAI_API_KEY: secret }, cwd: tmpdir() });
+  const { code, text } = await capture(["doctor"], { env: { OPENAI_API_KEY: secret }, cwd: tmpdir() });
   assert.equal(code, 0);
   assert.match(text, /configured\s+OpenAI/);
   assert.ok(!text.includes(secret), "key value must never be printed");
 });
 
-test("byokStatus covers the launch allowlist only", () => {
+test("byokStatus covers the launch allowlist only", async () => {
   const ids = byokStatus({}).map((p) => p.id);
   assert.deepEqual(ids, ["anthropic", "deepseek", "openai", "google", "openrouter"]);
 });
 
-test("godot detection reads project.godot name", () => {
+test("godot detection reads project.godot name", async () => {
   const dir = mkdtempSync(join(tmpdir(), "busker-godot-"));
   writeFileSync(join(dir, "project.godot"), '[application]\nconfig/name="My Game"\n');
   assert.deepEqual(detectGodotProject(dir), { isGodot: true, name: "My Game" });
   assert.deepEqual(detectGodotProject(tmpdir()), { isGodot: false });
 });
 
-test("unknown command exits 1 with help hint", () => {
-  const { code, text } = capture(["frobnicate"]);
+test("unknown command exits 1 with help hint", async () => {
+  const { code, text } = await capture(["frobnicate"]);
   assert.equal(code, 1);
   assert.match(text, /--help/);
 });
 
-test("fork is imported and BYOK config references env names only", () => {
+test("fork is imported and BYOK config references env names only", async () => {
   assert.equal(forkInstalled(), true);
   const cfg = JSON.stringify(byokConfig());
   assert.match(cfg, /ANTHROPIC_API_KEY/);
@@ -52,25 +75,25 @@ test("fork is imported and BYOK config references env names only", () => {
   assert.ok(!cfg.includes("sk-"), "no key values in config");
 });
 
-test("fork commands delegate to the OpenCode fork", () => {
+test("fork commands delegate to the OpenCode fork", async () => {
   let seen = null;
-  const { code } = capture(["run", "edit hello.txt"], {
+  const { code } = await capture(["run", "edit hello.txt"], {
     fork: (argv) => { seen = argv; return 0; },
   });
   assert.equal(code, 0);
   assert.deepEqual(seen, ["run", "edit hello.txt"]);
 });
 
-test("runFork preserves caller cwd and enters via the overlay wrapper", () => {
+test("runFork preserves caller cwd and enters via the overlay wrapper", async () => {
   // Regression: delegating with cwd=upstream made the fork resolve the
   // session location/project config from the upstream tree, ignoring
   // the user's opencode.json (mock provider never reached). Entering
   // upstream index.ts directly from a project cwd dies on the Solid
   // JSX runtime, hence fork-entry.mjs preloads it.
   let seen = null;
-  const code = runFork(["run", "--standalone", "hi"], {
+  const code = await runFork(["run", "--standalone", "hi"], {
     cwd: "/tmp/some-project",
-    spawn: (cmd, args, opts) => { seen = { cmd, args, opts }; return { status: 0 }; },
+    spawn: (cmd, args, opts) => { seen = { cmd, args, opts }; const c = fakeChild(); setImmediate(() => c.emit("close", 0, null)); return c; },
   });
   assert.equal(code, 0);
   assert.equal(seen.cmd, "bun");
@@ -78,7 +101,7 @@ test("runFork preserves caller cwd and enters via the overlay wrapper", () => {
   assert.equal(seen.opts.cwd, "/tmp/some-project");
 });
 
-test("forkEnv disables upstream autoupdate and models fetch by default", () => {
+test("forkEnv disables upstream autoupdate and models fetch by default", async () => {
   // Census: overlay set no disable flags, so the fork phoned home to
   // opencode.ai (updater) and fetched the models catalog by default.
   const env = forkEnv({ PATH: "/usr/bin" });
@@ -87,7 +110,7 @@ test("forkEnv disables upstream autoupdate and models fetch by default", () => {
   assert.equal(env.PATH, "/usr/bin");
 });
 
-test("forkEnv respects explicit user override, including re-enabling", () => {
+test("forkEnv respects explicit user override, including re-enabling", async () => {
   const env = forkEnv({
     OPENCODE_DISABLE_AUTOUPDATE: "0",
     OPENCODE_DISABLE_MODELS_FETCH: "false",
@@ -100,13 +123,13 @@ test("forkEnv respects explicit user override, including re-enabling", () => {
   assert.equal(mixed.OPENCODE_DISABLE_MODELS_FETCH, "1");
 });
 
-test("forkEnv does not mutate the caller's env", () => {
+test("forkEnv does not mutate the caller's env", async () => {
   const input = { PATH: "/usr/bin" };
   forkEnv(input);
   assert.deepEqual(input, { PATH: "/usr/bin" });
 });
 
-test("forkEnv strips OPENCODE_API_KEY unless explicitly allowed", () => {
+test("forkEnv strips OPENCODE_API_KEY unless explicitly allowed", async () => {
   // Zen/inference provider is not offered; Busker must never route it.
   const stripped = forkEnv({ OPENCODE_API_KEY: "secret", PATH: "/usr/bin" });
   assert.equal("OPENCODE_API_KEY" in stripped, false);
@@ -117,19 +140,126 @@ test("forkEnv strips OPENCODE_API_KEY unless explicitly allowed", () => {
   assert.equal("OPENCODE_API_KEY" in notAllowed, false);
 });
 
-test("forkEnv strip does not mutate the caller's env", () => {
+test("forkEnv strip does not mutate the caller's env", async () => {
   const input = { OPENCODE_API_KEY: "secret" };
   forkEnv(input);
   assert.deepEqual(input, { OPENCODE_API_KEY: "secret" });
 });
 
-test("runFork passes forkEnv defaults to the fork child", () => {
+test("runFork passes forkEnv defaults to the fork child", async () => {
   let seen = null;
-  const code = runFork(["run", "hi"], {
+  const code = await runFork(["run", "hi"], {
     env: { OPENCODE_DISABLE_MODELS_FETCH: "0" },
-    spawn: (cmd, args, opts) => { seen = { cmd, args, opts }; return { status: 0 }; },
+    spawn: (cmd, args, opts) => { seen = { cmd, args, opts }; const c = fakeChild(); setImmediate(() => c.emit("close", 0, null)); return c; },
   });
   assert.equal(code, 0);
   assert.equal(seen.opts.env.OPENCODE_DISABLE_AUTOUPDATE, "1");
   assert.equal(seen.opts.env.OPENCODE_DISABLE_MODELS_FETCH, "0");
+});
+
+test("runFork spawns detached so the fork gets its own process group", async () => {
+  let seen = null;
+  const code = await runFork(["run", "hi"], {
+    spawn: (cmd, args, opts) => {
+      seen = { cmd, args, opts };
+      const c = fakeChild();
+      setImmediate(() => c.emit("close", 0, null));
+      return c;
+    },
+  });
+  assert.equal(code, 0);
+  if (process.platform !== "win32") assert.equal(seen.opts.detached, true);
+});
+
+test("runFork forwards SIGTERM to the fork process group, no orphans", async () => {
+  // Regression: killing the node wrapper orphaned bun run/serve
+  // children, which kept working after the timeout (Gemini BYOK test).
+  const proc = new EventEmitter();
+  const kills = [];
+  const child = fakeChild(777);
+  const promise = runFork(["run", "hi"], {
+    proc,
+    graceMs: 60000,
+    spawn: () => child,
+    killGroup: (c, signal) => {
+      kills.push([c.pid, signal]);
+      if (signal === "SIGTERM") setImmediate(() => child.emit("close", null, "SIGTERM"));
+    },
+  });
+  proc.emit("SIGTERM");
+  assert.equal(await promise, 143); // 128 + SIGTERM
+  assert.deepEqual(kills, [[777, "SIGTERM"]]);
+  assert.equal(proc.listenerCount("SIGTERM"), 0, "handlers cleaned up");
+});
+
+test("runFork escalates to SIGKILL on a second signal", async () => {
+  const proc = new EventEmitter();
+  const kills = [];
+  const child = fakeChild(778);
+  const promise = runFork(["run", "hi"], {
+    proc,
+    graceMs: 60000,
+    spawn: () => child,
+    killGroup: (c, signal) => {
+      kills.push(signal);
+      if (signal === "SIGKILL") setImmediate(() => child.emit("close", null, "SIGKILL"));
+    },
+  });
+  proc.emit("SIGINT");
+  proc.emit("SIGINT");
+  assert.equal(await promise, 130); // 128 + SIGINT, the first signal
+  assert.deepEqual(kills, ["SIGINT", "SIGKILL"]);
+});
+
+test("prewarm marker round-trips in the cache dir", () => {
+  const dir = mkdtempSync(join(tmpdir(), "busker-prewarm-"));
+  const env = { XDG_CACHE_HOME: dir };
+  assert.equal(isPrewarmed(env), false);
+  assert.equal(markPrewarmed(env), true);
+  assert.equal(isPrewarmed(env), true);
+  assert.ok(existsSync(prewarmMarkerPath(env)));
+});
+
+test("first fork run warns about cold start; prewarmed run does not", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "busker-first-run-"));
+  const env = { XDG_CACHE_HOME: dir };
+  const first = await capture(["run", "hi"], { env, fork: async () => 0 });
+  assert.match(first.errText, /first run/);
+  assert.match(first.errText, /busker prewarm/);
+  assert.equal(isPrewarmed(env), true, "successful run marks prewarmed");
+  const second = await capture(["run", "hi"], { env, fork: async () => 0 });
+  assert.equal(second.errText, "");
+});
+
+test("busker prewarm bootstraps via models and marks prewarmed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "busker-prewarm-cmd-"));
+  const env = { XDG_CACHE_HOME: dir };
+  let seen = null;
+  const { code, text } = await capture(["prewarm"], {
+    env,
+    fork: async (argv) => { seen = argv; return 0; },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(seen, ["models"]);
+  assert.match(text, /Prewarm complete/);
+  assert.equal(isPrewarmed(env), true);
+});
+
+test("busker prewarm --model makes one tiny run from a temp dir", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "busker-prewarm-model-"));
+  let seen = null;
+  const { code } = await capture(["prewarm", "--model", "google/gemini-3.6-flash"], {
+    env: { XDG_CACHE_HOME: dir },
+    cwd: "/tmp/some-project",
+    fork: async (argv, opts) => { seen = { argv, opts }; return 0; },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(seen.argv.slice(0, 5), ["run", "--standalone", "--auto", "--model", "google/gemini-3.6-flash"]);
+  assert.notEqual(seen.opts.cwd, "/tmp/some-project", "never runs the probe in the user's project");
+});
+
+test("doctor reports prewarm status", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "busker-doctor-prewarm-"));
+  const { text } = await capture(["doctor"], { env: { XDG_CACHE_HOME: dir }, cwd: tmpdir() });
+  assert.match(text, /Fork prewarm: not done/);
 });
