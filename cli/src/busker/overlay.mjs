@@ -142,9 +142,15 @@ export function houseAdEligibility({
   return { eligible: true, reason: null };
 }
 
+// Bidi/format parity (Space135 selective): strip C1 controls and
+// invisible format characters (bidi embeddings/overrides/isolates,
+// directional marks, zero-width space, word joiner, BOM, soft
+// hyphen) exactly as C0/DEL, so rendered text cannot be reordered
+// or hidden. ZWJ/ZWNJ, RTL and combining text are preserved.
 const cleanText = (v, max) =>
   typeof v === "string"
-    ? v.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max)
+    ? v.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, " ")
+        .replace(/\s+/g, " ").trim().slice(0, max)
     : "";
 
 // A creative is renderable only with a real https destination.
@@ -154,6 +160,9 @@ export function renderableHouseAd(ad) {
   const headline = cleanText(ad.headline, 80);
   const advertiser = cleanText(ad.advertiser, 40);
   if (!headline || !advertiser) return null;
+  if (typeof ad.destinationUrl !== "string" ||
+      /[\u0000-\u0020\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/.test(ad.destinationUrl))
+    return null;
   let dest;
   try {
     dest = new URL(ad.destinationUrl);
