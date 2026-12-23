@@ -1,7 +1,7 @@
 # Busker headless runner — PROTOTYPE, NOT SHIPPED
 
 One command to run the Godot headless engine tests for all
-fifty-four templates (`../sample-save`, `../sample-settings`,
+fifty-nine templates (`../sample-save`, `../sample-settings`,
 `../sample-coyote`, `../sample-pause`, `../sample-transition`,
 `../sample-inventory`, `../sample-dialogue`, `../sample-remap`,
 `../sample-audio`, `../sample-export`, `../sample-state`,
@@ -27,7 +27,8 @@ fifty-four templates (`../sample-save`, `../sample-settings`,
 `../sample-farming`, `../sample-cooking`,
 `../sample-housing`, `../sample-pet`,
 `../sample-weather-effects`, `../sample-dialogue-choice`,
-`../sample-rhythm`)
+`../sample-rhythm`, `../sample-pathfind`, `../sample-buffs`,
+`../sample-cooldown`, `../sample-wave`, `../sample-loot`)
 against disposable copies, with
 PASS / FAIL / SKIP per template.
 Local draft only. No publish, no PR, no engine download/install.
@@ -37,7 +38,7 @@ Licence/D1/provider/clearance/owners gates unchanged.
 
 ```sh
 cd workspace/busker/headless-runner
-python3 run_headless.py            # engine tests, all fifty-four templates
+python3 run_headless.py            # engine tests, all fifty-nine templates
 python3 run_headless.py --static   # + Python unit tests (no engine)
 python3 run_headless.py --godot /path/to/godot sample-coyote
 GODOT=/path/to/godot python3 run_headless.py --timeout 60
@@ -81,7 +82,9 @@ PASS requires exit 0 **and** the PASS marker on stdout
 `SAMPLE_HOUSING_PASS` / `SAMPLE_PET_PASS` /
 `SAMPLE_WEATHER_EFFECTS_PASS` /
 `SAMPLE_DIALOGUE_CHOICE_PASS` /
-`SAMPLE_RHYTHM_PASS`) and no FAIL marker.
+`SAMPLE_RHYTHM_PASS` / `SAMPLE_PATHFIND_PASS` /
+`SAMPLE_BUFFS_PASS` / `SAMPLE_COOLDOWN_PASS` /
+`SAMPLE_WAVE_PASS` / `SAMPLE_LOOT_PASS`) and no FAIL marker.
 Verbatim stdout/stderr is always shown — engine warnings are
 findings, not noise to hide.
 
@@ -97,16 +100,16 @@ Exit codes: `0` all PASS · `1` any FAIL · `2` setup error ·
 
 ## Local verification (2026-12-23, this VM)
 
-- Runner tests: `python3 -m unittest discover -s tests` → 164 OK
-  (SKIP/exit 3, stub PASS all fifty-four, coyote/pause/transition/
+- Runner tests: `python3 -m unittest discover -s tests` → 180 OK
+  (SKIP/exit 3, stub PASS all fifty-nine, coyote/pause/transition/
   inventory/dialogue/remap/audio/export/state/health/menu/hud/
-  mainmenu/gameover/checkpoint/camera/enemy/particles/tilemap/pickup/parallax/cutscene/quest/minimap/shop/crafting/questlog/daynight/weather/levelup/skills/i18n/access/gamepad/touch/tutorial/achievements/leaderboard/lobby/chat/procgen/boss/stealth/vehicle/fishing/farming/cooking/housing/pet/weather-effects/dialogue-choice/rhythm PASS markers,
+  mainmenu/gameover/checkpoint/camera/enemy/particles/tilemap/pickup/parallax/cutscene/quest/minimap/shop/crafting/questlog/daynight/weather/levelup/skills/i18n/access/gamepad/touch/tutorial/achievements/leaderboard/lobby/chat/procgen/boss/stealth/vehicle/fishing/farming/cooking/housing/pet/weather-effects/dialogue-choice/rhythm/pathfind/buffs/cooldown/wave/loot PASS markers,
   coyote/pause/transition/inventory/dialogue/remap/audio/export/
   state/health/menu/hud/mainmenu/gameover/checkpoint/camera/enemy/
-  particles/tilemap/pickup/parallax/cutscene/quest/minimap/shop/crafting/questlog/daynight/weather/levelup/skills/i18n/access/gamepad/touch/tutorial/achievements/leaderboard/lobby/chat/procgen/boss/stealth/vehicle/fishing/farming/cooking/housing/pet/weather-effects/dialogue-choice/rhythm FAIL-marker-at-exit-0 FAIL,
+  particles/tilemap/pickup/parallax/cutscene/quest/minimap/shop/crafting/questlog/daynight/weather/levelup/skills/i18n/access/gamepad/touch/tutorial/achievements/leaderboard/lobby/chat/procgen/boss/stealth/vehicle/fishing/farming/cooking/housing/pet/weather-effects/dialogue-choice/rhythm/pathfind/buffs/cooldown/wave/loot FAIL-marker-at-exit-0 FAIL,
   coyote/pause/transition/inventory/dialogue/remap/audio/export/
   state/health/menu/hud/mainmenu/gameover/checkpoint/camera/enemy/
-  particles/tilemap/pickup/parallax/cutscene/quest/minimap/shop/crafting/questlog/daynight/weather/levelup/skills/i18n/access/gamepad/touch/tutorial/achievements/leaderboard/lobby/chat/procgen/boss/stealth/vehicle/fishing/farming/cooking/housing/pet/weather-effects/dialogue-choice/rhythm exit-0-without-marker FAIL,
+  particles/tilemap/pickup/parallax/cutscene/quest/minimap/shop/crafting/questlog/daynight/weather/levelup/skills/i18n/access/gamepad/touch/tutorial/achievements/leaderboard/lobby/chat/procgen/boss/stealth/vehicle/fishing/farming/cooking/housing/pet/weather-effects/dialogue-choice/rhythm/pathfind/buffs/cooldown/wave/loot exit-0-without-marker FAIL,
   stub FAIL, exit-0-without-marker FAIL, timeout FAIL,
   static PASS).
 - Real run `--static`: sample-save static PASS (7 tests),
@@ -159,7 +162,12 @@ Exit codes: `0` all PASS · `1` any FAIL · `2` setup error ·
   sample-weather-effects static PASS (16 tests),
   sample-dialogue-choice static PASS (16 tests),
   sample-rhythm static PASS (17 tests),
-  all fifty-four engine SKIP, overall exit 3 —
+  sample-pathfind static PASS (17 tests),
+  sample-buffs static PASS (18 tests),
+  sample-cooldown static PASS (14 tests),
+  sample-wave static PASS (15 tests),
+  sample-loot static PASS (16 tests),
+  all fifty-nine engine SKIP, overall exit 3 —
   **no Godot binary on this VM**, so engine proof is still owed
   (E1/E2). HAL: run `python3 run_headless.py --static` where
   Godot 4.7.2 lives and report verbatim output + exit code

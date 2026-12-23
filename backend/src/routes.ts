@@ -21,6 +21,7 @@ import type { SessionTracker } from "./session.ts";
 import {
   hasUnsafeControls,
   isPromoModel,
+  isPromoShapedModel,
   isProviderNotDispatched,
   isSaneProviderId,
   SessionRoutePins,
@@ -112,6 +113,24 @@ import {
 //   dateless record carrying money/providers never funds spend;
 //   pool figures are capped and provider lists deduplicated by
 //   refusal, agreeing with src/pool.ts.
+// - PASS 293 selective hardening (Space PASS 293 tar a030b982 vs
+//   2268295, config 459ad37e / provider 1b81f483 / completions
+//   6015d915, repo-native): the runtime daily cap binds the
+//   effective pool completions reserve against (and usage
+//   reports), not just the /v1/config display and alert ceiling;
+//   a junk cap fails closed. Session route pins are bound to
+//   the authenticated subject, so one user cannot pin another
+//   user's session id to a route or pollute its cache stats.
+
+// - PASS 296 selective hardening (Space PASS 296 tar 3ba64153 vs
+//   e1b3402, repo-native): the body stream decodes as fatal
+//   UTF-8 — invalid bytes refuse instead of silently mutating
+//   the prompt with replacement characters.
+// - PASS 302 selective hardening (Space PASS 302 tar af4e297e
+//   vs 2b88fdb, repo-native): paid mode naming a promo-shaped
+//   model (":free" / "/promo") is refused at parse — promo
+//   models run only on the promo route, allowlisted, badged
+//   and opted into, never against the sponsor pool.
 
 export interface BudgetPort {
   reserve(input: {
@@ -304,6 +323,12 @@ function parseCompletionRequestInner(value: unknown): CompletionRequest | null {
   }
   const model = modelValue === undefined ? null : modelValue;
   if (model !== null && !isSaneProviderId(model)) return null;
+  // A promo-shaped model on the paid route would reserve pool
+  // money for a logging/training-terms model with no badge or
+  // opt-in ever shown (Plus included: it shares this parse).
+  if (mode === "paid" && model !== null && isPromoShapedModel(model)) {
+    return null;
+  }
   return {
     sessionId,
     mode,
@@ -531,6 +556,35 @@ function poolDay(pool: DailyPaidPool, deps: RouteDeps): string | null {
   return pool.day === "" || pool.day === today ? today : null;
 }
 
+/** The runtime daily cap (KV global_daily_cap_micro_usd, wired
+ * from runtime-config) binds spend, not just display: the
+ * effective pool is min(pool, cap). Absent cap = $1 hard cap
+ * (unit tests); a present junk cap (NaN/negative/fractional/
+ * above hard cap/throwing getter) is garbled config and fails
+ * closed, never ignored into a bigger pool. */
+function effectivePool(
+  deps: RouteDeps,
+  pool: DailyPaidPool,
+): DailyPaidPool | null {
+  let cap: unknown;
+  try {
+    cap = deps.dailyCapUsdMicros;
+  } catch {
+    return null;
+  }
+  if (cap === undefined) return pool;
+  if (
+    !Number.isSafeInteger(cap) ||
+    (cap as number) < 0 ||
+    (cap as number) > 1_000_000
+  ) {
+    return null;
+  }
+  return pool.poolUsdMicros <= (cap as number)
+    ? pool
+    : { ...pool, poolUsdMicros: cap as number };
+}
+
 function todaySafe(deps: RouteDeps): string | null {
   try {
     const today = deps.today;
@@ -620,6 +674,16 @@ async function readCompletionsJson(
         const { done, value } = await reader.read();
         if (done) break;
         if (!value) continue;
+        // Chunk-count cap too: millions of 1-byte chunks stay
+        // under the byte cap while burning memory/CPU per chunk.
+        if (chunks.length >= 65_536) {
+          try {
+            await reader.cancel();
+          } catch {
+            // Already over the cap; refusal stands either way.
+          }
+          return { ok: false, tooLarge: true };
+        }
         total += value.byteLength;
         if (total > COMPLETIONS_BODY_MAX_BYTES) {
           try {
@@ -637,7 +701,12 @@ async function readCompletionsJson(
         bytes.set(chunk, offset);
         offset += chunk.byteLength;
       }
-      return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) };
+      return {
+        ok: true,
+        value: JSON.parse(
+          new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes),
+        ),
+      };
     }
     const text = await request.text();
     if (new TextEncoder().encode(text).length > COMPLETIONS_BODY_MAX_BYTES) {
@@ -765,10 +834,14 @@ export async function handleCompletions(
     });
   }
 
+  // Pins are bound to the authenticated subject: session_id is
+  // client-chosen, so an unbound pin lets one user pin another
+  // user's session to a route / pollute its cache stats.
+  const pinOwner = claims?.sub;
   let pinnedRoute = parsed.route;
   try {
     const pins = deps.routePins ?? new SessionRoutePins();
-    const pinned = pins.pin(parsed.sessionId, parsed.route);
+    const pinned = pins.pin(parsed.sessionId, parsed.route, pinOwner);
     if (isSaneProviderId(pinned, 128)) pinnedRoute = pinned;
   } catch {
     pinnedRoute = parsed.route;
@@ -781,6 +854,7 @@ export async function handleCompletions(
         session_id: parsed.sessionId,
         route: pinnedRoute,
         now: Date.now(),
+        ...(pinOwner !== undefined ? { owner: pinOwner } : {}),
       });
       if (pinned?.ok && isSaneProviderId(pinned.pin?.route, 128)) {
         pinnedRoute = pinned.pin.route;
@@ -800,7 +874,7 @@ export async function handleCompletions(
     if (!sessionTracker || !alertsDep) return;
     try {
       const rec = sessionTracker.recordUsage(
-        parsed.sessionId, inputTokens, cachedTokens,
+        parsed.sessionId, inputTokens, cachedTokens, pinOwner,
       );
       if (rec.ok) {
         await observeCacheAlerts({ alerts: alertsDep, stats: rec.stats });
@@ -816,8 +890,14 @@ export async function handleCompletions(
     let promoProvider: ProviderPort | null = null;
     try {
       const promo = deps.promo;
-      if (promo && Array.isArray(promo.models)) promoModels = [...promo.models];
-      if (typeof promo?.badge === "string") promoBadge = promo.badge;
+      // Single-read snapshot: models/badge getters cannot flip
+      // between the typeof check and the value actually used.
+      const modelsRaw: unknown = promo?.models;
+      const badgeRaw: unknown = promo?.badge;
+      if (Array.isArray(modelsRaw) && modelsRaw.length <= 64) {
+        promoModels = [...modelsRaw];
+      }
+      if (typeof badgeRaw === "string") promoBadge = badgeRaw;
       promoProvider = deps.provider ?? null;
     } catch {
       promoModels = [];
@@ -984,8 +1064,12 @@ export async function handleCompletions(
       503,
     );
   }
-  const pool = await loadPoolSafe(deps);
-  const day = pool ? poolDay(pool, deps) : null;
+  const loadedPool = await loadPoolSafe(deps);
+  const day = loadedPool ? poolDay(loadedPool, deps) : null;
+  // Daily cap binds the reserve below: an operator lowering
+  // global_daily_cap_micro_usd in KV shrinks today's spendable
+  // pool immediately, whatever the pool record says.
+  const pool = loadedPool ? effectivePool(deps, loadedPool) : null;
   if (!pool || !day) {
     return json(
       {
@@ -1453,8 +1537,11 @@ export async function handleUsage(
   const auth = await authenticateSafe(request, deps);
   if (auth instanceof Response) return auth;
   const claims: SessionClaims | null = auth;
-  const pool = await loadPoolSafe(deps);
-  const day = pool ? poolDay(pool, deps) : null;
+  const loadedPool = await loadPoolSafe(deps);
+  const day = loadedPool ? poolDay(loadedPool, deps) : null;
+  // Usage agrees with completions and /v1/config: the reported
+  // pool/share are capped at the runtime daily cap.
+  const pool = loadedPool ? effectivePool(deps, loadedPool) : null;
   if (!pool || !day) {
     return json({ error: "usage_unavailable" }, 503);
   }
