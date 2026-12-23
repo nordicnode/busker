@@ -415,3 +415,44 @@ providers (Anthropic/DeepSeek/OpenAI/Google/OpenRouter, user's own
 key, device → provider, never via Busker), user-configured MCP
 servers, and loopback. `forkEnv` already defaults autoupdate/models
 fetch off and strips `OPENCODE_API_KEY`.
+
+## Legal code checks (2026-12-23)
+
+Four scripts adapted from nordicnode008@gmail.com's pastes
+(generate-notices, check-no-sentry, sdk-terms-check,
+licence-validator). The validator paste SHA-256
+(bfd8b4f0...) verified exact; the other three claimed SHA-256s did
+not match the pasted bytes, so those are corrected repo-native
+versions, not verbatim. The peer's asset-census/egress-classify
+one-liners are not landed: asset census/gate and the egress
+allowlist above already cover them, and the one-liners wrote to
+/tmp and grepped the whole tree with false positives.
+
+- `cli/scripts/generate-notices.mjs` renders
+  `cli/THIRD_PARTY_NOTICES.md` from `cli/SBOM-licences.json`:
+  921 packages listed, 12 blockers (3 UNKNOWN workspace packages +
+  9 `@anthropic-ai/claude-agent-sdk*` SEE LICENSE rows). Licence
+  inventory only — no licence texts are fabricated, `--strict`
+  exits 1 while blockers remain, CI runs `--check` for freshness.
+  Not legal clearance; ship stays NO-GO.
+- `cli/scripts/check-no-sentry.mjs` (CI) fails if Sentry/PostHog/
+  Honeycomb/Mixpanel/Amplitude/Segment SDK references appear in
+  Busker's own `cli/src`, `cli/bin` or `backend/src`. The egress
+  denylist, which legitimately names the telemetry hosts, is the
+  one exclusion; prompt-`segment` code is not flagged.
+- `cli/scripts/sdk-terms-check.mjs <registry.json>` validates
+  proprietary-SDK terms rows (name/version/source/terms URL +
+  SHA-256/commercial/redistribute/user-ship/telemetry/data-use/
+  reviewer/expiry; expired or malformed rows fail closed). No
+  registry is committed yet, so nothing reads as cleared while
+  SEE LICENSE rows remain.
+
+- `cli/scripts/licence-validator.mjs` denies shipped rows whose
+  licence is UNKNOWN/UNLICENSED/LicenseRef, plain GPL/AGPL (LGPL
+  is flagged for review, not denied as GPL), SSPL, BUSL, -NC/-ND,
+  or SEE LICENSE. On the current SBOM: rows 921, bad 12, exit 1 —
+  honest NO-GO, so CI does not gate on it yet.
+
+Tests: `cli/test/legal-code-checks.test.mjs` (9 tests). No Busker
+licence is granted or assumed by any of this; licence/D1 remains
+Mikey's decision.
