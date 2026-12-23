@@ -15,13 +15,47 @@ import {
 export const UPSTREAM_PIN = "1b18877181a7c61336769ab1ee4e189403096872";
 export const FORK_COMMANDS = ["run", "mini", "models", "auth", "mcp", "session", "stats", "acp"];
 
-export function upstreamCliDir() {
+export function upstreamDir() {
   const here = dirname(fileURLToPath(import.meta.url)); // cli/src/busker
-  return join(here, "..", "..", "upstream", "packages", "cli");
+  return join(here, "..", "..", "upstream");
+}
+
+export function upstreamCliDir() {
+  return join(upstreamDir(), "packages", "cli");
 }
 
 export function forkInstalled() {
   return existsSync(join(upstreamCliDir(), "src", "index.ts"));
+}
+
+/**
+ * Fork dependencies are not in git: a clean checkout has the upstream
+ * source but no node_modules, so the first `busker run` died inside
+ * bun with a raw "Cannot find module '@opentui/solid/preload'" and no
+ * hint what to do (measured on main 2026-12-23, fresh HOME, ~1s).
+ * fork-entry.mjs preloads @opentui/solid, so its presence is the
+ * readiness signal. `bun install --filter @opencode/cli` in
+ * cli/upstream installs it at the workspace root; check the package
+ * dir too in case the install layout changes.
+ */
+export function forkDepsInstalled(exists = existsSync) {
+  const candidates = [
+    join(upstreamDir(), "node_modules", "@opentui", "solid", "package.json"),
+    join(upstreamCliDir(), "node_modules", "@opentui", "solid", "package.json"),
+    join(upstreamDir(), "packages", "node_modules", "@opentui", "solid", "package.json"),
+  ];
+  return candidates.some((p) => exists(p));
+}
+
+export function forkReadiness({ exists = existsSync } = {}) {
+  const installed = exists(join(upstreamCliDir(), "src", "index.ts"));
+  const deps = installed && forkDepsInstalled(exists);
+  return {
+    installed,
+    deps,
+    ready: installed && deps,
+    fix: `cd ${upstreamDir()} && bun install --filter @opencode/cli`,
+  };
 }
 
 export function forkEntryPath() {
@@ -239,8 +273,14 @@ export function runFork(
       handlers.set(signal, handler);
       proc.on(signal, handler);
     }
-    child.on("error", () => {
+    child.on("error", (error) => {
       cleanup();
+      // Spawn failure (usually bun not on PATH) used to exit 1 with no
+      // output at all. Name the missing piece and the fix.
+      err?.write?.(
+        `busker: could not start the fork (${error?.code ?? "spawn failed"}). ` +
+          "Busker needs bun on PATH: https://bun.sh\n",
+      );
       resolve(1);
     });
     child.on("close", (status, signal) => {
