@@ -41,7 +41,7 @@ export const PERF_DEFAULT_STRESS_CREATIVES = 500;
 export const PERF_STRESS_MAX_ITERATIONS = 500;
 
 const isInt = (n) => Number.isInteger(n);
-const defaultNow = () => performance.now();
+const defaultNow = () => globalThis.performance.now();
 
 function assertPositiveInt(name, value) {
   if (!isInt(value) || value < 1)
@@ -410,6 +410,6 @@ if (isMain) {
     i += 1;
   }
   const report = runAdsNextPerf(options);
-  console.log(formatPerfReport(report));
+  process.stdout.write(formatPerfReport(report) + "\n");
   if (!report.pass) process.exitCode = 1;
 }
