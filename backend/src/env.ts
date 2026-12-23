@@ -34,4 +34,8 @@ export interface Env {
   ABUSE_TIGHTEN_BPS_DEGRADED?: string;
   ABUSE_WATCH_BPS?: string;
   ABUSE_LEASE_TTL_MS?: string;
+  /** "1" enables the deterministic $0 mock provider (dev/tests). */
+  BUSKER_MOCK_PROVIDER?: string;
+  /** Comma-separated $0 promo model ids (:free or /promo only). */
+  PROMO_MODELS?: string;
 }

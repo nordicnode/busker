@@ -12,8 +12,10 @@ import { createD1HouseCounters } from "./ads/counters.mjs";
 import { consumeAnalyticsBatch } from "./analytics.ts";
 import { runNightlyPool } from "./nightly.ts";
 import { handleTransparency } from "./transparency.ts";
+import { parsePromoConfig, providerFromEnv, SessionRoutePins } from "./provider.ts";
 import {
   authenticate,
+  createD1RefreshStore,
   createD1UserStore,
   handleDevicePoll,
   handleDeviceStart,
@@ -26,6 +28,8 @@ import {
 // pending/.example and serve nothing either way; the kill switch
 // overrides this flag. Query/body can never enable ads.
 const HOUSE_ADS_ENABLED = false;
+// Session route pins live for the isolate's life (cache stability).
+const routePins = new SessionRoutePins();
 
 export { UserBudget } from "./budget/user-budget.ts";
 export { GlobalBudget } from "./budget/global-budget.ts";
@@ -39,8 +43,10 @@ export { GlobalBudget } from "./budget/global-budget.ts";
 // closed until GITHUB_OAUTH_CLIENT_ID + SESSION_JWT_SECRET are set),
 // and POST /v1/agent/completions behind that auth middleware,
 // enforcing the runtime kill-switch + daily paid pool reserve/settle
-// (src/routes.ts). No provider route yet, so admitted paid/promo
-// requests settle at $0 with provider_not_configured.
+// (src/routes.ts). Provider/promo (src/provider.ts): mock only via
+// BUSKER_MOCK_PROVIDER=1, promo $0 allowlist via PROMO_MODELS
+// (empty = off, badge + opt-in), otherwise provider_not_configured
+// at $0. Refresh tokens revocable via migration 0007.
 // DATA lane modules landed, not yet traffic-wired: abuse rate
 // limits (src/abuse/, HAL-SET env, params_unset denies all; needs
 // DO serialisation before gating), telemetry rollup/retention
@@ -61,6 +67,7 @@ function authDeps(env: Env): AuthDeps {
     fetchFn: fetch,
     loadKillSwitch: () => loadKillSwitchConfig(env),
     users: createD1UserStore(env.DB),
+    refreshStore: createD1RefreshStore(env.DB),
     nowSeconds: () => Math.floor(Date.now() / 1000),
     newUserId: () => crypto.randomUUID(),
   };
@@ -77,6 +84,9 @@ function routeDeps(env: Env): RouteDeps {
     today: () => new Date().toISOString().slice(0, 10),
     newReservationId: () => crypto.randomUUID(),
     authenticate: (request) => authenticate(request, authDeps(env)),
+    provider: providerFromEnv(env),
+    promo: parsePromoConfig(env.PROMO_MODELS),
+    routePins: routePins,
   };
 }
 
@@ -121,7 +131,13 @@ export default {
     if (request.method === "GET" && url.pathname === "/v1/usage") {
       return handleUsage(request, routeDeps(env));
     }
-    if (request.method === "GET" && url.pathname === "/v1/transparency") {
+    if (
+      request.method === "GET" &&
+      (url.pathname === "/v1/transparency" || url.pathname === "/v1/open-books")
+    ) {
+      // Open Books = same public aggregates (buyer/amount labels
+      // only, null when unreadable); daily record generator is
+      // src/open-books*.ts, no separate hosting yet.
       return handleTransparency({
         loadPool: () => loadDailyPaidPool(env),
         db: env.DB,
