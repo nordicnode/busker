@@ -1,0 +1,416 @@
+// Legal env/config/ad gates (selective repo-native landing).
+//
+// Source: nordicnode008@gmail.com reports only — env scrub 7,391 B
+// sha256 8359ad0b… ok31, config 9,854 B sha256 fa0fb834… ok6, ad
+// 6,626 B sha256 000754ce… ok7. Exact pastes were not received
+// HAL-side, so this is a selective port of the intent, not verbatim
+// (precedent PR #34/#37/#53/#69/#70). Policy code, not legal
+// clearance; no licence assumed/granted, ship NO-GO unchanged, ad
+// serving stays disabled and destinations/approver remain Mikey's.
+//
+// Three fail-closed gates, wired into fork.mjs and overlay.mjs:
+//   1. env scrub — the fork child (and every tool it spawns) used to
+//      inherit the whole environment except OPENCODE_API_KEY,
+//      including BUSKER_SESSION_TOKEN and unrelated cloud/VCS
+//      credentials. Secret-named or credential-shaped values are now
+//      removed, except the BYOK allowlist (direct user keys the fork
+//      needs) and names the user explicitly allows.
+//   2. config — BUSKER_* switches parse strictly: a junk
+//      BUSKER_KILL_SWITCH value used to read as "not killed"
+//      (fail-open); present-but-unparseable now pauses. The backend
+//      URL rejects userinfo/query/fragment. Fork config content is
+//      checked for literal secrets (env references only).
+//   3. ad creative/query — destinations must be real https DNS
+//      hosts: no userinfo, reserved/placeholder hosts, IP literals,
+//      non-443 ports, identity/secret query params, or
+//      error:/warning:/system: mimicry / bidi-control text. The ad
+//      request query carries only plan/counters plus coarse context
+//      tags re-validated through context-tags.mjs.
+import { contextTagList } from "./context-tags.mjs";
+
+// BYOK direct user keys the fork legitimately needs in its env.
+// Everything else secret-shaped is scrubbed unless explicitly
+// allowed by name (BUSKER_ALLOW_ENV, or BUSKER_ALLOW_OPENCODE_KEY=1
+// for the upstream key, handled in fork.mjs).
+export const BYOK_ENV_VARS = Object.freeze([
+  "ANTHROPIC_API_KEY",
+  "DEEPSEEK_API_KEY",
+  "OPENAI_API_KEY",
+  "GOOGLE_API_KEY",
+  "OPENROUTER_API_KEY",
+]);
+
+// Names that look secret-adjacent but carry no credential: agent
+// socket paths and the working-directory vars tools rely on.
+const SAFE_ENV_NAMES = new Set([
+  "SSH_AUTH_SOCK",
+  "SSH_AGENT_PID",
+  "GPG_AGENT_INFO",
+  "PWD",
+  "OLDPWD",
+]);
+
+const SECRET_SEGMENTS = new Set([
+  "KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL",
+  "CREDENTIALS", "AUTH", "PRIVATE", "SESSION", "COOKIE", "DSN",
+]);
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+// Credential-shaped values, whatever the variable is called.
+const CREDENTIAL_VALUE =
+  /(?:\bsk-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|\bgithub_pat_[A-Za-z0-9_]{8,}|\bAKIA[0-9A-Z]{12,}|\bxox[baprs]-[A-Za-z0-9-]{8,}|\bAIza[A-Za-z0-9_-]{8,}|\bBearer\s+[A-Za-z0-9._-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})/;
+const URL_WITH_PASSWORD = /^[a-z][a-z0-9+.-]*:\/\/[^/@\s:]+:[^/@\s]+@/i;
+
+export function isSecretEnvName(name) {
+  if (typeof name !== "string" || !ENV_NAME.test(name)) return true;
+  if (SAFE_ENV_NAMES.has(name)) return false;
+  if (name.includes("PUBLIC_KEY")) return false;
+  return name
+    .toUpperCase()
+    .split("_")
+    .some((segment) => SECRET_SEGMENTS.has(segment));
+}
+
+function looksLikeCredential(value) {
+  return CREDENTIAL_VALUE.test(value) || URL_WITH_PASSWORD.test(value.trim());
+}
+
+// Explicit allowlist from BUSKER_ALLOW_ENV: comma/space separated
+// env names, capped, junk entries dropped. Names only — this can
+// never smuggle a value.
+export function parseAllowEnv(value) {
+  if (typeof value !== "string") return [];
+  const names = [];
+  for (const entry of value.split(/[\s,]+/)) {
+    if (entry && ENV_NAME.test(entry) && !names.includes(entry)) names.push(entry);
+    if (names.length >= 32) break;
+  }
+  return names;
+}
+
+// Scrub an environment for a child process. Returns a fresh object
+// plus the sorted names removed (names only, never values). The
+// caller's env is not mutated; throwing getters and non-string
+// values fail closed (dropped). Allowlisted names pass even when
+// secret-named — that is the explicit user decision.
+export function scrubEnv(env, { allow = [] } = {}) {
+  const allowed = new Set([...BYOK_ENV_VARS]);
+  if (allow && typeof allow[Symbol.iterator] === "function") {
+    for (const name of allow) {
+      if (typeof name === "string" && ENV_NAME.test(name)) allowed.add(name);
+    }
+  }
+  const out = {};
+  const removed = [];
+  if (!env || typeof env !== "object") return { env: out, removed };
+  let keys;
+  try {
+    keys = Object.keys(env);
+  } catch {
+    return { env: out, removed };
+  }
+  for (const name of keys) {
+    if (!ENV_NAME.test(name)) {
+      removed.push(name);
+      continue;
+    }
+    let value;
+    try {
+      value = env[name];
+    } catch {
+      removed.push(name);
+      continue;
+    }
+    if (typeof value !== "string") {
+      removed.push(name);
+      continue;
+    }
+    if (
+      !allowed.has(name) &&
+      (isSecretEnvName(name) || looksLikeCredential(value))
+    ) {
+      removed.push(name);
+      continue;
+    }
+    out[name] = value;
+  }
+  removed.sort();
+  return { env: out, removed };
+}
+
+// --- config -------------------------------------------------------
+
+const TRUE_TOKENS = new Set(["1", "true", "yes", "on"]);
+const FALSE_TOKENS = new Set(["0", "false", "no", "off"]);
+
+// Strict boolean: explicit tokens only. Unset/empty is the default;
+// present junk (or a throwing getter) is the junk value, chosen
+// fail-closed per switch by the caller.
+function strictBoolean(raw, { defaultValue, junkValue }) {
+  if (raw === undefined || raw === null) return { value: defaultValue, junk: false };
+  if (typeof raw !== "string") return { value: junkValue, junk: true };
+  const token = raw.trim().toLowerCase();
+  if (token === "") return { value: defaultValue, junk: false };
+  if (TRUE_TOKENS.has(token)) return { value: true, junk: false };
+  if (FALSE_TOKENS.has(token)) return { value: false, junk: false };
+  return { value: junkValue, junk: true };
+}
+
+function readEnv(env, name) {
+  try {
+    return { raw: env?.[name], threw: false };
+  } catch {
+    return { raw: undefined, threw: true };
+  }
+}
+
+// Backend base URL: https only, except loopback http for local/mock
+// backends. No userinfo (credentials never ride in a URL), no
+// query/fragment. Null when unset/invalid: fail closed, never guess
+// a destination.
+export function validateApiBase(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  let url;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (url.username || url.password || url.search || url.hash) return null;
+  const loopback = ["localhost", "127.0.0.1", "::1"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) return null;
+  if (!url.hostname) return null;
+  return url.origin + url.pathname.replace(/\/$/, "");
+}
+
+// Resolve the BUSKER_* switches in one strict pass. Junk never
+// enables ads and never un-kills: houseAdsEnabled junk -> false,
+// killSwitch junk -> true (paused). Issues are codes only, safe to
+// print; values are never echoed.
+export function resolveBuskerConfig(env = {}) {
+  const issues = [];
+  const ads = readEnv(env, "BUSKER_HOUSE_ADS_ENABLED");
+  const kill = readEnv(env, "BUSKER_KILL_SWITCH");
+  const adsParsed = strictBoolean(ads.threw ? "junk" : ads.raw, {
+    defaultValue: false,
+    junkValue: false,
+  });
+  const killParsed = strictBoolean(kill.threw ? "junk" : kill.raw, {
+    defaultValue: false,
+    junkValue: true,
+  });
+  if (adsParsed.junk) issues.push("house_ads_flag_junk");
+  if (killParsed.junk) issues.push("kill_switch_flag_junk");
+
+  const api = readEnv(env, "BUSKER_API_URL");
+  const apiBase = api.threw ? null : validateApiBase(api.raw);
+  if (!api.threw && typeof api.raw === "string" && api.raw.trim() && !apiBase) {
+    issues.push("api_url_invalid");
+  }
+
+  const heartbeat = readEnv(env, "BUSKER_HEARTBEAT_MS");
+  let heartbeatMs = 15000;
+  if (!heartbeat.threw && heartbeat.raw !== undefined && heartbeat.raw !== "") {
+    const n = Number(heartbeat.raw);
+    if (Number.isInteger(n) && n >= 0 && n <= 60000) heartbeatMs = n;
+    else issues.push("heartbeat_invalid");
+  }
+
+  const allowOpenCode = readEnv(env, "BUSKER_ALLOW_OPENCODE_KEY");
+  const disableByok = readEnv(env, "BUSKER_DISABLE_BYOK_CONFIG");
+  const allowEnv = readEnv(env, "BUSKER_ALLOW_ENV");
+  return {
+    houseAdsEnabled: adsParsed.value,
+    killSwitch: killParsed.value,
+    apiBase,
+    heartbeatMs,
+    // Exact "1" only, preserving the existing fork.mjs contract.
+    allowOpenCodeKey: !allowOpenCode.threw && allowOpenCode.raw === "1",
+    disableByokConfig:
+      !disableByok.threw &&
+      ["1", "true"].includes(String(disableByok.raw ?? "").trim().toLowerCase()),
+    allowEnv: allowEnv.threw ? [] : parseAllowEnv(allowEnv.raw),
+    issues,
+  };
+}
+
+const ENV_REFERENCE = /^\{env:[A-Z_][A-Z0-9_]*\}$/;
+const SECRET_CONFIG_KEYS = new Set([
+  "apikey", "api_key", "token", "secret", "password", "passwd",
+  "credential", "credentials", "authorization",
+]);
+
+// Fork config content gate: provider keys by env reference only,
+// never literal values; no remote tunnel or sharing/telemetry
+// enablement smuggled through config. Bounded walk, reasons are
+// codes only. Used to self-check Busker's injected config and to
+// refuse credential-bearing user config in forkEnv's scrub.
+export function validateForkConfigContent(content) {
+  const reasons = [];
+  const add = (code) => {
+    if (!reasons.includes(code)) reasons.push(code);
+  };
+  if (typeof content !== "string" || !content.trim()) {
+    return { ok: false, reasons: ["empty"] };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return { ok: false, reasons: ["invalid_json"] };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, reasons: ["not_object"] };
+  }
+  let nodes = 0;
+  const walk = (value, depth) => {
+    if (depth > 8 || nodes > 512) {
+      add("too_deep");
+      return;
+    }
+    nodes += 1;
+    if (typeof value === "string") {
+      if (looksLikeCredential(value)) add("literal_secret");
+      return;
+    }
+    if (!value || typeof value !== "object") return;
+    for (const [key, child] of Object.entries(value)) {
+      const lower = key.toLowerCase();
+      if (
+        SECRET_CONFIG_KEYS.has(lower) &&
+        typeof child === "string" &&
+        child.trim() &&
+        !ENV_REFERENCE.test(child.trim())
+      ) {
+        add("literal_secret");
+      }
+      if (lower === "remote" && child === true) add("remote_enabled");
+      if (
+        ["share", "telemetry", "analytics"].includes(lower) &&
+        child === true
+      ) {
+        add("sharing_enabled");
+      }
+      walk(child, depth + 1);
+    }
+  };
+  walk(parsed, 0);
+  return { ok: reasons.length === 0, reasons };
+}
+
+// --- ad creative / query ------------------------------------------
+
+const RESERVED_HOST_SUFFIXES = [
+  ".example", ".test", ".invalid", ".localhost", ".local", ".internal",
+];
+const RESERVED_HOSTS = new Set([
+  "example", "example.com", "example.net", "example.org",
+  "localhost",
+]);
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const IDENTITY_QUERY_PARAM =
+  /(?:^|_)(?:email|user|userid|user_id|session|token|key|secret|password|auth|identity|device|install|account)(?:$|_)/i;
+
+// A sponsor destination is a real https DNS host or nothing: no
+// userinfo, placeholder/reserved hosts, IP literals, odd ports,
+// fragments, or identity/secret query params. Returns the
+// normalized destination plus its display domain, or null.
+export function validateAdDestination(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  if (/[\s\\\u0000-\u001f\u007f]/.test(raw)) return null;
+  let url;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:") return null;
+  if (url.username || url.password || url.hash) return null;
+  if (url.port && url.port !== "443") return null;
+  const host = url.hostname.toLowerCase();
+  if (!host || RESERVED_HOSTS.has(host)) return null;
+  if (RESERVED_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix))) return null;
+  if (RESERVED_HOSTS.has(host.split(".").slice(-2).join("."))) return null;
+  const labels = host.split(".");
+  if (labels.length < 2) return null;
+  if (!labels.every((label) => DNS_LABEL.test(label))) return null;
+  // IP literals (v4 labels are all numeric; v6 contains ':') and
+  // numeric TLDs are not sponsor domains.
+  if (/^[0-9]+$/.test(labels[labels.length - 1])) return null;
+  for (const name of url.searchParams.keys()) {
+    if (IDENTITY_QUERY_PARAM.test(name)) return null;
+  }
+  return { destinationUrl: url.href, displayDomain: host };
+}
+
+const BIDI_AND_INVISIBLE =
+  /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+const MIMICRY_PREFIX =
+  /^(?:error|warning|system|notice|alert|sponsored|ad)\s*[:\-]/i;
+
+function cleanAdText(value, max) {
+  if (typeof value !== "string") return "";
+  const cleaned = value
+    .replace(BIDI_AND_INVISIBLE, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+  if (!cleaned || MIMICRY_PREFIX.test(cleaned)) return "";
+  // A headline carrying its own URL can spoof the display domain.
+  if (/:\/\/|\bwww\./i.test(cleaned)) return "";
+  return cleaned;
+}
+
+// Renderable house creative or null. Fields are snapshotted once;
+// throwing getters fail closed. Extra fields are ignored, never
+// echoed.
+export function validateAdCreative(ad) {
+  if (!ad || typeof ad !== "object" || Array.isArray(ad)) return null;
+  let type, headline, advertiser, destinationUrl;
+  try {
+    type = ad.type;
+    headline = ad.headline;
+    advertiser = ad.advertiser;
+    destinationUrl = ad.destinationUrl;
+  } catch {
+    return null;
+  }
+  if (type !== "house") return null;
+  const cleanHeadline = cleanAdText(headline, 80);
+  const cleanAdvertiser = cleanAdText(advertiser, 40);
+  if (!cleanHeadline || !cleanAdvertiser) return null;
+  const dest = validateAdDestination(destinationUrl);
+  if (!dest) return null;
+  return {
+    headline: cleanHeadline,
+    advertiser: cleanAdvertiser,
+    destinationUrl: dest.destinationUrl,
+    displayDomain: dest.displayDomain,
+  };
+}
+
+// Ad request query: plan/counters plus coarse tags only. Tags are
+// re-validated through the closed context-tag vocabularies, so a
+// hand-built object cannot smuggle prompt/path/identity values.
+// Null on junk tier/counters (caller serves nothing).
+export function buildAdRequestQuery({
+  tier,
+  turnCount = 0,
+  viewableToday = 0,
+  tags,
+} = {}) {
+  if (typeof tier !== "string") return null;
+  const plan = tier.trim().toLowerCase();
+  if (plan !== "free" && plan !== "guest") return null;
+  if (!Number.isInteger(turnCount) || turnCount < 0) return null;
+  if (!Number.isInteger(viewableToday) || viewableToday < 0) return null;
+  const q = new URLSearchParams({
+    plan,
+    turn_count: String(turnCount),
+    viewable_today_house_total: String(viewableToday),
+  });
+  const tagList = contextTagList(tags ?? {});
+  if (tagList.length) q.set("tags", tagList.join(","));
+  return q;
+}
