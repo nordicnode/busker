@@ -14,6 +14,14 @@
 // before any provider call and settles actual <= reserved. Nothing
 // here can spend: the only bundled provider is the deterministic
 // mock, enabled only by explicit env flag for tests/dev.
+//
+// PASS 255 selective hardening (nordicnode0012@gmail.com Space 52
+// files PASS 255 tar aa328ae7 vs 2a456a4; Space publishes no
+// read/download actions, so repo-native port of its
+// config/provider/completions intent, not verbatim): provider
+// results are validated before any settle/echo (a NaN cost must
+// never settle NaN), promo ids / pins / mock inputs are bounded
+// junk-safe. No real provider, promo still empty-allowlist off.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -37,17 +45,79 @@ export interface ProviderPort {
   complete(request: ProviderRequest): Promise<ProviderResult>;
 }
 
+const SANE_ID = /^[A-Za-z0-9][A-Za-z0-9._\-/:]*$/;
+export function isSaneProviderId(v: unknown, max = 256): v is string {
+  return (
+    typeof v === "string" &&
+    v.length >= 1 &&
+    v.length <= max &&
+    SANE_ID.test(v) &&
+    !v.includes("//") &&
+    !v.endsWith("/") &&
+    !v.endsWith(":")
+  );
+}
+
+/**
+ * Validate a provider result before settle/echo. Anything junk
+ * (NaN/negative/fractional cost or tokens, cached > input,
+ * non-string text/model/provider, control-bearing ids) is null:
+ * callers settle $0 and refuse, never echo it.
+ */
+export function validateProviderResult(
+  value: unknown,
+): ProviderResult | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const r = value as Record<string, unknown>;
+  const ints = ["costUsdMicros", "cachedTokens", "inputTokens", "outputTokens"];
+  for (const k of ints) {
+    if (!Number.isSafeInteger(r[k]) || (r[k] as number) < 0) return null;
+  }
+  if ((r.cachedTokens as number) > (r.inputTokens as number)) return null;
+  if (typeof r.text !== "string" || r.text.length > 1_000_000) return null;
+  if (!isSaneProviderId(r.model) || !isSaneProviderId(r.provider, 128)) {
+    return null;
+  }
+  return {
+    text: r.text,
+    model: r.model,
+    provider: r.provider,
+    costUsdMicros: r.costUsdMicros as number,
+    cachedTokens: r.cachedTokens as number,
+    inputTokens: r.inputTokens as number,
+    outputTokens: r.outputTokens as number,
+  };
+}
+
 /** Deterministic $0 mock. Never invents spend; echoes no prompt. */
 export function createMockProvider(model = "mock/mock-1"): ProviderPort {
+  const safeModel = isSaneProviderId(model) ? model : "mock/mock-1";
   return {
     async complete(request) {
+      if (
+        !request ||
+        !Array.isArray(request.messages) ||
+        request.messages.length === 0 ||
+        request.messages.length > 256 ||
+        request.messages.some(
+          (m) =>
+            !m ||
+            typeof m.role !== "string" ||
+            typeof m.content !== "string" ||
+            m.content.length > 200_000,
+        )
+      ) {
+        throw new Error("invalid provider request");
+      }
       const inputTokens = request.messages.reduce(
         (n, m) => n + Math.ceil(m.content.length / 4),
         0,
       );
       return {
         text: "[mock completion]",
-        model,
+        model: safeModel,
         provider: "mock",
         costUsdMicros: 0,
         cachedTokens: 0,
@@ -74,15 +144,33 @@ export const PROMO_BADGE =
  * paid model can never slip into the $0 route by config typo.
  */
 export function parsePromoConfig(raw: string | undefined): PromoConfig {
-  const models = (raw ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0 && (s.endsWith(":free") || s.includes("/promo")));
+  if (typeof raw !== "string" || raw.length > 16_384) {
+    return { models: [], badge: PROMO_BADGE };
+  }
+  const models = [
+    ...new Set(
+      raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(
+          (s) =>
+            s.length >= 3 &&
+            s.includes("/") &&
+            isSaneProviderId(s) &&
+            (s.endsWith(":free") || s.includes("/promo")),
+        ),
+    ),
+  ].slice(0, 64);
   return { models, badge: PROMO_BADGE };
 }
 
 export function isPromoModel(config: PromoConfig, model: string): boolean {
-  return config.models.includes(model);
+  return (
+    !!config &&
+    Array.isArray(config.models) &&
+    isSaneProviderId(model) &&
+    config.models.includes(model)
+  );
 }
 
 /**
@@ -94,9 +182,17 @@ export class SessionRoutePins {
   private pins = new Map<string, string>();
   private maxSessions: number;
   constructor(maxSessions = 10_000) {
-    this.maxSessions = maxSessions;
+    this.maxSessions =
+      Number.isSafeInteger(maxSessions) &&
+      maxSessions >= 1 &&
+      maxSessions <= 100_000
+        ? maxSessions
+        : 10_000;
   }
   pin(sessionId: string, route: string): string {
+    if (!isSaneProviderId(sessionId, 128) || !isSaneProviderId(route, 128)) {
+      return isSaneProviderId(route, 128) ? route : "default";
+    }
     const existing = this.pins.get(sessionId);
     if (existing !== undefined) return existing;
     if (this.pins.size >= this.maxSessions) {
@@ -119,5 +215,5 @@ export class SessionRoutePins {
 export function providerFromEnv(env: {
   BUSKER_MOCK_PROVIDER?: string;
 }): ProviderPort | null {
-  return env.BUSKER_MOCK_PROVIDER === "1" ? createMockProvider() : null;
+  return env?.BUSKER_MOCK_PROVIDER === "1" ? createMockProvider() : null;
 }

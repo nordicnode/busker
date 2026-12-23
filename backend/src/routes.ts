@@ -18,7 +18,9 @@ import {
 import type { SessionTracker } from "./session.ts";
 import {
   isPromoModel,
+  isSaneProviderId,
   SessionRoutePins,
+  validateProviderResult,
   type PromoConfig,
   type ProviderPort,
 } from "./provider.ts";
@@ -38,6 +40,11 @@ import {
 //   settles at $0 with provider_not_configured; promo is $0-only,
 //   allowlisted models, badge + explicit opt-in required; paid
 //   settles actual cost capped at the reservation.
+// - PASS 255 selective hardening: strict bounded completion schema
+//   (unknown/credential fields refused, never ignored), provider
+//   results validated in every mode before settle/echo, provider
+//   throws in promo/Plus are 502 not uncaught, paid settle is
+//   never NaN/above reservation.
 
 export interface BudgetPort {
   reserve(input: {
@@ -137,44 +144,73 @@ export function parseCompletionRequest(value: unknown): CompletionRequest | null
     return null;
   }
   const raw = value as Record<string, unknown>;
-  if (typeof raw.session_id !== "string" || raw.session_id.length === 0) {
-    return null;
+  // Strict schema: unknown fields (incl. any api_key a client must
+  // never send Busker) refuse the request, never silently ignored.
+  const allowed = [
+    "session_id", "mode", "tier", "route", "max_cost_usd_micros",
+    "model", "promo_opt_in", "messages",
+  ];
+  for (const key of Object.keys(raw)) {
+    if (!allowed.includes(key)) return null;
   }
+  if (!isSaneProviderId(raw.session_id, 128)) return null;
   if (raw.mode !== "byok" && raw.mode !== "promo" && raw.mode !== "paid") {
     return null;
   }
-  const tier = raw.tier ?? "free";
+  const tier = "tier" in raw ? raw.tier : "free";
   if (tier !== "free" && tier !== "guest") return null;
-  const route = raw.route ?? "default";
-  if (typeof route !== "string" || route.length === 0) return null;
-  const maxCost = raw.max_cost_usd_micros ?? 0;
+  const route = "route" in raw ? raw.route : "default";
+  if (!isSaneProviderId(route, 128)) return null;
+  const maxCost = "max_cost_usd_micros" in raw ? raw.max_cost_usd_micros : 0;
   if (
-    typeof maxCost !== "number" ||
-    !Number.isInteger(maxCost) ||
-    maxCost < 0 ||
-    maxCost > 100_000_000
+    !Number.isSafeInteger(maxCost) ||
+    (maxCost as number) < 0 ||
+    (maxCost as number) > 100_000_000
   ) {
     return null;
   }
   if (raw.mode === "paid" && maxCost === 0) return null;
-  if (!Array.isArray(raw.messages) || raw.messages.length === 0) return null;
-  for (const message of raw.messages) {
-    if (typeof message !== "object" || message === null) return null;
-    const m = message as Record<string, unknown>;
-    if (typeof m.role !== "string" || typeof m.content !== "string") {
-      return null;
-    }
-  }
-  const model = raw.model ?? null;
-  if (model !== null && (typeof model !== "string" || model.length === 0)) {
+  if ("promo_opt_in" in raw && typeof raw.promo_opt_in !== "boolean") {
     return null;
   }
+  if (
+    !Array.isArray(raw.messages) ||
+    raw.messages.length === 0 ||
+    raw.messages.length > 256
+  ) {
+    return null;
+  }
+  let totalContent = 0;
+  for (const message of raw.messages) {
+    if (typeof message !== "object" || message === null || Array.isArray(message)) {
+      return null;
+    }
+    const m = message as Record<string, unknown>;
+    for (const key of Object.keys(m)) {
+      if (key !== "role" && key !== "content") return null;
+    }
+    if (
+      m.role !== "system" &&
+      m.role !== "user" &&
+      m.role !== "assistant" &&
+      m.role !== "tool"
+    ) {
+      return null;
+    }
+    if (typeof m.content !== "string" || m.content.length > 200_000) {
+      return null;
+    }
+    totalContent += m.content.length;
+    if (totalContent > 1_000_000) return null;
+  }
+  const model = "model" in raw ? raw.model : null;
+  if (model !== null && !isSaneProviderId(model)) return null;
   return {
     sessionId: raw.session_id,
     mode: raw.mode,
     tier,
     route,
-    maxCostUsdMicros: maxCost,
+    maxCostUsdMicros: maxCost as number,
     model,
     promoOptIn: raw.promo_opt_in === true,
     messages: (raw.messages as { role: string; content: string }[]).map(
@@ -338,13 +374,23 @@ export async function handleCompletions(
         403,
       );
     }
-    const result = await deps.provider.complete({
-      sessionId: parsed.sessionId,
-      route: pinnedRoute,
-      mode: "promo",
-      messages: parsed.messages,
-      maxCostUsdMicros: 0,
-    });
+    let result;
+    try {
+      result = validateProviderResult(
+        await deps.provider.complete({
+          sessionId: parsed.sessionId,
+          route: pinnedRoute,
+          mode: "promo",
+          messages: parsed.messages,
+          maxCostUsdMicros: 0,
+        }),
+      );
+    } catch {
+      return json({ error: "provider_error", fallback: ["byok"] }, 502);
+    }
+    if (!result) {
+      return json({ error: "provider_error", fallback: ["byok"] }, 502);
+    }
     await recordCacheTurn(result.inputTokens, result.cachedTokens);
     if (result.costUsdMicros !== 0) {
       // A promo route that reports cost is a bug/config error: refuse
@@ -383,13 +429,23 @@ export async function handleCompletions(
         501,
       );
     }
-    const result = await deps.provider.complete({
-      sessionId: parsed.sessionId,
-      route: pinnedRoute,
-      mode: "paid",
-      messages: parsed.messages,
-      maxCostUsdMicros: parsed.maxCostUsdMicros,
-    });
+    let result;
+    try {
+      result = validateProviderResult(
+        await deps.provider.complete({
+          sessionId: parsed.sessionId,
+          route: pinnedRoute,
+          mode: "paid",
+          messages: parsed.messages,
+          maxCostUsdMicros: parsed.maxCostUsdMicros,
+        }),
+      );
+    } catch {
+      return json({ error: "provider_error", fallback: ["byok"] }, 502);
+    }
+    if (!result || result.costUsdMicros > parsed.maxCostUsdMicros) {
+      return json({ error: "provider_error", fallback: ["byok"] }, 502);
+    }
     await recordCacheTurn(result.inputTokens, result.cachedTokens);
     return json({
       status: "ok",
@@ -550,18 +606,19 @@ export async function handleCompletions(
   }
   let actual = 0;
   try {
-    const result = await deps.provider.complete({
-      sessionId: parsed.sessionId,
-      route: pinnedRoute,
-      mode: "paid",
-      messages: parsed.messages,
-      maxCostUsdMicros: parsed.maxCostUsdMicros,
-    });
-    // Never settle above the reservation (zero overshoot, ADR-0008).
-    actual = Math.min(
-      Math.max(0, Math.floor(result.costUsdMicros)),
-      parsed.maxCostUsdMicros,
+    const result = validateProviderResult(
+      await deps.provider.complete({
+        sessionId: parsed.sessionId,
+        route: pinnedRoute,
+        mode: "paid",
+        messages: parsed.messages,
+        maxCostUsdMicros: parsed.maxCostUsdMicros,
+      }),
     );
+    if (!result) throw new Error("invalid provider result");
+    // Never settle above the reservation (zero overshoot, ADR-0008);
+    // validated safe-integer cost, so settle is never NaN.
+    actual = Math.min(result.costUsdMicros, parsed.maxCostUsdMicros);
     if (decision.reservationId) {
       await deps.budget.settle(decision.reservationId, actual);
     }

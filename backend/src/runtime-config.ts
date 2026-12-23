@@ -9,6 +9,10 @@
 // pool $0 stays fail-closed in src/pool.ts / src/routes.ts.
 //
 // Beta seed before traffic (HAL/Mikey provisioning, not done in
+// PASS 255 selective hardening: unknown keys, unbounded/control
+// routes and throwing getters fail closed (kill-switch.ts agrees
+// on the same KV value); returned route lists are frozen.
+//
 // code): exactly BETA_CONFIG_SEED below, daily_paid_pool absent
 // ($0), sponsors off, enabling vars unset.
 
@@ -22,7 +26,7 @@ export const BETA_CONFIG_SEED = Object.freeze({
   paused: true,
   global_daily_cap_micro_usd: 1_000_000,
   signups_enabled: false,
-  disabled_routes: [] as string[],
+  disabled_routes: Object.freeze([]) as readonly string[],
   pool_enabled: false,
   ads_enabled: false,
 });
@@ -39,28 +43,38 @@ export interface RuntimeConfig {
   dailyCapUsdMicros: number;
 }
 
-const FAIL_CLOSED: RuntimeConfig = {
+const FAIL_CLOSED: RuntimeConfig = Object.freeze({
   valid: false,
   seeded: true,
   paused: true,
   signupsEnabled: false,
   poolEnabled: false,
   adsEnabled: false,
-  disabledRoutes: [],
+  disabledRoutes: Object.freeze([]) as unknown as string[],
   dailyCapUsdMicros: 0,
-};
+});
 
 /** Absent key: bootstrap, everything spend-related off. */
-export const BOOTSTRAP_RUNTIME_CONFIG: RuntimeConfig = {
+export const BOOTSTRAP_RUNTIME_CONFIG: RuntimeConfig = Object.freeze({
   valid: true,
   seeded: false,
   paused: false,
   signupsEnabled: false,
   poolEnabled: false,
   adsEnabled: false,
-  disabledRoutes: [],
+  disabledRoutes: Object.freeze([]) as unknown as string[],
   dailyCapUsdMicros: DAILY_CAP_HARD_USD_MICROS,
-};
+});
+
+export const RUNTIME_CONFIG_KEYS = Object.freeze([
+  "paused",
+  "signups_enabled",
+  "pool_enabled",
+  "ads_enabled",
+  "global_daily_cap_micro_usd",
+  "disabled_routes",
+  "model_routes_disabled",
+]);
 
 function isBool(v: unknown): v is boolean {
   return typeof v === "boolean";
@@ -73,18 +87,30 @@ function isBool(v: unknown): v is boolean {
  * Returns a frozen single-read copy.
  */
 export function parseRuntimeConfig(value: unknown): RuntimeConfig {
+  try {
+    return parseRuntimeConfigInner(value);
+  } catch {
+    return FAIL_CLOSED;
+  }
+}
+
+function parseRuntimeConfigInner(value: unknown): RuntimeConfig {
   if (value === null || value === undefined) {
     return BOOTSTRAP_RUNTIME_CONFIG;
   }
   if (typeof value !== "object" || Array.isArray(value)) return FAIL_CLOSED;
   let bytes: number;
   try {
-    bytes = JSON.stringify(value).length;
+    bytes = new TextEncoder().encode(JSON.stringify(value)).length;
   } catch {
     return FAIL_CLOSED;
   }
   if (bytes === 0 || bytes > RUNTIME_CONFIG_MAX_BYTES) return FAIL_CLOSED;
   const raw = value as Record<string, unknown>;
+  // Unknown key = typo'd flag or foreign writer: garbled, closed.
+  for (const key of Object.keys(raw)) {
+    if (!RUNTIME_CONFIG_KEYS.includes(key)) return FAIL_CLOSED;
+  }
   if (!isBool(raw.paused)) return FAIL_CLOSED;
   for (const key of ["signups_enabled", "pool_enabled", "ads_enabled"]) {
     if (key in raw && !isBool(raw[key])) return FAIL_CLOSED;
@@ -115,7 +141,14 @@ export function parseRuntimeConfig(value: unknown): RuntimeConfig {
       const routes = raw[key];
       if (
         !Array.isArray(routes) ||
-        routes.some((r) => typeof r !== "string" || r.trim().length === 0)
+        routes.length > 128 ||
+        routes.some(
+          (r) =>
+            typeof r !== "string" ||
+            r.trim().length === 0 ||
+            r.trim().length > 128 ||
+            /[\s\u0000-\u001f\u007f]/.test(r.trim()),
+        )
       ) {
         return FAIL_CLOSED;
       }
@@ -130,7 +163,7 @@ export function parseRuntimeConfig(value: unknown): RuntimeConfig {
     signupsEnabled: raw.signups_enabled === true,
     poolEnabled: raw.pool_enabled === true,
     adsEnabled: raw.ads_enabled === true,
-    disabledRoutes,
+    disabledRoutes: Object.freeze(disabledRoutes) as unknown as string[],
     dailyCapUsdMicros: dailyCap,
   });
 }
@@ -160,6 +193,14 @@ export function waitlistView(config: RuntimeConfig): {
   collects: never[];
   join_route: null;
 } {
+  if (!config || typeof config !== "object") {
+    return {
+      state: "paused",
+      signups_available: false,
+      collects: [],
+      join_route: null,
+    };
+  }
   const signupsAvailable =
     config.valid && config.signupsEnabled && !config.paused;
   return {
