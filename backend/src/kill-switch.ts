@@ -38,6 +38,19 @@
 // PASS 269 selective hardening (Space PASS 269 tar 7573cf8e vs
 // d344f43, repo-native): route-list entries snapshotted once
 // before sizing, agreeing with runtime-config.ts.
+// PASS 272 selective hardening (Space PASS 272 tar df2eb319 vs
+// 426cc23, repo-native): a junk entry in the bootstrap route
+// var fails closed instead of being silently dropped (an
+// operator disable that cannot be read must not re-enable a
+// route), and a throwing CONFIG getter fails closed.
+// PASS 287 selective hardening (Space PASS 287 tar 074a35c1 vs
+// 75aa311, repo-native): a disabled-route entry that can never
+// match a parsed completion route (wildcard, punctuation or
+// C1/bidi controls outside the sane-id charset) is an operator
+// disable that would silently do nothing: both parsers and the
+// bootstrap var fail closed instead of reporting it disabled.
+import { isSaneProviderId } from "./provider.ts";
+
 export interface KillSwitchConfig {
   /** Hard stop: every tier, every route. The emergency switch. */
   paused: boolean;
@@ -71,13 +84,13 @@ export function parseKillSwitchConfig(vars: {
     if (parts.length > 128) return FAIL_CLOSED;
     for (const part of parts) {
       const route = part.trim();
-      if (
-        route.length >= 1 &&
-        route.length <= 128 &&
-        ![...route].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127)
-      ) {
-        routes.add(route);
+      // Empty var = no disables; any other junk entry is an
+      // unreadable operator disable: fail closed, never drop it.
+      if (route.length === 0 && parts.length === 1) continue;
+      if (!isSaneProviderId(route, 128)) {
+        return FAIL_CLOSED;
       }
+      routes.add(route);
     }
   }
   return {
@@ -199,11 +212,7 @@ function parseKillSwitchOverrideInner(
       for (const entry of routes) {
         if (typeof entry !== "string") return FAIL_CLOSED;
         const route = entry.trim();
-        if (
-          route.length === 0 ||
-          route.length > 128 ||
-          [...route].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127)
-        ) {
+        if (!isSaneProviderId(route, 128)) {
           return FAIL_CLOSED;
         }
         union.add(route);
@@ -227,7 +236,10 @@ export async function loadKillSwitchConfig(env: {
   const fallback = parseKillSwitchConfig(env);
   let stored: unknown;
   try {
-    stored = await env.CONFIG.get(KILL_SWITCH_KV_KEY, {
+    const config = env.CONFIG;
+    const get = config?.get;
+    if (typeof get !== "function") return FAIL_CLOSED;
+    stored = await (get as (key: string, options: { type: "json"; cacheTtl: number }) => Promise<unknown>).call(config, KILL_SWITCH_KV_KEY, {
       type: "json",
       // Shortest edge cache KV allows, so a flip lands fast.
       cacheTtl: 30,
@@ -284,12 +296,10 @@ export function evaluateCapacity(
   if (
     paused !== false ||
     !["free", "guest", "plus", "byok"].includes(tier as string) ||
-    typeof route !== "string" ||
-    route.length === 0 ||
-    route.length > 128 ||
-    [...route].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127) ||
+    !isSaneProviderId(route, 128) ||
     !Number.isSafeInteger(pool) ||
     (pool as number) < 0 ||
+    (pool as number) > 1_000_000 ||
     !Number.isSafeInteger(committed) ||
     (committed as number) < 0 ||
     !disabledRoutes ||
