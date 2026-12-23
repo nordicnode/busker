@@ -113,8 +113,9 @@ describe("SessionCwdInstructions", () => {
 
       expect(loaded).toEqual(baseline)
       expect(loaded.values["core/cwd-instructions"]).toBeUndefined()
-      expect(loaded.text).toContain(`  Working directory: ${directory}`)
-      expect(loaded.text).toContain(`  Workspace root folder: ${directory}`)
+      expect(loaded.text).toContain("  Working directory: . (relative paths and commands resolve here)")
+      expect(loaded.text).toContain("  Workspace root folder: .")
+      expect(loaded.text).not.toContain(directory)
     }),
   )
 
@@ -146,7 +147,7 @@ describe("SessionCwdInstructions", () => {
       expect(loaded.values["core/environment"]).toBe(
         [
           "<env>",
-          "  Working directory: gpu:/work/app",
+          "  Working directory: . (relative paths and commands resolve here)",
           "  Machine: gpu",
           "  Commands and relative paths run on gpu, not on this server.",
           "</env>",
@@ -197,9 +198,9 @@ describe("SessionCwdInstructions", () => {
 
       const loaded = yield* readInitial(yield* load(at(local, "/elsewhere")))
 
-      expect(loaded.text).toContain("  Working directory: /elsewhere")
+      expect(loaded.text).toContain("  Working directory: . (relative paths and commands resolve here)")
       expect(loaded.text).toContain(`  Platform: ${process.platform}`)
-      expect(loaded.text).not.toContain("Workspace root folder")
+      expect(loaded.text).toContain("  Workspace root folder: ../project")
       expect(loaded.text).toContain("Instructions from: /elsewhere/AGENTS.md\nElsewhere rules")
     }),
   )
@@ -216,8 +217,7 @@ describe("SessionCwdInstructions", () => {
       const updated = yield* readUpdate(yield* load(at(gpu, "/work/other")), initialized)
 
       expect(updated.changed).toBe(true)
-      expect(updated.text).toContain("The environment you are running in is now:")
-      expect(updated.text).toContain("  Working directory: gpu:/work/other")
+      expect(updated.text).not.toContain("The environment you are running in is now:")
       expect(updated.text).toContain("Instructions from: gpu:/work/other/AGENTS.md\nOther rules")
     }),
   )
@@ -248,7 +248,7 @@ describe("SessionCwdInstructions", () => {
       remote.state.offline = true
       const offline = yield* readInitial(yield* load(at(remote.environment, "/work/app")))
       expect(offline.values["core/cwd-instructions"]).toBeUndefined()
-      expect(offline.text).toContain("  Working directory: far:/work/app")
+      expect(offline.text).toContain("  Machine: far")
     }),
   )
 
@@ -292,7 +292,7 @@ describe("SessionCwdInstructions", () => {
 
       const loaded = yield* readInitial(yield* load(at(gpu, "/work/app")))
       expect(loaded.values["core/cwd-instructions"]).toBeUndefined()
-      expect(loaded.text).toContain("  Working directory: gpu:/work/app")
+      expect(loaded.text).toContain("  Machine: gpu")
     }),
   )
 
@@ -307,7 +307,7 @@ describe("SessionCwdInstructions", () => {
 
       const loaded = yield* readInitial(yield* load(at(local, "/repo")))
       expect(loaded.values["core/cwd-instructions"]).toBeUndefined()
-      expect(loaded.text).toContain("  Working directory: /repo")
+      expect(loaded.text).toContain("  Workspace root folder: .")
     }),
   )
 

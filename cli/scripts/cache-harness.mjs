@@ -6,6 +6,12 @@
 // real provider, key, or spend:
 //
 //   node cli/scripts/cache-harness.mjs [--turns 6] [--json] [--keep]
+//     [--root <dir>]
+//
+// --root pins the project/home dirs under <dir> (kept, not deleted)
+// so two runs in different roots can compare system-prompt hashes:
+// the shared head must be identical across project paths
+// (docs/CACHING.md). Without it, a fresh temp dir is used.
 //
 // It starts a local mock OpenAI-compatible provider, runs a scripted
 // multi-turn `busker run` session against it (the mock answers each
@@ -298,10 +304,24 @@ function runBuskerTurn({ buskerBin, projectDir, homeDir, turn, sessionId, timeou
   });
 }
 
-export async function runHarness({ turns = 6, keep = false, timeoutMs = 180_000 } = {}) {
+export function parseHarnessArgs(args) {
+  const value = (flag) => {
+    const i = args.indexOf(flag);
+    return i >= 0 ? args[i + 1] : undefined;
+  };
+  const turns = value("--turns");
+  return {
+    turns: turns === undefined ? 6 : Number(turns),
+    keep: args.includes("--keep") || value("--root") !== undefined,
+    root: value("--root"),
+    json: args.includes("--json"),
+  };
+}
+
+export async function runHarness({ turns = 6, keep = false, timeoutMs = 180_000, root: rootArg } = {}) {
   const here = dirname(fileURLToPath(import.meta.url)); // cli/scripts
   const buskerBin = join(here, "..", "bin", "busker.js");
-  const root = mkdtempSync(join(tmpdir(), "busker-cache-harness-"));
+  const root = rootArg ?? mkdtempSync(join(tmpdir(), "busker-cache-harness-"));
   const projectDir = join(root, "project");
   const homeDir = join(root, "home");
   const captured = [];
@@ -405,16 +425,15 @@ function printReport(report) {
   }
   const systems = new Set(report.described.filter((d) => d.toolNames?.length).map((d) => d.systemHash));
   const toolOrders = new Set(report.described.filter((d) => d.toolNames?.length).map((d) => d.toolNames.join(",")));
-  console.log(`distinct system-prompt hashes (main): ${systems.size}; distinct tool orders (main): ${toolOrders.size}`);
+  console.log(`distinct system-prompt hashes (main): ${systems.size} (${[...systems].join(", ")}); ` +
+    `distinct tool orders (main): ${toolOrders.size}`);
 }
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 if (isMain) {
-  const args = process.argv.slice(2);
-  const turnsArg = args.indexOf("--turns");
-  const turns = turnsArg >= 0 ? Number(args[turnsArg + 1]) : 6;
-  const report = await runHarness({ turns, keep: args.includes("--keep") });
-  if (args.includes("--json")) {
+  const options = parseHarnessArgs(process.argv.slice(2));
+  const report = await runHarness(options);
+  if (options.json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
     printReport(report);

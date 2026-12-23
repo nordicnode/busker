@@ -39,15 +39,30 @@ const lockFor = (directory: string) => {
   return created
 }
 
-const description = (directory: string, skills: string) =>
-  [
+// Busker patch (docs/CACHING.md shared head): render paths under the
+// user's home as `~/...` so the system head is byte-identical across
+// users; file tools and the shell expand `~`. Paths outside home
+// (custom XDG dirs) stay absolute — correctness over cache sharing.
+// Re-sync must re-apply this.
+const display = (home: string, target: string) => {
+  const rel = path.relative(home, target)
+  if (rel === "") return "~"
+  if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return target
+  return `~/${rel.split(path.sep).join("/")}`
+}
+
+const description = (home: string, directory: string, skills: string) => {
+  const files = display(home, directory)
+  const skillDir = display(home, skills)
+  return [
     "Your personal workspace for helping this user across all projects and sessions. It persists between conversations and nothing in it is loaded automatically, so look here before asking the user something they may have told you before, and before redoing work.",
-    `- ${path.join(directory, "memory")}: what you know about the user and want to remember: preferences, people, accounts, decisions, corrections they gave you. Notes that only apply to one project go in a folder per project, ${path.join(directory, "memory", "projects", "<name>")}, named after the project. Rules every contributor should follow belong in the project's own AGENTS.md instead.`,
-    `- ${path.join(directory, "docs")}: documents you write or manage for the user.`,
-    `- ${path.join(directory, "scripts")}: reusable scripts you build for recurring tasks.`,
-    `- ${skills}: skills you write for the user's recurring workflows, one per ${path.join(skills, "<name>", "SKILL.md")} in the standard SKILL.md format. They load automatically as available skills across sessions.`,
+    `- ${files}/memory: what you know about the user and want to remember: preferences, people, accounts, decisions, corrections they gave you. Notes that only apply to one project go in a folder per project, ${files}/memory/projects/<name>, named after the project. Rules every contributor should follow belong in the project's own AGENTS.md instead.`,
+    `- ${files}/docs: documents you write or manage for the user.`,
+    `- ${files}/scripts: reusable scripts you build for recurring tasks.`,
+    `- ${skillDir}: skills you write for the user's recurring workflows, one per ${skillDir}/<name>/SKILL.md in the standard SKILL.md format. They load automatically as available skills across sessions.`,
     "Read, write, reorganize and delete anything in it whenever it helps. Keep files small and well named so grep finds them. Don't use it for throwaway scratch work.",
   ].join("\n")
+}
 
 const maintenance = (
   directory: string,
@@ -97,7 +112,7 @@ export const Plugin = define({
         Reference.LocalSource.make({
           type: "local",
           path: AbsolutePath.make(directory),
-          description: description(directory, skills),
+          description: description(global.home, directory, skills),
         }),
       )
     })

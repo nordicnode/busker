@@ -4,11 +4,15 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Reference } from "@opencode/core/reference"
 import { ReferenceInstructions } from "@opencode/core/reference/instructions"
+import { Global } from "@opencode/util/global"
 import { it } from "./lib/effect"
 import { readInitial, readUpdate } from "./lib/instructions"
 
 const instructionsLayer = (referenceLayer: Layer.Layer<Reference.Service>) =>
-  AppNodeBuilder.build(ReferenceInstructions.node, [Reference.node.replace(referenceLayer)])
+  AppNodeBuilder.build(ReferenceInstructions.node, [
+    Reference.node.replace(referenceLayer),
+    Global.node.replace(Layer.succeed(Global.Service, Global.make({ home: "/home/test" }))),
+  ])
 
 describe("ReferenceInstructions", () => {
   it.effect("lists available references in the instructions", () =>
@@ -26,6 +30,49 @@ describe("ReferenceInstructions", () => {
           Layer.mock(Reference.Service, {
             list: () =>
               Effect.succeed([
+                Reference.Info.make({
+                  name: "docs",
+                  path: AbsolutePath.make("/docs"),
+                  description: "Use for product documentation",
+                  source: Reference.LocalSource.make({
+                    type: "local",
+                    path: AbsolutePath.make("/docs"),
+                    description: "Use for product documentation",
+                  }),
+                }),
+              ]),
+          }),
+        ),
+      ),
+    ),
+  )
+
+  // Busker patch: home paths render as ~/... so the system head is
+  // byte-identical across users (docs/CACHING.md shared head).
+  it.effect("renders paths under home as ~/... and keeps outside paths absolute", () =>
+    Effect.gen(function* () {
+      const instructions = yield* ReferenceInstructions.Service
+      const generation = yield* readInitial(yield* instructions.load())
+
+      expect(generation.text).toContain("<path>~/.local/share/opencode/files</path>")
+      expect(generation.text).not.toContain("/home/test")
+      expect(generation.text).toContain("<path>/docs</path>")
+    }).pipe(
+      Effect.provide(
+        instructionsLayer(
+          Layer.mock(Reference.Service, {
+            list: () =>
+              Effect.succeed([
+                Reference.Info.make({
+                  name: "files",
+                  path: AbsolutePath.make("/home/test/.local/share/opencode/files"),
+                  description: "Personal workspace",
+                  source: Reference.LocalSource.make({
+                    type: "local",
+                    path: AbsolutePath.make("/home/test/.local/share/opencode/files"),
+                    description: "Personal workspace",
+                  }),
+                }),
                 Reference.Info.make({
                   name: "docs",
                   path: AbsolutePath.make("/docs"),
