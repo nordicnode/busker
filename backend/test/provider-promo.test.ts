@@ -69,7 +69,7 @@ test("promo needs opt-in + allowlisted model, costs $0, badge shown", async () =
   assert.equal(res.status, 200);
   const body = (await res.json()) as Record<string, unknown>;
   assert.equal(body.cost_usd_micros, 0);
-  assert.match(body.badge, /Promo/);
+  assert.match(String(body.badge), /Promo/);
   assert.equal(d.budgetState.spentUsdMicros, 0);
 });
 
@@ -123,8 +123,8 @@ test("refresh rotation revokes old jti; replay fails", async () => {
     githubClientId: "cid",
     jwtSecret: "test-secret",
     fetchFn: fetch,
-    loadKillSwitch: async () => ({ paused: false, signupsEnabled: true, disabledRoutes: new Set() }),
-    users: { findByGithubId: async () => null, upsert: async () => ({ id: "u1", tier: "free" }) },
+    loadKillSwitch: async () => ({ paused: false, signupsEnabled: true, disabledRoutes: new Set<string>() }),
+    users: { findByGithubId: async () => null, upsert: async () => ({ id: "u1", tier: "free" as const }) },
     nowSeconds: () => now,
     newUserId: () => "u1",
     refreshStore: store,
