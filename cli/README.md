@@ -132,3 +132,48 @@ Real Gemini BYOK test found 2 warts, fixed overlay-only in
   from a temp dir with `--model`), `busker doctor` reports prewarm
   status, and a successful fork run marks
   `$XDG_CACHE_HOME/busker/prewarmed` (default `~/.cache/busker/`).
+
+## Cache prefix-stability harness (B-018, 2026-12-23)
+
+`node cli/scripts/cache-harness.mjs --turns 6` runs a scripted
+multi-turn `busker run` session against a local mock
+OpenAI-compatible provider (127.0.0.1 only, dummy key, no spend;
+mock answers each turn with an `execute` edit of hello.txt, then
+final text after the tool result), captures every request body, and
+reports exact common-prefix bytes between consecutive main requests
+plus a simulated exact-prefix cache hit ratio (tokens estimated as
+bytes/4). Manual only: it needs bun plus upstream deps installed
+(`bun install --filter @opencode/cli` in `cli/upstream`), which CI
+does not install. CI runs the computation's unit tests on fixture
+bodies (`cli/test/cache-harness.test.mjs`, 9 tests).
+
+First real run, 2026-12-23, 6 turns, all exit 0, 69 s total:
+13 requests captured (12 main, 1 auxiliary title request), hello.txt
+ended `line0`..`line6`. Main bodies 30,726 -> 34,846 bytes.
+System prompt identical across all 12 main requests (22,373 bytes,
+1 hash); tool order identical every request
+(cancel, question, skill, subagent, execute). No timestamps or
+session IDs diverged inside the session: every consecutive pair
+diverges exactly where history grew.
+
+Two ratios, because wire order is not render order:
+
+- Raw body prefix: 69.4% cumulative including cold, 73.9-76.7%
+  warm. The fork's JSON puts `tools` after `messages`, so the
+  unchanged ~7.7 KB tool block sits after the divergence point and
+  counts as a miss. Pessimistic lower bound.
+- Canonical prefix (system + tools + history, how providers render
+  the prompt before tokenising): 91.1% cumulative including cold,
+  98.7-99.0% warm, 98.9% from turn 5 onward.
+
+Honest limits: mock provider, bytes/4 token estimate, canonical
+rendering is an assumption about the provider, and 6 short turns
+have a head-dominated prompt (22 KB system + 7.7 KB tools vs small
+history). This does not prove the B-018 gate (>=90% cumulative,
+>=95% turns 5-20 on the real route); it proves the fork's prompt
+construction is append-only and prefix-stable in-session, which is
+the property the gate depends on. One wart: the system-prompt hash
+differed between 2 runs in different temp dirs at identical length,
+so something path-like is embedded in the head — in-session stable,
+but it breaks the shared-head-across-users rule in docs/CACHING.md
+and is worth a follow-up.
