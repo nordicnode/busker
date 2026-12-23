@@ -12,6 +12,14 @@ import { createD1HouseCounters } from "./ads/counters.mjs";
 import { consumeAnalyticsBatch } from "./analytics.ts";
 import { runNightlyPool } from "./nightly.ts";
 import { handleTransparency } from "./transparency.ts";
+import {
+  authenticate,
+  createD1UserStore,
+  handleDevicePoll,
+  handleDeviceStart,
+  handleRefresh,
+  type AuthDeps,
+} from "./auth/index.ts";
 
 // House ads stay disabled until HAL flips this on approved
 // destinations/approver (Mikey's call). Placeholder creatives are
@@ -27,16 +35,30 @@ export { GlobalBudget } from "./budget/global-budget.ts";
 // validated analytics queue consumer,
 // /v1/ads/next + POST /v1/ads/impression (house-only, disabled,
 // placeholder serves nothing, D1 counters in migrations/0005),
-// and POST /v1/agent/completions
+// GitHub device-flow auth + session JWT (src/auth/index.ts; fails
+// closed until GITHUB_OAUTH_CLIENT_ID + SESSION_JWT_SECRET are set),
+// and POST /v1/agent/completions behind that auth middleware,
 // enforcing the runtime kill-switch + daily paid pool reserve/settle
-// (src/routes.ts). No auth and no provider route yet, so admitted
-// paid/promo requests settle at $0 with provider_not_configured.
+// (src/routes.ts). No provider route yet, so admitted paid/promo
+// requests settle at $0 with provider_not_configured.
 // Do not expose to external users.
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json" },
   });
+}
+
+function authDeps(env: Env): AuthDeps {
+  return {
+    githubClientId: env.GITHUB_OAUTH_CLIENT_ID || undefined,
+    jwtSecret: env.SESSION_JWT_SECRET || undefined,
+    fetchFn: fetch,
+    loadKillSwitch: () => loadKillSwitchConfig(env),
+    users: createD1UserStore(env.DB),
+    nowSeconds: () => Math.floor(Date.now() / 1000),
+    newUserId: () => crypto.randomUUID(),
+  };
 }
 
 function routeDeps(env: Env): RouteDeps {
@@ -49,6 +71,7 @@ function routeDeps(env: Env): RouteDeps {
     budget: stub,
     today: () => new Date().toISOString().slice(0, 10),
     newReservationId: () => crypto.randomUUID(),
+    authenticate: (request) => authenticate(request, authDeps(env)),
   };
 }
 
@@ -77,6 +100,15 @@ export default {
         paid_providers: pool.providers,
         models: [],
       });
+    }
+    if (request.method === "POST" && url.pathname === "/v1/auth/device/start") {
+      return handleDeviceStart(request, authDeps(env));
+    }
+    if (request.method === "POST" && url.pathname === "/v1/auth/device/poll") {
+      return handleDevicePoll(request, authDeps(env));
+    }
+    if (request.method === "POST" && url.pathname === "/v1/auth/refresh") {
+      return handleRefresh(request, authDeps(env));
     }
     if (request.method === "POST" && url.pathname === "/v1/agent/completions") {
       return handleCompletions(request, routeDeps(env));

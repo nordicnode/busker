@@ -9,7 +9,9 @@ skeleton summary; where it disagrees with the plan, the plan wins.
 busker CLI (OpenCode fork, B-002, not done)
   | HTTPS, session JWT
 Cloudflare Worker (backend/, TypeScript)
-  |- auth/JWT verify        stub: not implemented
+  |- auth/JWT verify        GitHub device flow + 15-min HS256 session JWT
+                            (backend/src/auth/index.ts; fails closed until
+                            GITHUB_OAUTH_CLIENT_ID + SESSION_JWT_SECRET set)
   |- kill-switch check      stub: backend/src/kill-switch.ts (config only)
   |- per-user budget        stub: UserBudget Durable Object shell
   |- model routing/proxy    stub: not implemented, no provider calls
@@ -24,9 +26,15 @@ Queues (async analytics) - validated aggregate-counter consumer built
 
 ## Endpoints (plan 6.4)
 
-Only `GET /health` and `GET /v1/config` respond, and both are stubs.
-Everything else returns `501 not_implemented`. No auth exists yet, so
-nothing here may be exposed to external users.
+Wired: `/health`, `/v1/config`, `/v1/transparency`, house ads
+(disabled), nightly pool cron, analytics queue consumer,
+`POST /v1/auth/device/start|poll`, `POST /v1/auth/refresh`, and
+`POST /v1/agent/completions` + `GET /v1/usage` behind session-JWT
+auth middleware (kill-switch paused stops auth too;
+signups_enabled=false blocks new users; GitHub account must be
+>= 30 days old). No provider route yet and refresh JWTs are
+stateless (no revocation store), so nothing here may be exposed to
+external users.
 
 ## Data (plan 7)
 

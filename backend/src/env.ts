@@ -14,4 +14,8 @@ export interface Env {
   FIXED_INFRA_USD_MICROS_PER_DAY?: string;
   /** Comma-separated paid provider ids serving today; empty = none. */
   PAID_PROVIDERS?: string;
+  /** GitHub OAuth app client id (public identifier). Empty = auth off. */
+  GITHUB_OAUTH_CLIENT_ID?: string;
+  /** Session JWT HMAC secret, set via `wrangler secret put`. */
+  SESSION_JWT_SECRET?: string;
 }

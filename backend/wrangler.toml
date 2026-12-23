@@ -23,6 +23,10 @@ MIN_CLI_VERSION = "0.0.0"
 # Missing/invalid fails the pool closed to $0. No paid providers yet.
 FIXED_INFRA_USD_MICROS_PER_DAY = "333334"
 PAID_PROVIDERS = ""
+# GitHub OAuth app client id (public identifier). Empty = auth fails
+# closed with auth_not_configured. SESSION_JWT_SECRET is a wrangler
+# secret, never a var.
+GITHUB_OAUTH_CLIENT_ID = ""
 
 [triggers]
 crons = ["5 0 * * *"]
@@ -73,6 +77,10 @@ MIN_CLI_VERSION = "0.0.0"
 # Missing/invalid fails the pool closed to $0. No paid providers yet.
 FIXED_INFRA_USD_MICROS_PER_DAY = "333334"
 PAID_PROVIDERS = ""
+# GitHub OAuth app client id (public identifier). Empty = auth fails
+# closed with auth_not_configured. SESSION_JWT_SECRET is a wrangler
+# secret, never a var.
+GITHUB_OAUTH_CLIENT_ID = ""
 
 [env.dev.triggers]
 crons = ["5 0 * * *"]
@@ -116,6 +124,10 @@ MIN_CLI_VERSION = "0.0.0"
 # Missing/invalid fails the pool closed to $0. No paid providers yet.
 FIXED_INFRA_USD_MICROS_PER_DAY = "333334"
 PAID_PROVIDERS = ""
+# GitHub OAuth app client id (public identifier). Empty = auth fails
+# closed with auth_not_configured. SESSION_JWT_SECRET is a wrangler
+# secret, never a var.
+GITHUB_OAUTH_CLIENT_ID = ""
 
 [env.prod.triggers]
 crons = ["5 0 * * *"]
