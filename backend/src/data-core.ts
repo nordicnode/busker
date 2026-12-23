@@ -1,11 +1,13 @@
-// DATA core wiring (nordicnode0011@gmail.com CORE1 18/18, CORE2
-// 18/18, CORE3 20/20 reported; exact source not available HAL-side,
-// selective repo-native landing, not verbatim). Aggregates only:
-// provider cache-hit metrics, usage/pool transparency, and cost
-// ledger reconciliation over usage_ledger-shaped rows. No per-user
-// data, prompts, or payment references; junk fails closed (null),
-// never invented figures. Pool $0 stays fail-closed; nothing here
-// spends, serves, or publishes on its own authority.
+// DATA core wiring (nordicnode0011@gmail.com CORE1 56/56, CORE2
+// 47/47, seed 53/53 reported; exact source not available HAL-side,
+// selective repo-native landing, not verbatim; earlier CORE slice
+// landed PR #139). Aggregates only: provider cache-hit metrics,
+// usage/pool transparency, cost ledger reconciliation over
+// usage_ledger-shaped rows, and a deterministic synthetic seed
+// fixture. No per-user data, prompts, or payment references; junk
+// fails closed (null), never invented figures. Pool $0 stays
+// fail-closed; nothing here spends, serves, or publishes on its
+// own authority. Seed rows are synthetic, never real usage.
 
 import { reconcileLedger } from "./ledger.ts";
 
@@ -20,60 +22,87 @@ export interface UsageRow {
 
 const ROUTE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const MAX_ROWS = 10_000;
+/** B-018 alert floor: cache-hit rate below 85% is an incident. */
+export const CACHE_ALERT_FLOOR_BPS = 8_500;
 
 function isCount(v: unknown): v is number {
   return Number.isSafeInteger(v) && (v as number) >= 0;
 }
 
-/** Strict row validation; null refuses the whole input. */
+/** Strict row validation; null refuses the whole input. Single-read
+ * snapshot: throwing/flipping getters refuse, never throw. */
 export function validateUsageRows(input: unknown): UsageRow[] | null {
-  if (!Array.isArray(input) || input.length > MAX_ROWS) return null;
-  const seen = new Set<string>();
-  const rows: UsageRow[] = [];
-  for (const raw of input) {
-    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-      return null;
+  try {
+    if (!Array.isArray(input) || input.length > MAX_ROWS) return null;
+    const seen = new Set<string>();
+    const rows: UsageRow[] = [];
+    for (const raw of input) {
+      if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+        return null;
+      }
+      const r = raw as Record<string, unknown>;
+      const keys = Object.keys(r).sort();
+      const want = [
+        "cachedTokens", "costUsdMicros", "inputTokens",
+        "outputTokens", "requests", "route",
+      ];
+      if (keys.length !== want.length || keys.some((k, i) => k !== want[i])) {
+        return null;
+      }
+      const route = r.route;
+      const requests = r.requests;
+      const inputTokens = r.inputTokens;
+      const cachedTokens = r.cachedTokens;
+      const outputTokens = r.outputTokens;
+      const costUsdMicros = r.costUsdMicros;
+      if (typeof route !== "string" || !ROUTE.test(route)) return null;
+      if (seen.has(route)) return null;
+      seen.add(route);
+      if (
+        !isCount(requests) || !isCount(inputTokens) ||
+        !isCount(cachedTokens) || !isCount(outputTokens) ||
+        !isCount(costUsdMicros)
+      ) return null;
+      if (cachedTokens > inputTokens) return null;
+      // Consistency: tokens/cost with zero requests is corrupt
+      // aggregate data, not a real route-day.
+      if (requests === 0 &&
+          (inputTokens > 0 || outputTokens > 0 || costUsdMicros > 0)) {
+        return null;
+      }
+      rows.push({
+        route, requests, inputTokens, cachedTokens,
+        outputTokens, costUsdMicros,
+      });
     }
-    const r = raw as Record<string, unknown>;
-    const keys = Object.keys(r).sort();
-    const want = [
-      "cachedTokens", "costUsdMicros", "inputTokens",
-      "outputTokens", "requests", "route",
-    ];
-    if (keys.length !== want.length || keys.some((k, i) => k !== want[i])) {
-      return null;
-    }
-    if (typeof r.route !== "string" || !ROUTE.test(r.route)) return null;
-    if (seen.has(r.route)) return null;
-    seen.add(r.route);
-    if (
-      !isCount(r.requests) || !isCount(r.inputTokens) ||
-      !isCount(r.cachedTokens) || !isCount(r.outputTokens) ||
-      !isCount(r.costUsdMicros)
-    ) return null;
-    if ((r.cachedTokens as number) > (r.inputTokens as number)) return null;
-    rows.push({
-      route: r.route,
-      requests: r.requests as number,
-      inputTokens: r.inputTokens as number,
-      cachedTokens: r.cachedTokens as number,
-      outputTokens: r.outputTokens as number,
-      costUsdMicros: r.costUsdMicros as number,
-    });
+    return rows.sort((a, b) => (a.route < b.route ? -1 : 1));
+  } catch {
+    return null;
   }
-  return rows.sort((a, b) => (a.route < b.route ? -1 : 1));
 }
 
+/** Exact floor bps via BigInt: part*10_000 overflows doubles long
+ * before safe-integer inputs do. */
 function bps(part: number, whole: number): number | null {
   if (whole <= 0) return null;
-  return Math.floor((part * 10_000) / whole);
+  return Number((BigInt(part) * 10_000n) / BigInt(whole));
+}
+
+export interface RouteCacheMetrics extends UsageRow {
+  cacheHitRateBps: number | null;
+  uncachedTokens: number;
+  belowAlertFloor: boolean;
 }
 
 export interface ProviderCacheMetrics {
-  routes: Array<UsageRow & { cacheHitRateBps: number | null }>;
-  totals: Omit<UsageRow, "route"> & { cacheHitRateBps: number | null };
+  routes: RouteCacheMetrics[];
+  totals: Omit<UsageRow, "route"> & {
+    cacheHitRateBps: number | null;
+    uncachedTokens: number;
+  };
   /** B-018 alert floor: cumulative below 85% with any input tokens. */
   belowAlertFloor: boolean;
+  routesBelowAlertFloor: string[];
 }
 
 /** CORE1: cache-hit/provider metrics aggregation. */
@@ -92,16 +121,30 @@ export function providerCacheMetrics(
     totals.cachedTokens += r.cachedTokens;
     totals.outputTokens += r.outputTokens;
     totals.costUsdMicros += r.costUsdMicros;
-    if (!Number.isSafeInteger(totals.costUsdMicros) ||
-        !Number.isSafeInteger(totals.inputTokens)) return null;
+    if (!Object.values(totals).every(Number.isSafeInteger)) return null;
   }
   const rate = bps(totals.cachedTokens, totals.inputTokens);
+  const routes = rows.map((r) => {
+    const routeRate = bps(r.cachedTokens, r.inputTokens);
+    return {
+      ...r,
+      cacheHitRateBps: routeRate,
+      uncachedTokens: r.inputTokens - r.cachedTokens,
+      belowAlertFloor:
+        routeRate !== null && routeRate < CACHE_ALERT_FLOOR_BPS,
+    };
+  });
   return {
-    routes: rows.map((r) => ({
-      ...r, cacheHitRateBps: bps(r.cachedTokens, r.inputTokens),
-    })),
-    totals: { ...totals, cacheHitRateBps: rate },
-    belowAlertFloor: rate !== null && rate < 8_500,
+    routes,
+    totals: {
+      ...totals,
+      cacheHitRateBps: rate,
+      uncachedTokens: totals.inputTokens - totals.cachedTokens,
+    },
+    belowAlertFloor: rate !== null && rate < CACHE_ALERT_FLOOR_BPS,
+    routesBelowAlertFloor: routes
+      .filter((r) => r.belowAlertFloor)
+      .map((r) => r.route),
   };
 }
 
@@ -111,7 +154,13 @@ export interface UsagePoolTransparency {
   remainingUsdMicros: number;
   overspendUsdMicros: number;
   utilisationBps: number | null;
+  poolZero: boolean;
   spendByRouteUsdMicros: Record<string, number>;
+  routes: Array<{
+    route: string;
+    spendUsdMicros: number;
+    shareOfSpendBps: number | null;
+  }>;
   publishAuthorized: false;
 }
 
@@ -135,7 +184,13 @@ export function usagePoolTransparency(
     remainingUsdMicros: Math.max(0, poolUsdMicros - spend),
     overspendUsdMicros: Math.max(0, spend - poolUsdMicros),
     utilisationBps: bps(spend, poolUsdMicros),
+    poolZero: poolUsdMicros === 0,
     spendByRouteUsdMicros,
+    routes: rows.map((r) => ({
+      route: r.route,
+      spendUsdMicros: r.costUsdMicros,
+      shareOfSpendBps: bps(r.costUsdMicros, spend),
+    })),
     publishAuthorized: false,
   };
 }
@@ -175,5 +230,57 @@ export function reconcileCostLedger(
     deltaUsdMicros: delta,
     matched: delta === 0 && result.discrepancies.length === 0,
     discrepancies: result.discrepancies,
+  };
+}
+
+export interface SeededUsageFixture {
+  synthetic: true;
+  publishAuthorized: false;
+  seed: number;
+  rows: UsageRow[];
+}
+
+/** Seed: deterministic synthetic aggregate fixture (mulberry32) for
+ * dashboard/transparency development. Same seed, same rows, every
+ * run; labelled synthetic and never publishable as real usage.
+ * Rows pass validateUsageRows by construction. */
+export function seededUsageFixture(
+  seed: unknown,
+  routeCount: unknown = 3,
+): SeededUsageFixture | null {
+  if (!isCount(seed) || seed > 0xffff_ffff) return null;
+  if (!isCount(routeCount) || routeCount < 1 || routeCount > 64) {
+    return null;
+  }
+  let state = seed >>> 0;
+  const next = (): number => {
+    state = (state + 0x6d2b_79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+  const rows: UsageRow[] = [];
+  for (let i = 0; i < routeCount; i++) {
+    const requests = 1 + Math.floor(next() * 500);
+    const inputTokens = requests * (500 + Math.floor(next() * 9_500));
+    const cachedTokens = Math.floor(inputTokens * (0.8 + next() * 0.2));
+    const outputTokens = requests * (20 + Math.floor(next() * 480));
+    const costUsdMicros =
+      Math.floor((inputTokens - cachedTokens) / 10) +
+      Math.floor(outputTokens / 2);
+    rows.push({
+      route: `seed-route-${i + 1}`,
+      requests, inputTokens, cachedTokens, outputTokens,
+      costUsdMicros,
+    });
+  }
+  const validated = validateUsageRows(rows);
+  if (!validated) return null;
+  return {
+    synthetic: true,
+    publishAuthorized: false,
+    seed,
+    rows: validated,
   };
 }
