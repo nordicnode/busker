@@ -4,7 +4,6 @@ import { parseKillSwitchConfig } from "../src/kill-switch.ts";
 import { EMPTY_POOL, type DailyPaidPool } from "../src/pool.ts";
 import { PoolBudget } from "../src/budget/pool-budget.ts";
 import {
-  handleAdsNext,
   handleCompletions,
   handleUsage,
   type RouteDeps,
@@ -156,16 +155,6 @@ test("usage share from server count only; client cannot inflate", async () => {
   assert.equal(body.yesterday_revenue_usd_micros, 1_400_000);
   assert.deepEqual(body.paid_providers, ["deepseek-direct"]);
   assert.equal(body.last_request_cost_usd_micros, null);
-});
-
-test("house ad is static, labelled Ad, advertiser Busker", async () => {
-  const res = handleAdsNext();
-  assert.equal(res.status, 200);
-  const body = (await res.json()) as Json;
-  assert.equal(body.ad.kind, "house");
-  assert.equal(body.ad.label, "Ad");
-  assert.equal(body.ad.advertiser, "Busker");
-  assert.ok(body.ad.headline.length > 0 && body.ad.headline.length <= 160);
 });
 
 test("usage ignores client active_free_users when no server count", async () => {

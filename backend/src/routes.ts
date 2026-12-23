@@ -239,18 +239,3 @@ export async function handleUsage(
     last_request_cost_usd_micros: null,
   });
 }
-
-/** Static house ad (plan 8): launch fill is Busker's own, labelled Ad. */
-export function handleAdsNext(): Response {
-  return json({
-    ad: {
-      id: "house-busker-sponsor",
-      kind: "house",
-      label: "Ad",
-      advertiser: "Busker",
-      headline:
-        "Busker's paid models are funded by sponsors, never by selling your code. Sponsor Busker to keep Free running.",
-      url: null,
-    },
-  });
-}
