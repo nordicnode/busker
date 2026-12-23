@@ -32,7 +32,7 @@
 // code): exactly BETA_CONFIG_SEED below, daily_paid_pool absent
 // ($0), sponsors off, enabling vars unset.
 
-import { KILL_SWITCH_KV_KEY } from "./kill-switch.ts";
+import { isValidPaidPauseReason, KILL_SWITCH_KV_KEY } from "./kill-switch.ts";
 import { isSaneProviderId } from "./provider.ts";
 
 export const RUNTIME_CONFIG_MAX_BYTES = 16_384;
@@ -91,6 +91,7 @@ export const RUNTIME_CONFIG_KEYS = Object.freeze([
   "global_daily_cap_micro_usd",
   "disabled_routes",
   "model_routes_disabled",
+  "paid_pause_reason",
 ]);
 
 function isBool(v: unknown): v is boolean {
@@ -129,6 +130,7 @@ function parseRuntimeConfigInner(value: unknown): RuntimeConfig {
   const capValue = raw.global_daily_cap_micro_usd;
   const disabledRaw = raw.disabled_routes;
   const legacyRaw = raw.model_routes_disabled;
+  const pauseReason = raw.paid_pause_reason;
   // Snapshot entries once: sizing and validation see the same list.
   const disabledValue = Array.isArray(disabledRaw)
     ? [...disabledRaw] : disabledRaw;
@@ -140,13 +142,17 @@ function parseRuntimeConfigInner(value: unknown): RuntimeConfig {
     bytes = new TextEncoder().encode(
       JSON.stringify({
         paused, signups, poolFlag, adsFlag, capValue,
-        disabledValue, legacyRoutesValue,
+        disabledValue, legacyRoutesValue, pauseReason,
       }),
     ).length;
   } catch {
     return FAIL_CLOSED;
   }
   if (bytes === 0 || bytes > RUNTIME_CONFIG_MAX_BYTES) return FAIL_CLOSED;
+  // Same rule as kill-switch.ts: a junk reason garbles the value.
+  if (pauseReason !== undefined && !isValidPaidPauseReason(pauseReason)) {
+    return FAIL_CLOSED;
+  }
   if (!isBool(paused)) return FAIL_CLOSED;
   for (const flag of [signups, poolFlag, adsFlag]) {
     if (flag !== undefined && !isBool(flag)) return FAIL_CLOSED;

@@ -60,6 +60,23 @@ export interface KillSwitchConfig {
 
 export const KILL_SWITCH_KV_KEY = "kill-switch";
 
+/** Optional `paid_pause_reason` in the KV value: why paid models were
+ * paused (written by the over-cap guard, src/over-cap-guard.ts, with
+ * pool_enabled:false). Ids and money figures only, never user
+ * content. Printable ASCII, 1..256 chars; anything else is garbled
+ * and fails the whole value closed in both parsers. It never
+ * enables anything: resuming is an operator write of
+ * pool_enabled:true (and removing the reason). */
+export const PAID_PAUSE_REASON_MAX = 256;
+export function isValidPaidPauseReason(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length >= 1 &&
+    value.length <= PAID_PAUSE_REASON_MAX &&
+    /^[\x20-\x7e]+$/.test(value)
+  );
+}
+
 /** Bootstrap defaults from deploy-time vars. Not the live switch. */
 export function parseKillSwitchConfig(vars: {
   SIGNUPS_ENABLED?: string;
@@ -151,6 +168,7 @@ function parseKillSwitchOverrideInner(
     "global_daily_cap_micro_usd",
     "disabled_routes",
     "model_routes_disabled",
+    "paid_pause_reason",
   ];
   for (const key of Object.keys(raw)) {
     if (!known.includes(key)) return FAIL_CLOSED;
@@ -163,6 +181,7 @@ function parseKillSwitchOverrideInner(
   const cap = raw.global_daily_cap_micro_usd;
   const disabledRaw = raw.disabled_routes;
   const legacyRaw = raw.model_routes_disabled;
+  const pauseReason = raw.paid_pause_reason;
   const disabledValue = Array.isArray(disabledRaw)
     ? [...disabledRaw] : disabledRaw;
   const legacyRoutesValue = Array.isArray(legacyRaw)
@@ -174,13 +193,16 @@ function parseKillSwitchOverrideInner(
       JSON.stringify({
         paused: pausedValue, signups: signupsValue, poolFlag: poolValue,
         adsFlag: adsValue, capValue: cap,
-        disabledValue, legacyRoutesValue,
+        disabledValue, legacyRoutesValue, pauseReason,
       }),
     ).length;
   } catch {
     return FAIL_CLOSED;
   }
   if (bytes === 0 || bytes > 16_384) return FAIL_CLOSED;
+  if (pauseReason !== undefined && !isValidPaidPauseReason(pauseReason)) {
+    return FAIL_CLOSED;
+  }
   for (const flag of [signupsValue, poolValue, adsValue]) {
     if (flag !== undefined && typeof flag !== "boolean") return FAIL_CLOSED;
   }

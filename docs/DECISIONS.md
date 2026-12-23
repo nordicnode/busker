@@ -151,3 +151,35 @@ totals include it, which is the conservative direction. Publishing it
 as its own Open Books line needs a schema version bump (follow-up).
 This mirrors ADR-0008's leaked-reservation rule: a request that might
 have run is never treated as free.
+
+**Amendment (2026-12-23): over-cap spend is a critical alert that
+pauses paid models.** A `provider_over_cap` settle means real spend
+above the reservation, outside the pool, so it is an incident, not
+routine (`backend/src/over-cap-guard.ts`, called from the over-cap
+branch in routes.ts whether or not the settle landed):
+
+- **Auto-pause:** the KV kill-switch value gets `pool_enabled:false`
+  (paid Free/Guest stop; promo and BYOK keep working) plus
+  `paid_pause_reason` = `provider_over_cap request_id=<reservation id>
+  overage_usd_micros=<n> at=<iso>`: ids and money only, never user
+  content. Both KV parsers accept that optional key (printable ASCII,
+  1..256 chars; junk fails the whole value closed). An absent or
+  garbled KV value is already closed and is left untouched.
+- **Critical alert:** source `provider` (the legacy source no
+  observer reconciles, already allowed by migration 0011, so no new
+  migration), kind `provider_over_cap`, scope per request, payload
+  with request id, reserved, provider-reported, overage and the pause
+  outcome. An unacked critical already blocks the paid gate in every
+  isolate at once (KV takes about a minute). Delivered to
+  `ALERT_WEBHOOK_URL` when set (https only).
+- **Idempotent per request:** an in-isolate memo, an
+  `ON CONFLICT DO NOTHING` alert insert (a replay never clears an
+  ack; the webhook fires only for a new row), and no KV write when
+  the pool is already off (the first reason is kept).
+- **Fail closed:** if the pause write or the alert write fails, or a
+  port is missing, the isolate latches paid closed
+  (`503 paid_paused_over_cap`) and the alert records
+  `paid_pause=write_failed`.
+- **Manual resume only:** nothing automatic un-pauses. An operator
+  writes `pool_enabled:true` (and removes `paid_pause_reason`) in KV,
+  and acks the alert (hal|mikey + reason).
