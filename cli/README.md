@@ -50,13 +50,39 @@ Figma-terms adjacent; Busker does not offer Figma integration. The
 row was also dropped from `packages/plugins/README.md`. Re-sync must
 re-apply this removal too.
 
+Patched after import (2026-12-23, caching shared head,
+docs/CACHING.md rule 2): the system prompt embedded absolute paths,
+so the head differed per user/project and provider prefix caches
+could not reuse it across sessions. Three minimal upstream edits,
+each marked "Busker patch" in-file; re-sync must re-apply all three:
+
+- `packages/core/src/instructions/builtins.ts` — environment block
+  renders `Working directory: .` and the workspace root relative to
+  it, never absolute paths (machine cwd likewise; machine name kept).
+- `packages/core/src/plugin/home-memory.ts` — personal-workspace
+  description renders home paths as `~/...` (outside-home XDG dirs
+  stay absolute).
+- `packages/core/src/reference/instructions.ts` — reference `<path>`
+  renders home paths as `~/...`, outside-home paths absolute.
+
+File tools and the shell expand `~`, and relative paths/commands
+already resolve in the working directory, so nothing the model
+could do before is lost; `pwd` recovers the absolute path. Project
+instruction headers (`Instructions from: /abs/AGENTS.md`) remain
+project-specific by design — project instructions sit after the
+shared head. Upstream tests updated/added in
+`packages/core/test/instructions/builtins.test.ts`,
+`session-cwd-instructions.test.ts`, `reference-instructions.test.ts`
+(25 pass, bun, 2026-12-23; Busker CI does not run upstream tests).
+
 Rebrand is overlay-only (`cli/src/busker/fork.mjs`): binary name
 `busker`, fork commands (`run`, `mini`, `models`, `auth`, ...) delegate
 via `cli/src/busker/fork-entry.mjs` (preloads the Solid JSX runtime,
 then imports upstream `packages/cli/src/index.ts`), BYOK provider
 config (env-var key references only, Anthropic + DeepSeek direct
-included, legal re-check pending). No prompt mutation
-(docs/CACHING.md). Delegation preserves the caller's cwd: the fork
+included, legal re-check pending). No prompt mutation beyond the
+shared-head path rendering above (docs/CACHING.md). Delegation
+preserves the caller's cwd: the fork
 resolves the session location and project `opencode.json` from
 `process.cwd()`. The overlay defaults `OPENCODE_DISABLE_AUTOUPDATE=1`
 and `OPENCODE_DISABLE_MODELS_FETCH=1` for the fork child so Busker
@@ -181,8 +207,19 @@ have a head-dominated prompt (22 KB system + 7.7 KB tools vs small
 history). This does not prove the B-018 gate (>=90% cumulative,
 >=95% turns 5-20 on the real route); it proves the fork's prompt
 construction is append-only and prefix-stable in-session, which is
-the property the gate depends on. One wart: the system-prompt hash
-differed between 2 runs in different temp dirs at identical length,
-so something path-like is embedded in the head — in-session stable,
-but it breaks the shared-head-across-users rule in docs/CACHING.md
-and is worth a follow-up.
+the property the gate depends on.
+
+Shared-head wart fixed 2026-12-23: the system-prompt hash differed
+between runs in different temp dirs because the head embedded the
+home-files reference paths and the absolute working/workspace
+directories (first divergence at byte 18,636 of 22,274). The three
+upstream patches above render those as `~/...` / `.` / relative.
+Verified: 1-turn mock runs in `/tmp/busker-head-aaaa` and
+`/tmp/busker-head-bbbbbbbb-longer` (different path lengths) produce
+byte-identical system prompts, 22,086 bytes, SHA-256
+`2dc2f76a64d9a1830b1973b67b3b945246ddaf94a11998329f5d251206f2f4bb`
+both. Compare future runs with `--root <dir>` (pins project/home
+dirs, kept) — the report prints the system-prompt hash. Re-run of
+the 6-turn harness after the fix: canonical 91.1% cumulative
+including cold, 98.9% from request #8 onward (unchanged); raw
+69.2% cumulative.

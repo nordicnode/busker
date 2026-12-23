@@ -1,9 +1,22 @@
 export * as ReferenceInstructions from "./instructions.js"
 
+import path from "path"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { Global } from "@opencode/util/global"
 import { Context, Effect, Layer, Schema } from "effect"
 import { Reference } from "../reference.js"
 import { Instructions } from "../instructions/index.js"
+
+// Busker patch (docs/CACHING.md shared head): render reference paths
+// under the user's home as `~/...` so the system head is
+// byte-identical across users; file tools and the shell expand `~`.
+// Paths outside home stay absolute. Re-sync must re-apply this.
+const display = (home: string, target: string) => {
+  const rel = path.relative(home, target)
+  if (rel === "") return "~"
+  if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return target
+  return `~/${rel.split(path.sep).join("/")}`
+}
 
 const Summary = Schema.Struct({
   name: Schema.String,
@@ -52,6 +65,7 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const references = yield* Reference.Service
+    const global = yield* Global.Service
 
     return Service.of({
       load: Effect.fn("ReferenceInstructions.load")(function* () {
@@ -59,7 +73,7 @@ const layer = Layer.effect(
           .filter((reference) => reference.description !== undefined)
           .map((reference) => ({
             name: reference.name,
-            path: reference.path,
+            path: display(global.home, reference.path),
             description: reference.description,
           }))
           .toSorted((a, b) => a.name.localeCompare(b.name))
@@ -79,4 +93,4 @@ const layer = Layer.effect(
   }),
 )
 
-export const node = makeLocationNode({ service: Service, layer, deps: [Reference.node] })
+export const node = makeLocationNode({ service: Service, layer, deps: [Reference.node, Global.node] })

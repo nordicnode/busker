@@ -119,9 +119,13 @@ describe("HomeMemoryPlugin", () => {
 
       expect(directory.endsWith(path.join("data", "files"))).toBe(true)
       expect(projectMemory?.path).toBe(homeMemory?.path)
-      expect(homeMemory?.description).toContain(path.join(directory, "memory", "projects"))
-      expect(homeMemory?.description).toContain(path.join(directory, "scripts"))
-      expect(homeMemory?.description).toContain(path.join("config", "skills", "<name>", "SKILL.md"))
+      // Busker patch: description renders home paths as ~/... for the
+      // shared cache head, never the absolute home directory.
+      expect(homeMemory?.description).toContain("~/")
+      expect(homeMemory?.description).toContain("/memory/projects/<name>")
+      expect(homeMemory?.description).toContain("/scripts:")
+      expect(homeMemory?.description).toContain("/config/skills/<name>/SKILL.md")
+      expect(homeMemory?.description).not.toContain(directory)
 
       const folders = yield* Effect.promise(() => fs.readdir(directory))
       expect(folders.toSorted()).toEqual(["docs", "memory", "scripts"])

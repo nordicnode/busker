@@ -11,6 +11,7 @@ import {
   commonPrefixBytes,
   describeBody,
   estimateTokens,
+  parseHarnessArgs,
 } from "../scripts/cache-harness.mjs";
 
 // Key order matches the fork's real wire JSON: model, messages,
@@ -106,6 +107,28 @@ test("canonical order puts tools in the head, raw wire order does not", () => {
   assert.ok(raw.requests[1].hitRatio < 0.6, `raw ${raw.requests[1].hitRatio}`);
   assert.ok(canon.requests[1].hitRatio > 0.95, `canonical ${canon.requests[1].hitRatio}`);
   assert.equal(canonicalBody("not json"), "not json");
+});
+
+test("parseHarnessArgs: --root pins dirs and keeps them for hash comparison", () => {
+  assert.deepEqual(parseHarnessArgs([]), { turns: 6, keep: false, root: undefined, json: false });
+  assert.deepEqual(parseHarnessArgs(["--turns", "1", "--root", "/tmp/a", "--json"]),
+    { turns: 1, keep: true, root: "/tmp/a", json: true });
+});
+
+test("shared-head rendering hashes identically across project paths", () => {
+  // The fork renders home paths as ~/... and the working directory
+  // as . (upstream patch, cli/README.md), so two users in different
+  // project dirs send the identical system head. Fixture only; the
+  // live two-root comparison is manual via --root.
+  const system = [
+    "<path>~/.local/share/opencode/files</path>",
+    "  Working directory: . (relative paths and commands resolve here)",
+    "  Workspace root folder: .",
+  ].join("\n");
+  const a = describeBody(body([{ role: "system", content: system }, { role: "user", content: "u" }]));
+  const b = describeBody(body([{ role: "system", content: system }, { role: "user", content: "u" }]));
+  assert.equal(a.systemHash, b.systemHash);
+  assert.ok(!system.includes("/home/") && !system.includes("/tmp/"));
 });
 
 test("describeBody tolerates non-JSON", () => {

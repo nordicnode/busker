@@ -1,5 +1,6 @@
 export * as InstructionBuiltIns from "./builtins.js"
 
+import path from "path"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Context, DateTime, Effect, Layer, Schema } from "effect"
 import { Global } from "@opencode/util/global"
@@ -77,6 +78,13 @@ const layer = Layer.effect(
 /**
  * The environment block. A cwd on a paired machine is a different computer, so this server's
  * workspace, repository and platform are left out rather than claimed for it.
+ *
+ * Busker patch (docs/CACHING.md shared head): no absolute paths. The
+ * system head must be byte-identical across users and project paths so
+ * provider prefix caches can reuse it, so the working directory is
+ * always `.` (relative paths and commands already resolve there) and
+ * the workspace root is relative to it. A model that genuinely needs
+ * the absolute path can run `pwd`. Re-sync must re-apply this.
  */
 function environment(
   cwd: Cwd | undefined,
@@ -87,21 +95,28 @@ function environment(
     readonly platform: string
   },
 ) {
+  const working = "  Working directory: . (relative paths and commands resolve here)"
   if (!cwd || (cwd.machine === undefined && cwd.path === local.directory))
     return box([
-      `  Working directory: ${local.directory}`,
-      `  Workspace root folder: ${local.projectDirectory}`,
+      working,
+      `  Workspace root folder: ${relative(local.directory, local.projectDirectory)}`,
       `  Is directory a git repo: ${local.git}`,
       `  Platform: ${local.platform}`,
     ])
   if (cwd.machine)
     return box([
-      `  Working directory: ${cwd.path}`,
+      working,
       `  Machine: ${cwd.machine}`,
       `  Commands and relative paths run on ${cwd.machine}, not on this server.`,
     ])
-  return box([`  Working directory: ${cwd.path}`, `  Platform: ${local.platform}`])
+  return box([
+    working,
+    `  Workspace root folder: ${relative(cwd.path, local.projectDirectory)}`,
+    `  Platform: ${local.platform}`,
+  ])
 }
+
+const relative = (from: string, to: string) => path.relative(from, to).replaceAll("\\", "/") || "."
 
 const box = (lines: ReadonlyArray<string>) => ["<env>", ...lines, "</env>"].join("\n")
 
