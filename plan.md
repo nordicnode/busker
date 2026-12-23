@@ -2,7 +2,7 @@
 
 > Product name: **Busker** — a busker plays for free and is paid by the crowd; Busker is a free coding agent paid for by sponsors.
 > Owner: Mikey Bailey (GitHub: nordicnode), Chico, California
-> Version: 1.1 — 2026-12-23 (zero-loss funding model, ADR-0007; overrides v1.0 wherever they conflict)
+> Version: 1.2 — 2026-12-23 (zero-loss ADR-0007; flat community sponsorship, Godot tooling at launch, docs freeze; overrides earlier versions wherever they conflict)
 > Audience: an autonomous agent team. Read Sections 0–2 fully before picking up any task. Every task in Section 13 has an ID, an owner lane, dependencies and acceptance criteria.
 
 ---
@@ -24,6 +24,7 @@
    - **Radical transparency.** Users can always see why their budget is what it is: today's pool, yesterday's revenue, our costs, and which providers serve them (`/usage`, public Open Books page).
    - The runtime kill-switch and revenue-pegged daily paid pool (Section 9.5) must exist before any external user gets access. Paid models for Free users stay off until a direct sponsor or ad network has actually paid (money received, not just signed).
    - Pull requests open as drafts; HAL reviews and merges (Mikey delegated merging 2026-12-23, ADR-0006, confirmed 2026-12-23). Never push to `main` directly.
+   - **Docs/ADR freeze:** no new docs or ADRs except launch-blocking ones. Code outranks paperwork until a usable BYOK CLI + Godot pack is in Godot devs' hands; the riskiest unknown is whether people use it.
 4. **Unknowns are flagged `⚠ UNVERIFIED`.** Treat those numbers as hypotheses to test, not facts.
 5. **Definition of done** for any task: code merged behind a passing CI, docs updated, acceptance criteria demonstrably met (test, log, or screenshot noted in the PR).
 
@@ -39,9 +40,9 @@ We build a free AI coding agent for the terminal. Users get strong, cheap open-w
 
 **Our wedge (do not compete head-on with Freebuff):**
 1. **Privacy-first:** contextual-only ads from coarse tags; no code, prompts or repo metadata ever sent to ad partners; no selling of coding sessions (freecode.sh does; Freebuff sends conversation context to its ad provider).
-2. **Niche-first:** launch for **game developers (Godot/GDScript first)**, where Mikey has deep expertise (OSDF, Urist), then expand. Niche audiences command higher direct-sold CPMs and are reachable through specific communities.
+2. **Niche-first:** launch for **game developers (Godot/GDScript first)**, where Mikey has deep expertise (OSDF, Urist), then expand. Niche audiences are reachable through specific communities and suit flat community sponsorship (4.4).
 
-**Phase-1 targets (first 90 days):** private beta of 100–300 devs → public launch; measure real tokens/user, ad impressions/user, fill rate and CPM; reach break-even per user before scaling caps. Inference budget: **$0 from Mikey** — zero-loss model (ADR-0007); paid Free inference is funded only by revenue/credits already received, out-of-pocket cap $10/month total.
+**Phase-1 targets (first 90 days):** private beta of 100–300 devs → public launch; measure real tokens/user, sponsor revenue and retention; reach break-even per user before scaling caps. Inference budget: **$0 from Mikey** — zero-loss model (ADR-0007); paid Free inference is funded only by revenue/credits already received, out-of-pocket cap $10/month total.
 
 ---
 
@@ -84,7 +85,9 @@ We build a free AI coding agent for the terminal. Users get strong, cheap open-w
 | Plus | $5–8/mo (test both) | ~5–10× Free | + one stronger model (e.g. DeepSeek V4 Pro, GLM 5.3) | No |
 | BYOK | $0 or $2/mo | User's own key, direct CLI→provider, no cap from us | Any | Optional/house ads only |
 
-Launch is zero-cost to us: BYOK + $0 promo models + house ads (waitlist, GitHub star, Plus waitlist, sponsor-us page). Empty pool → Free/Guest fall back to promo models or BYOK with a clear message, never a bare hard stop.
+Launch is zero-cost to us: BYOK + $0 promo models + house ads (waitlist, GitHub star, Plus waitlist, sponsor-us page) **plus the Godot pack (3.5)**. Empty pool → Free/Guest fall back to promo models or BYOK with a clear message, never a bare hard stop.
+
+**Thin free tier, stated plainly:** mid revenue ($0.055/user/day, 4.2) funds ~2.2M paid tokens/day vs a median agent day of ~8.6M — roughly a quarter of a real day once the pool is funded, and $0 of paid models before the first sponsor pays. That is the zero-loss deal, not a marketing claim: BYOK is the full-power path, promo models are the free path, and the pool share grows only with received revenue. Never promise a full median day on Free until revenue funds it.
 
 ### 3.4 MVP feature list (must-have)
 - Agentic coding loop inherited from fork (read/edit files, run shell commands with approval, multi-step tasks).
@@ -95,7 +98,8 @@ Launch is zero-cost to us: BYOK + $0 promo models + house ads (waitlist, GitHub 
 - Graceful cap-hit UX: explain, show reset time, offer Plus/BYOK.
 - Telemetry (opt-out, anonymous): tokens, cache hit rate, sessions, ad impressions/clicks. Never content.
 
-### 3.5 Godot niche features (Phase 2)
+### 3.5 Godot niche features (**launch, pulled forward from Phase 2**)
+Day one is otherwise promo models + BYOK, which plain OpenCode already gives people — and paid models stay off until a sponsor pays, while sponsors want users first. The Godot tooling is the reason to switch, so it ships at launch, not Phase 2:
 - Built-in system prompt pack for GDScript 4.x idioms and Godot project structure (`project.godot`, scenes `.tscn`, resources `.tres`).
 - Awareness of headless Godot for running tests (`godot --headless --script`).
 - Optional integration with an existing `godot-mcp` server (Mikey maintains a related repo).
@@ -111,7 +115,7 @@ Launch is zero-cost to us: BYOK + $0 promo models + house ads (waitlist, GitHub 
 ## 4. Business model
 
 ### 4.1 Revenue streams (priority order)
-1. **Direct-sold sponsorships** to dev-tool companies (target **$5–15 CPM**, or flat weekly sponsorships). Highest yield.
+1. **Direct-sold flat sponsorships** to dev-tool companies, priced as community support / sponsor-of-the-week (4.4) — **not CPM and not verified impressions** until signed ad-render receipts exist. Highest yield.
 2. **AI-native ad network (Gravity):** CPM or CPC, contextual-only without consent. Fill rate and pay rate for a new CLI unknown ⚠.
 3. **Dev ad networks as backfill:** EthicalAds (~$2.50 per 1,000 views to publisher; requires 50K+ monthly pageviews to join), Carbon ($1.50–2.30 publisher eCPM).
 4. **Affiliates** (contextual, only when relevant, e.g. user deploys something): DigitalOcean 10% of referral spend for 12 months; Railway 15% of invoices for 12 months; Hostinger up to 40% of first purchase (no paid traffic, no renewals).
@@ -119,6 +123,7 @@ Launch is zero-cost to us: BYOK + $0 promo models + house ads (waitlist, GitHub 
 6. **Model-lab partnerships:** labs pay (in free tokens) for distribution of new/stealth models. Only accept with clear user disclosure and opt-in for any data retention.
 
 ### 4.2 Revenue assumptions (per daily active user per day)
+Internal economics only — these CPM figures size the pool; they are never quoted to sponsors as a price or an impression guarantee (4.4).
 | Scenario | Composition | $/DAU/day |
 |---|---|---|
 | Low | 5 impressions × $2 network eCPM | $0.010 |
@@ -135,11 +140,12 @@ Launch is zero-cost to us: BYOK + $0 promo models + house ads (waitlist, GitHub 
 - **Game-dev niche:** W4 Games (Godot services), itch.io, Kenney, GameAnalytics, Nakama/Heroic Labs, PlayFab, audio middleware, asset stores, game-dev courses (GDQuest).
 - AI infra: inference providers (Fireworks, Together, Groq, Cerebras) as sponsors **and** suppliers.
 
-### 4.4 Pricing for advertisers (initial rate card, to validate)
-- Network/remnant: whatever Gravity/EthicalAds pays.
-- Direct CPM: $8 (general dev), $12 (game-dev niche), $15 (targeted by language/framework tag).
-- Flat sponsorship: "Sponsor of the week" — 100% share of voice in one tag category. Price = expected weekly impressions × target CPM, with a floor of $250/week in beta.
-- Minimums: $500 per campaign in beta (lower than EthicalAds' $1K to win early buyers).
+### 4.4 Pricing for sponsors (flat community support, not CPM)
+- **Ad stripping is accepted, not fought.** The CLI is an MIT fork of OpenCode: a fork can hide the sponsor line and still hit our backend, and a minimum-version header will not stop a fork that spoofs it. We therefore cannot honestly verify impressions, so we do not sell them.
+- **Sponsorships are flat community support / "Sponsor of the week"** — 100% share of voice in one tag category, floor **$250/week** in beta, minimum **$500** per campaign. Sponsors buy association with the project and its audience, reported honestly (users, retention, pool funded), never a CPM rate or a verified-impression count.
+- Internal CPM targets ($8 general dev / $12 game-dev / $15 targeted) remain **sizing maths only** for 4.2/5.x — not a rate card, not quoted, not guaranteed.
+- Network/remnant (Gravity/EthicalAds/Carbon): whatever they pay, if/when Mikey approves signup; their reporting is theirs, not our impression guarantee.
+- **Future option, not a launch build:** binding the session token to a signed ad-render receipt per N requests could make impressions verifiable enough to revisit CPM pricing. Do not build it for launch; revisit only if sponsors demand verified delivery.
 
 ---
 
@@ -381,7 +387,7 @@ CREATE TABLE daily_rollup (
 - Always labeled **"Ad"** or **"Sponsored"** (never "Promoted"), adjacent to and before the content.
 - Format: `[Ad] <Advertiser>: <headline ≤ 80 chars> — <short link>`; clickable via OSC 8 terminal hyperlinks, plus `/ad open` fallback.
 - Rotation: every 60 s while active; pause after 3 rotations when user idle >30 s (Freebuff pattern) so impressions reflect real attention.
-- Impression counted only when rendered ≥ 1 s while the terminal is focused (if detectable) or after a user action.
+- Impression counted only when rendered ≥ 1 s while the terminal is focused (if detectable) or after a user action. Counts are internal telemetry and honest reporting only — **never billable or "verified"** for sponsors (4.4: an MIT fork can strip the line and spoof the version header).
 - Free/Guest: ads cannot be disabled. Plus/BYOK: no ads.
 - No ads during first 3 turns of a brand-new user's first session (onboarding grace).
 
@@ -407,7 +413,7 @@ Waterfall, decided server-side within 300 ms budget:
 - Respect program rules (Hostinger bans paid/PPC traffic; verify CLI placement is allowed before use).
 
 ### 8.6 Advertiser self-serve (Phase 3)
-- Simple web form: headline, URL, tags, countries, budget, CPM/flat; Stripe prepay; manual approval queue; ad policy (no crypto scams, no malware, no gambling, dev-relevant only).
+- Simple web form: headline, URL, tags, countries, budget, flat sponsorship; Stripe prepay; manual approval queue; ad policy (no crypto scams, no malware, no gambling, dev-relevant only).
 
 ---
 
@@ -519,7 +525,7 @@ Other paths:
 
 Format: `ID | Lane | Task | Depends on | Acceptance criteria`
 
-**Zero-loss re-order (ADR-0007):** BYOK + $0 promo-model routing + house ads first; revenue-pegged pool before any paid provider key is configured; sponsor pitch (10 dev-tool sponsors, transparency angle) is the top BIZ task, goal first paying sponsor before paid models turn on. Paused: Mikey-funded beta inference, paid provider keys pre-pool, LLC formation (until revenue covers it), Gravity/EthicalAds/Carbon/affiliate signups. Zero-cost credits not requiring an LLC only; LLC-requiring programs listed for Mikey.
+**Backlog order (zero-loss ADR-0007 + 2026-12-23 worries):** (1) usable BYOK CLI (B-002/B-015/B-033) + Godot pack (B-035, pulled from Phase 2 to launch) into Godot devs' hands, (2) $0 promo-model routing + house ads, (3) revenue-pegged pool before any paid provider key is configured, (4) flat community-sponsorship pitch (10 dev-tool sponsors, transparency angle, no CPM/verified-impression claims) as top BIZ task — first paying sponsor before paid models turn on. **Docs/ADR freeze** except launch-blocking items. Paused: Mikey-funded beta inference, paid provider keys pre-pool, LLC formation (until revenue covers it), Gravity/EthicalAds/Carbon/affiliate signups, signed ad-render receipts (future option, 4.4). Zero-cost credits not requiring an LLC only; LLC-requiring programs listed for Mikey.
 
 ### Phase 0 — Foundations (week 1)
 | ID | Lane | Task | Deps | Acceptance |
@@ -545,6 +551,8 @@ Format: `ID | Lane | Task | Depends on | Acceptance criteria`
 | B-017 | INFRA | Kill-switch + revenue-pegged daily paid pool + alerts (9.5) | B-004 | Pool $0 blocks paid Free/Guest with promo/BYOK fallback message; missing ledger → pool $0; concurrency overshoot ≤ 1 request max cost |
 | B-018 | CLI | Prompt-cache stability: byte-stable system prompt/tools, append-only history | B-015 | Measured cache hit ≥ 85% on a 20-turn scripted session |
 | B-019 | ABUSE | Device ID headers + HMAC storage | B-010 | Same machine on 2 accounts produces a flag row |
+| B-033 | BACKEND | BYOK mode (direct provider from CLI) — **pulled forward, launch tier** | B-015 | BYOK users bypass backend inference and the pool; fully featured, no cap from us |
+| B-035 | CLI | Godot prompt pack + headless test runner integration (3.5) — **launch wedge, pulled forward from Phase 2** | B-015 | Scripted Godot tasks succeed ≥ 70% on a 20-task eval set |
 
 ### Phase 2 — Ads + beta (weeks 4–6)
 | ID | Lane | Task | Deps | Acceptance |
@@ -560,7 +568,7 @@ Format: `ID | Lane | Task | Depends on | Acceptance criteria`
 | B-028 | INFRA | Distribution: npm, Homebrew tap, curl installer, release binaries | B-015 | Fresh macOS/Linux/Windows install in < 2 min |
 | M-010 | LEGAL | Draft ToS, Privacy Policy, Ad Policy, AUP | M-002 | Drafts in `legal/`; flagged items for lawyer review |
 | M-011 | BIZ | Sponsor list of 50 with contact, fit, est. budget (4.3) | — | CSV in `biz/sponsors.csv` |
-| M-012 | BIZ | Rate card + one-page media kit (4.4) | M-001 | PDF + markdown |
+| M-012 | BIZ | Flat community-sponsorship rate card + one-page media kit (4.4; no CPM/verified-impression claims) | M-001 | PDF + markdown |
 | M-013 | GROWTH | Recruit 100–300 beta users (Godot Discord, r/godot, itch.io devlog, OSDF audience) | B-027 | Waitlist ≥ 300; invites sent |
 | M-014 | BIZ | Gravity publisher program — **paused** (signup/outreach needs Mikey; terms vs contextual-only unresolved); research/document only | — | Terms documented; no application without Mikey |
 
@@ -570,9 +578,7 @@ Format: `ID | Lane | Task | Depends on | Acceptance criteria`
 | B-030 | ADS | Gravity integration in waterfall (contextual-only) | M-014, B-021 | Fill rate and eCPM visible in dashboard |
 | B-031 | ADS | Affiliate cards on `task:deploy` etc. (8.5) | B-022 | Links tagged; clicks tracked |
 | B-032 | BACKEND | Plus tier via Stripe Checkout; webhook updates tier | M-020 | Test purchase upgrades tier and removes ads within 1 min |
-| B-033 | BACKEND | BYOK mode (direct provider from CLI) — **pulled forward, launch tier** | B-015 | BYOK users bypass backend inference and the pool; fully featured, no cap from us |
 | B-034 | ABUSE | Enforce risk actions after dry-run review | B-025 | False-positive rate < 2% on reviewed sample |
-| B-035 | CLI | Godot prompt pack + headless test runner integration (3.5) | B-015 | Scripted Godot tasks succeed ≥ 70% on a 20-task eval set |
 | B-036 | ADS | Advertiser self-serve form + approval queue (8.6) | B-032 | One external campaign live end-to-end |
 | M-020 | LEGAL | Form California LLC, EIN, business bank, domain email — **deferred until revenue covers it** | M-003, first revenue | Entity docs in vault (not repo) |
 | M-021 | BIZ | **Top BIZ task:** pitch 10 dev-tool sponsors now (transparency angle + waitlist); close first paying sponsor before paid models turn on | M-011, M-012 | Pitches sent (needs Mikey for outreach); first payment received opens the pool gate |
@@ -613,12 +619,12 @@ Nothing may be provisioned that can exceed the cap without Mikey's written appro
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| Ad fill/CPM in terminals far below assumptions | High | High | Measure in beta before scaling; direct sales; affiliates; Plus tier; strict caps |
+| Sponsor revenue far below assumptions / free tier feels thin (~2.2M funded tokens vs 8.6M median day at mid revenue) | High | High | State it plainly (3.3); BYOK full-power path; Godot wedge for adoption; flat sponsorships; pool grows only with received revenue; strict caps |
 | Inference price changes / promo models disappear | Medium | High | $-denominated caps; multi-provider routing; config-driven model list |
 | Abuse/account farming drains budget | High | High | GitHub age gate, device IDs, risk scoring, kill-switch |
 | Provider ToS action (resale interpretation) | Low–Medium | High | No compatible endpoint, client-bound tokens, written confirmation (M-002) |
 | Freebuff/others copy the privacy angle | Medium | Medium | Niche depth (Godot), community, transparency reports |
-| Forks strip ads | Medium | Low–Medium | Backend enforces min CLI version and request signature; ads server-decided |
+| Forks strip ads | High (trivially possible) | Low–Medium | Accepted: MIT fork can hide the sponsor line and spoof min-version, so sponsorships are flat community support, never CPM/verified impressions (4.4); signed ad-render receipts are a future option only |
 | Trust damage from ads | Medium | High | Ads outside model output, contextual tags only, public privacy doc |
 | Solo-founder bandwidth | High | Medium | Agent team + this backlog; cut Phase 3 scope if needed |
 | Legal/privacy (CCPA, GDPR) | Low early | High later | Contextual-only ads, GPC, EU geo-limit, LLC |
@@ -629,7 +635,7 @@ Nothing may be provisioned that can exceed the cap without Mikey's written appro
 
 1. Brand identity for Busker (logo, tagline, domain).
 2. CLI license: MIT (recommended) vs source-available.
-3. Godot-first niche launch, or general launch with Godot as a feature?
+3. ~~Godot-first niche launch, or general launch with Godot as a feature?~~ **Decided 2026-12-23: Godot tooling at launch (3.5/B-035) — it is the reason to switch from plain OpenCode.**
 4. Plus price point: $5 vs $8.
 5. GPT‑6 Luna as fallback — keep only if M-002 confirms terms.
 6. Will we ever offer opt-in "agentic ads" or data-sharing for higher caps? (Default: no.)

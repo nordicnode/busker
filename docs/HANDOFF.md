@@ -55,3 +55,32 @@ key, (5) sponsor pitch (10 dev-tool sponsors, transparency angle) as
 top BIZ task. Expected monthly out-of-pocket: $0 now; at most
 $5 Workers Paid + ~$1 domain amortised, only if Mikey approves,
 inside the $10 cap.
+
+## 2026-12-23 - Mikey's worries: flat sponsorship, Godot wedge, docs freeze
+
+Mikey flagged: ad stripping (MIT fork can hide the sponsor line and
+spoof the minimum-version header, so impressions cannot be verified),
+a thin free tier (mid $0.055/user/day funds ~2.2M tokens vs an 8.6M
+median agent day), chicken-and-egg (paid models off until a sponsor
+pays, sponsors want users first, day one promo+BYOK = plain OpenCode
+without a wedge), and docs outrunning code (~1,300 lines of TypeScript
+vs a 51 KB plan; proxy/auth/ads/CLI still stubs).
+
+HAL decisions, now in plan.md v1.2:
+- Sponsorships priced flat as community support / sponsor-of-the-week
+  (floor $250/week, $500 campaign minimum), NOT CPM and NOT verified
+  impressions, until signed ad-render receipts exist. Internal CPM
+  figures are sizing maths only, never quoted or guaranteed. Binding
+  the session token to a signed ad-render receipt per N requests is a
+  future option, not a launch build.
+- Godot tooling pulled from Phase 2 to launch (plan 3.5, B-035 now
+  Phase 1; B-033 BYOK also Phase 1): it is the reason to switch.
+- Docs/ADR freeze except launch-blocking items. No new ADR for this.
+- Thin free tier stated plainly in plan 3.3; never promise a full
+  median day on Free until received revenue funds it.
+
+Backlog order now: (1) usable BYOK CLI + Godot pack into Godot devs'
+hands, (2) $0 promo-model routing + house ads, (3) revenue-pegged
+pool before any paid provider key, (4) flat community-sponsorship
+pitch (10 dev-tool sponsors, transparency angle, no CPM/verified
+claims) as top BIZ task. No spend, signups, or outreach without Mikey.
