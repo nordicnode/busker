@@ -346,3 +346,43 @@ test("injection preserves OPENCODE_API_KEY strip and phone-home defaults", async
   assert.equal(env.OPENCODE_DISABLE_MODELS_FETCH, "1");
   assert.ok(env.OPENCODE_CONFIG_CONTENT.includes("ANTHROPIC_API_KEY"));
 });
+
+// BYOK lockout fix (backend validClaims used to 503 logged-in BYOK
+// users): the CLI itself must never route a BYOK agent run through
+// the Busker backend, and `busker usage` must render a BYOK account.
+test("BYOK agent run never calls the Busker backend (key goes direct)", async () => {
+  const fetched = [];
+  const env = {
+    GOOGLE_API_KEY: "AIza-test-not-a-real-key",
+    BUSKER_API_URL: "https://busker.example",
+    BUSKER_SESSION_TOKEN: "eyJ.test.jwt",
+    XDG_CACHE_HOME: mkdtempSync(join(tmpdir(), "busker-byok-direct-")),
+  };
+  for (const argv of [["run", "add a save system"], ["models"]]) {
+    let forkEnvSeen = null;
+    const { code } = await capture(argv, {
+      env,
+      fork: async (_argv, opts) => { forkEnvSeen = opts.env; return 0; },
+      fetchFn: async (url) => { fetched.push(String(url)); throw new Error("no backend"); },
+    });
+    assert.equal(code, 0);
+    assert.ok(forkEnvSeen);
+  }
+  assert.deepEqual(fetched, [], "no request to the Busker backend");
+});
+
+test("busker usage renders a BYOK account: no share, no Busker cap", async () => {
+  const env = { BUSKER_API_URL: "https://busker.example", BUSKER_SESSION_TOKEN: "eyJ.test.jwt" };
+  const { code, text } = await capture(["usage"], {
+    env,
+    fetchFn: async () => new Response(JSON.stringify({
+      day: "2026-12-24", tier: "byok", byok_direct: true,
+      daily_paid_pool_usd_micros: 0, yesterday_revenue_usd_micros: 0,
+      paid_providers: [], your_share_usd_micros: null,
+    }), { status: 200, headers: { "content-type": "application/json" } }),
+  });
+  assert.equal(code, 0);
+  assert.match(text, /Tier: byok/);
+  assert.match(text, /not applicable \(BYOK/);
+  assert.doesNotMatch(text, /unknown \(server active-user/);
+});

@@ -37,6 +37,9 @@ import {
 //   pool before any provider work, pool $0 => promo/BYOK fallback;
 // - BYOK never touches the pool (it goes CLI -> provider directly, so
 //   this endpoint only confirms that routing, it never sees a key);
+//   a signed-in BYOK-tier user is a valid session (never 503'd), and
+//   its paid requests get 409 byok_direct before any pool work;
+//   provider keys in headers/body are refused, never accepted;
 // - provider/promo (src/provider.ts, selective port of the backend
 //   Space delta): no provider configured => admitted paid/promo
 //   settles at $0 with provider_not_configured; promo is $0-only,
@@ -350,8 +353,20 @@ async function observePoolAlerts(
 
 
 /** Claims from the auth dep are re-validated before they can admit
- * spend: unknown/banned/byok tiers and refresh tokens fail closed,
- * never fall through to the sponsor pool. */
+ * spend: unknown/banned tiers and refresh tokens fail closed, never
+ * fall through to the sponsor pool.
+ *
+ * BYOK is a valid signed-in tier, not a failure: it used to be
+ * refused here as "fail closed", which 503'd every logged-in BYOK
+ * user on completions AND /v1/usage — locking them out of Busker
+ * although BYOK costs Busker nothing (README "Bring your own key",
+ * ADR-0007 "BYOK direct from CLI to the user's provider, uncapped by
+ * us"). Fail-closed for the pool is kept where it belongs:
+ * handleCompletions answers a BYOK-tier paid request with a non-5xx
+ * byok_direct (go CLI -> provider directly) before any pool,
+ * reservation, guest quota or provider work, and the pool path
+ * re-checks that only Free/Guest (or unauthenticated unit-test)
+ * requests can ever reach a reserve. */
 function validClaims(value: unknown): SessionClaims | null {
   try {
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -364,7 +379,12 @@ function validClaims(value: unknown): SessionClaims | null {
     const iat = c.iat;
     const exp = c.exp;
     if (!isSaneProviderId(sub, 128)) return null;
-    if (tier !== "free" && tier !== "guest" && tier !== "plus") return null;
+    if (
+      tier !== "free" && tier !== "guest" && tier !== "plus" &&
+      tier !== "byok"
+    ) {
+      return null;
+    }
     if (typ !== undefined && typ !== "session") return null;
     // Dated claims must be sane and live: junk/expired dates never
     // admit spend. (Undated claims occur only in unit fixtures;
@@ -396,6 +416,61 @@ function validClaims(value: unknown): SessionClaims | null {
     };
   } catch {
     return null;
+  }
+}
+
+/** Header names a client might use to carry a provider API key.
+ * Busker never accepts, proxies or stores a BYOK key: the key goes
+ * CLI -> provider directly (README "Bring your own key"). */
+const PROVIDER_KEY_HEADERS = [
+  "x-api-key", "api-key", "x-goog-api-key", "openai-api-key",
+  "anthropic-api-key", "x-anthropic-api-key", "x-openai-api-key",
+  "x-provider-api-key", "x-byok-key", "x-busker-byok-key",
+  "deepseek-api-key", "openrouter-api-key",
+];
+/** Bearer values shaped like provider keys (OpenAI/OpenRouter/
+ * DeepSeek sk-, Anthropic sk-ant-, Google AIza). Busker session
+ * JWTs never start like this. */
+const PROVIDER_KEY_SHAPE = /^(?:sk-|sk_|AIza)/;
+/** Top-level body fields that would carry a key. The strict schema
+ * already refuses unknown fields; this names the refusal. */
+const PROVIDER_KEY_FIELD =
+  /^(?:api[_-]?key|apikey|key|secret|token|access[_-]?token|authorization|byok(?:[_-]?key)?|provider[_-]?(?:api[_-]?)?key|[a-z]+[_-]api[_-]key)$/i;
+
+const BYOK_KEY_REFUSAL = {
+  error: "byok_key_not_accepted",
+  message:
+    "Busker never accepts your provider API key. BYOK requests go straight from the CLI to your provider; nothing was stored or forwarded.",
+  fallback: ["byok"],
+};
+
+/** True when the request carries something that looks like a
+ * provider key in a header. Never echoes or logs the value. */
+function carriesProviderKeyHeader(request: Request): boolean {
+  try {
+    for (const name of PROVIDER_KEY_HEADERS) {
+      if (request.headers.get(name) !== null) return true;
+    }
+    const auth = request.headers.get("authorization");
+    if (auth !== null) {
+      const m = /^Bearer\s+(\S+)$/i.exec(auth.trim());
+      if (m && PROVIDER_KEY_SHAPE.test(m[1] as string)) return true;
+    }
+    return false;
+  } catch {
+    // Unreadable headers: refuse rather than risk accepting a key.
+    return true;
+  }
+}
+
+function bodyCarriesProviderKey(value: unknown): boolean {
+  try {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return false;
+    }
+    return Object.keys(value).some((k) => PROVIDER_KEY_FIELD.test(k));
+  } catch {
+    return true;
   }
 }
 
@@ -638,6 +713,11 @@ export async function handleCompletions(
   request: Request,
   deps: RouteDeps,
 ): Promise<Response> {
+  // A provider key must never reach Busker. Refused before auth,
+  // body read, pool or provider work; the value is never echoed.
+  if (carriesProviderKeyHeader(request)) {
+    return json(BYOK_KEY_REFUSAL, 400);
+  }
   const auth = await authenticateSafe(request, deps);
   if (auth instanceof Response) return auth;
   const claims: SessionClaims | null = auth;
@@ -670,6 +750,9 @@ export async function handleCompletions(
         );
   }
   const body: unknown = read.value;
+  if (bodyCarriesProviderKey(body)) {
+    return json(BYOK_KEY_REFUSAL, 400);
+  }
   const parsed = parseCompletionRequest(body);
   if (!parsed) {
     return json(
@@ -748,6 +831,24 @@ export async function handleCompletions(
       message:
         "BYOK requests go straight from the CLI to your provider; Busker does not proxy them or see your key.",
     });
+  }
+  if (claims?.tier === "byok" && parsed.mode === "paid") {
+    // A BYOK account is never funded by the sponsor pool and Busker
+    // never proxies its traffic. Not an outage (no 5xx): tell the
+    // CLI to go direct with the user's own key. Answered before any
+    // route pin, pool read, reservation, guest quota or provider.
+    return json(
+      {
+        error: "byok_direct",
+        status: "byok_direct",
+        tier: "byok",
+        session_id: parsed.sessionId,
+        message:
+          "Your account uses your own key (BYOK): requests go straight from the CLI to your provider, with no cap from Busker. Busker does not proxy them, never sees your key, and never spends the sponsor pool on them.",
+        fallback: ["byok"],
+      },
+      409,
+    );
   }
 
   let pinnedRoute = parsed.route;
@@ -952,6 +1053,16 @@ export async function handleCompletions(
     });
   }
 
+  // Only Free/Guest (or unauthenticated unit-test deps) may ever
+  // reach the sponsor pool. Any other signed-in tier (BYOK is
+  // answered above) fails closed here, never falls through to a
+  // reserve under a body-claimed tier.
+  if (claims && claims.tier !== "free" && claims.tier !== "guest") {
+    return json(
+      { error: "byok_direct", status: "byok_direct", fallback: ["byok"] },
+      409,
+    );
+  }
   let poolEnabledFlag: unknown;
   try {
     poolEnabledFlag = deps.poolEnabled;
@@ -1331,9 +1442,13 @@ export async function handleUsage(
   request: Request,
   deps: RouteDeps,
 ): Promise<Response> {
+  if (carriesProviderKeyHeader(request)) {
+    return json(BYOK_KEY_REFUSAL, 400);
+  }
   const auth = await authenticateSafe(request, deps);
   if (auth instanceof Response) return auth;
   const claims: SessionClaims | null = auth;
+  const byokTier = claims?.tier === "byok";
   const pool = await loadPoolSafe(deps);
   const day = pool ? poolDay(pool, deps) : null;
   if (!pool || !day) {
@@ -1365,7 +1480,8 @@ export async function handleUsage(
   // pool above the $1 interim cap is refused (share null), never
   // clamped. Proven-empty active (0) shares 0.
   let share: number | null = null;
-  if (active !== null) {
+  // BYOK never draws the pool, so it has no pool share (null).
+  if (active !== null && !byokTier) {
     try {
       const candidate: unknown =
         poolSharePerActiveUser(pool.poolUsdMicros, active).shareUsdMicros;
@@ -1388,6 +1504,7 @@ export async function handleUsage(
     your_share_usd_micros: share,
     user_id: claims?.sub ?? null,
     tier: claims?.tier ?? null,
+    ...(byokTier ? { byok_direct: true } : {}),
     // No per-user ledger yet: null, never faked.
     model: null,
     provider: null,
