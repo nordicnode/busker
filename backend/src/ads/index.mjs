@@ -21,4 +21,5 @@ export * from "./shared-store.mjs";
 export * from "./rate-limit.mjs";
 export * from "./observability.mjs";
 export * from "./distributed-limiter.mjs";
+export * from "./abuse.mjs";
 export * from "./retention.mjs";
