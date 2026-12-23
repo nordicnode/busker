@@ -21,6 +21,9 @@
 // size bound (entry getters cannot flip after sizing), and a KV
 // read returning undefined is garbled/closed, agreeing with
 // kill-switch.ts instead of falling back to bootstrap.
+// PASS 272 selective hardening (Space PASS 272 tar df2eb319 vs
+// 426cc23, repo-native): a throwing CONFIG getter / junk get
+// fails closed instead of escaping loadRuntimeConfig.
 //
 // code): exactly BETA_CONFIG_SEED below, daily_paid_pool absent
 // ($0), sponsors off, enabling vars unset.
@@ -200,7 +203,10 @@ export async function loadRuntimeConfig(env: {
 }): Promise<RuntimeConfig> {
   let stored: unknown;
   try {
-    stored = await env.CONFIG.get(KILL_SWITCH_KV_KEY, {
+    const config = env.CONFIG;
+    const get = config?.get;
+    if (typeof get !== "function") return FAIL_CLOSED;
+    stored = await get.call(config, KILL_SWITCH_KV_KEY, {
       type: "json",
       cacheTtl: 30,
     });

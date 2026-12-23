@@ -65,6 +65,13 @@ import {
 //   pool never funds spend, reserve decisions are single-read,
 //   and a provider result for a different model than requested
 //   is refused in promo/Plus/paid.
+// - PASS 272 selective hardening (Space PASS 272 tar df2eb319
+//   vs 426cc23, repo-native): session claims must be live,
+//   not future-dated, and within the 15-minute session TTL;
+//   a pool above the $1/day hard cap never funds spend;
+//   budget reserve/settle and guest-quota reserve are
+//   snapshotted once (flipping getters cannot swap the port
+//   between check and call); guest authz fields single-read.
 
 export interface BudgetPort {
   reserve(input: {
@@ -327,10 +334,16 @@ function validClaims(value: unknown): SessionClaims | null {
     // admit spend. (Undated claims occur only in unit fixtures;
     // the real auth dep always issues iat/exp, PASS 258.)
     if (iat !== undefined || exp !== undefined) {
+      const now = Math.floor(Date.now() / 1000);
       if (
         !Number.isSafeInteger(iat) || !Number.isSafeInteger(exp) ||
         (iat as number) < 0 || (exp as number) <= (iat as number) ||
-        (exp as number) <= Math.floor(Date.now() / 1000)
+        (exp as number) <= now ||
+        // Session JWTs live 15 minutes (auth SESSION_TTL_SECONDS);
+        // a long-lived "session" claim is not one the auth dep
+        // issued, however it arrived here. (Future-iat is the
+        // auth dep's own bound; its clock may be injected.)
+        (exp as number) - (iat as number) > 15 * 60 + 60
       ) {
         return null;
       }
@@ -395,8 +408,14 @@ function validPool(value: unknown): DailyPaidPool | null {
     const infra = pool.fixedInfraUsdMicros;
     const providers = pool.providers;
     if (day !== "" && !isValidDay(day)) return null;
-    for (const n of [poolUsdMicros]) {
-      if (!Number.isSafeInteger(n) || (n as number) < 0) return null;
+    // Above the $1/day hard cap (runtime-config) a pool record
+    // is garbled, never a bigger budget: refuse, do not clamp.
+    if (
+      !Number.isSafeInteger(poolUsdMicros) ||
+      (poolUsdMicros as number) < 0 ||
+      (poolUsdMicros as number) > 1_000_000
+    ) {
+      return null;
     }
     for (const n of [yesterday, credits, infra]) {
       if (n !== null && (!Number.isSafeInteger(n) || (n as number) < 0)) {
@@ -895,13 +914,32 @@ export async function handleCompletions(
   const decisionBox: { current: ReserveDecision | null } = { current: null };
   let guestRemaining: number | null = null;
   let budget: BudgetPort | null = null;
-  try { budget = deps.budget ?? null; } catch { budget = null; }
+  let budgetReserve: BudgetPort["reserve"] | null = null;
+  let budgetSettle: BudgetPort["settle"] | null = null;
+  try {
+    budget = deps.budget ?? null;
+    // Snapshot reserve/settle once, bound: a flipping getter
+    // cannot pass the typeof check with one function and run
+    // another at call time.
+    const reserveFn: unknown = budget?.reserve;
+    const settleFn: unknown = budget?.settle;
+    if (typeof reserveFn === "function") {
+      budgetReserve = (reserveFn as BudgetPort["reserve"]).bind(budget);
+    }
+    if (typeof settleFn === "function") {
+      budgetSettle = (settleFn as BudgetPort["settle"]).bind(budget);
+    }
+  } catch {
+    budget = null;
+    budgetReserve = null;
+    budgetSettle = null;
+  }
   const reservePool = async (): Promise<ReserveDecision> => {
-    if (!budget || typeof budget.reserve !== "function") {
+    if (!budgetReserve) {
       throw new Error("junk budget");
     }
     const decision = validReserveDecision(
-      await budget.reserve({
+      await budgetReserve({
         day,
         poolUsdMicros: pool.poolUsdMicros,
         reservationId,
@@ -920,8 +958,8 @@ export async function handleCompletions(
     if (settleAttempted) return false;
     settleAttempted = true;
     try {
-      if (!budget || typeof budget.settle !== "function") return false;
-      await budget.settle(reservationId, amount);
+      if (!budgetSettle) return false;
+      await budgetSettle(reservationId, amount);
       return true;
     } catch {
       return false;
@@ -945,11 +983,17 @@ export async function handleCompletions(
           };
         },
         reserveGuest: async () => {
-          let guestQuota: RouteDeps["guestQuota"];
-          try { guestQuota = deps.guestQuota; } catch { guestQuota = undefined; }
-          return guestQuota && claims?.sub &&
-            typeof guestQuota.reserve === "function"
-            ? guestQuota.reserve({
+          let guestReserve: GuestQuotaPort["reserve"] | null = null;
+          try {
+            const guestQuota = deps.guestQuota;
+            const reserveFn: unknown = guestQuota?.reserve;
+            if (typeof reserveFn === "function") {
+              guestReserve =
+                (reserveFn as GuestQuotaPort["reserve"]).bind(guestQuota);
+            }
+          } catch { guestReserve = null; }
+          return guestReserve && claims?.sub
+            ? guestReserve({
                 subject: claims.sub,
                 requestId: reservationId,
                 day,
@@ -964,18 +1008,34 @@ export async function handleCompletions(
       );
     }
     await observePoolAlerts(deps, pool, day);
-    if (!authz || typeof authz.allowed !== "boolean") {
+    // Single-read snapshot: authz getters cannot flip allowed
+    // after the check or smuggle a junk reason/status/remaining.
+    let authzAllowed: unknown, authzReason: unknown;
+    let authzStatus: unknown, authzRemaining: unknown;
+    try {
+      authzAllowed = authz?.allowed;
+      authzReason = authz?.reason;
+      authzStatus = authz?.status;
+      const guest: unknown = authz?.guest;
+      authzRemaining =
+        guest && typeof guest === "object"
+          ? (guest as Record<string, unknown>).remaining
+          : undefined;
+    } catch {
+      authzAllowed = undefined;
+    }
+    if (typeof authzAllowed !== "boolean") {
       return json(
         { error: "budget_unavailable", fallback: ["promo", "byok"] },
         503,
       );
     }
-    if (!authz.allowed) {
+    if (!authzAllowed) {
       const poolDecision = decisionBox.current;
       return json(
         {
-          error: isSaneProviderId(authz.reason, 128)
-            ? authz.reason
+          error: isSaneProviderId(authzReason, 128)
+            ? authzReason
             : "budget_unavailable",
           message:
             poolDecision && !poolDecision.allowed
@@ -984,17 +1044,17 @@ export async function handleCompletions(
           daily_paid_pool_usd_micros: pool.poolUsdMicros,
           fallback: ["promo", "byok"],
         },
-        Number.isSafeInteger(authz.status) &&
-          authz.status >= 400 &&
-          authz.status <= 599
-          ? authz.status
+        Number.isSafeInteger(authzStatus) &&
+          (authzStatus as number) >= 400 &&
+          (authzStatus as number) <= 599
+          ? (authzStatus as number)
           : 503,
       );
     }
     guestRemaining =
-      Number.isSafeInteger(authz.guest?.remaining) &&
-      (authz.guest.remaining as number) >= 0
-        ? authz.guest.remaining
+      Number.isSafeInteger(authzRemaining) &&
+      (authzRemaining as number) >= 0
+        ? (authzRemaining as number)
         : null;
   } else {
     let freeDecision: ReserveDecision;

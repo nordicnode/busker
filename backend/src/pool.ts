@@ -16,6 +16,13 @@
 // mean a pool of exactly $0. Free/Guest then fall back to $0 promo
 // models or BYOK; they are never hard-stopped without that message.
 // All amounts are integer micro-dollars.
+// PASS 272 selective hardening (nordicnode0012@gmail.com Space
+// 52 files PASS 272 tar df2eb319 vs 426cc23, repo-native, not
+// verbatim): pool record fields snapshotted once, amounts must
+// be safe integers (never floored into validity), a pool above
+// the $1/day hard cap or present-but-junk revenue/credits/infra
+// figures read as $0, providers bounded/sane/deduped, and a
+// throwing CONFIG getter reads as $0.
 
 export const DAILY_PAID_POOL_KV_KEY = "daily-paid-pool";
 export const MAX_ROLLOVER_DAYS = 7;
@@ -179,30 +186,65 @@ export function rolloverUsdMicros(
  * Anything missing, garbled, or for a different day than `today` fails
  * closed to a $0 pool: a stale record must never fund today's spend.
  */
+const SANE_PROVIDER = /^[A-Za-z0-9][A-Za-z0-9._\-/:]*$/;
+function isSafeMicros(v: unknown, max: number): v is number {
+  return Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= max;
+}
+
 export function parseDailyPaidPool(
   value: unknown,
   today: string,
 ): DailyPaidPool {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  try {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return EMPTY_POOL;
+    }
+    const raw = value as Record<string, unknown>;
+    const day = raw.day;
+    const pool = raw.daily_paid_pool_usd_micros;
+    const yesterday = raw.yesterday_revenue_usd_micros;
+    const credits = raw.credits_allotted_usd_micros;
+    const infra = raw.fixedInfra_usd_micros;
+    const providersRaw = raw.providers;
+    if (day !== today) return EMPTY_POOL;
+    if (!isSafeMicros(pool, 1_000_000)) return EMPTY_POOL;
+    for (const v of [yesterday, credits, infra]) {
+      if (v !== undefined && v !== null && !isSafeMicros(v, 1_000_000_000)) {
+        return EMPTY_POOL;
+      }
+    }
+    let providers: string[] = [];
+    if (providersRaw !== undefined) {
+      if (!Array.isArray(providersRaw) || providersRaw.length > 64) {
+        return EMPTY_POOL;
+      }
+      const snapshot = [...providersRaw];
+      if (snapshot.length > 64) return EMPTY_POOL;
+      providers = [
+        ...new Set(
+          snapshot.filter(
+            (p): p is string =>
+              typeof p === "string" &&
+              p.length >= 1 &&
+              p.length <= 128 &&
+              SANE_PROVIDER.test(p),
+          ),
+        ),
+      ];
+    }
+    const optional = (v: unknown): number | null =>
+      isSafeMicros(v, 1_000_000_000) ? v : null;
+    return {
+      day: today,
+      poolUsdMicros: pool,
+      yesterdayRevenueUsdMicros: optional(yesterday),
+      creditsAllottedUsdMicros: optional(credits),
+      fixedInfraUsdMicros: optional(infra),
+      providers,
+    };
+  } catch {
     return EMPTY_POOL;
   }
-  const raw = value as Record<string, unknown>;
-  if (raw.day !== today) return EMPTY_POOL;
-  if (!isValidMicros(raw.daily_paid_pool_usd_micros)) return EMPTY_POOL;
-  const optional = (v: unknown): number | null =>
-    isValidMicros(v) ? Math.floor(v) : null;
-  return {
-    day: today,
-    poolUsdMicros: Math.floor(raw.daily_paid_pool_usd_micros),
-    yesterdayRevenueUsdMicros: optional(raw.yesterday_revenue_usd_micros),
-    creditsAllottedUsdMicros: optional(raw.credits_allotted_usd_micros),
-    fixedInfraUsdMicros: optional(raw.fixed_infra_usd_micros),
-    providers: Array.isArray(raw.providers)
-      ? raw.providers.filter(
-          (p): p is string => typeof p === "string" && p.length > 0,
-        )
-      : [],
-  };
 }
 
 /** Read today's pool from KV. Absent key or read error -> $0. Never throws. */
@@ -212,7 +254,10 @@ export async function loadDailyPaidPool(
 ): Promise<DailyPaidPool> {
   let stored: unknown;
   try {
-    stored = await env.CONFIG.get(DAILY_PAID_POOL_KV_KEY, {
+    const config = env.CONFIG;
+    const get = config?.get;
+    if (typeof get !== "function") return EMPTY_POOL;
+    stored = await get.call(config, DAILY_PAID_POOL_KV_KEY, {
       type: "json",
       cacheTtl: 30,
     });
