@@ -371,6 +371,29 @@ branch-derived (`v0.0.0-feat-...`). Default build output is
 `cli/dist/package-prototype/` (gitignored), not tmpdir: the binary
 filled a 512 MB tmpfs `/tmp` mid-build (ENOSPC).
 
+## CLI usage + house ad overlay (2026-12-23)
+
+`busker usage` reads `GET /v1/usage` from `BUSKER_API_URL` (https,
+or loopback http for a local/mock backend; no default URL, nothing
+phones home unset). The session JWT comes by reference only —
+`BUSKER_SESSION_TOKEN` or the file named by
+`BUSKER_SESSION_TOKEN_FILE` — is sent as an Authorization header to
+that backend, and is never printed or echoed in errors. Output
+shows tier, day, daily paid pool, yesterday's revenue, your
+share/daily cap (unknown until server active-user counts exist,
+never faked), and paid providers (none while the pool is $0).
+
+House ads render in `cli/src/busker/overlay.mjs` as labelled
+`[Ad] Sponsored` CLI chrome on stderr with an OSC8 link — separate
+from model output by construction; the model never sees them.
+Disabled by default on both sides (`BUSKER_HOUSE_ADS_ENABLED=1`
+client-side and the backend flag; either off serves nothing), kill
+switch (`BUSKER_KILL_SWITCH=1` or backend `kill_switch`) overrides,
+Free/Guest only, first 3 turns suppressed, cap 6 viewable/day/user.
+Placeholder/.example destinations render nothing; no destination
+is invented client-side. Tests: `cli/test/overlay.test.mjs`
+(mock backend, no network).
+
 ## NOTICE + egress allowlist (2026-12-23)
 
 `cli/NOTICE` lands the legal peer's (nordicnode008@gmail.com)
