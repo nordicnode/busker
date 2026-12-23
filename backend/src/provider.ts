@@ -58,6 +58,19 @@
 // refuses a promo request naming a non-promo model and a paid
 // request with a $0 ceiling, agreeing with routes.ts; session
 // route pins can be bound to an authenticated owner.
+// PASS 299 selective hardening (Space PASS 299 tar 362add16 vs
+// e50a2a9, config 00b059d2 / provider 56de68d5 / completions
+// 07dca0bc, repo-native): isPromoModel itself requires the
+// log/train + opt-in badge — a hand-built config with a hidden
+// or junk badge is not a $0 promo allowlist, agreeing with the
+// badge check routes.ts already made. Lone surrogates are
+// unsafe echoed text too: garbled encoding, never a completion.
+
+// PASS 296 selective hardening (Space PASS 296 tar 3ba64153 vs
+// e1b3402, repo-native): result cost above the $100 ceiling
+// parseCompletionRequest admits can never be covered by a
+// reservation here and is garbled; the mock envelope refuses
+// the same ceiling, agreeing with routes.ts.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -85,8 +98,9 @@ export interface ProviderPort {
 
 /**
  * Text unsafe to echo to a terminal/log: C0 (except tab/newline/
- * CR), DEL, C1 controls (0x80-0x9f, incl. CSI 0x9b), and bidi
- * override/isolate marks that can visually reorder a line.
+ * CR), DEL, C1 controls (0x80-0x9f, incl. CSI 0x9b), bidi
+ * override/isolate marks that can visually reorder a line, and
+ * lone surrogates (garbled encoding that JSON/terminals mangle).
  */
 export function hasUnsafeControls(text: string): boolean {
   return [...text].some((c) => {
@@ -96,7 +110,8 @@ export function hasUnsafeControls(text: string): boolean {
       (code >= 127 && code <= 159) ||
       code === 0x061c ||
       (code >= 0x202a && code <= 0x202e) ||
-      (code >= 0x2066 && code <= 0x2069)
+      (code >= 0x2066 && code <= 0x2069) ||
+      (code >= 0xd800 && code <= 0xdfff)
     );
   });
 }
@@ -143,6 +158,7 @@ export function validateProviderResult(
   for (const n of [cost, cached, input, output]) {
     if (!Number.isSafeInteger(n) || (n as number) < 0) return null;
   }
+  if ((cost as number) > 100_000_000) return null;
   // Token figures beyond any request this backend admits
   // (<=1M chars in) are garbled, not usage to record/echo.
   if ((input as number) > 10_000_000 || (output as number) > 10_000_000) {
@@ -197,6 +213,7 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
           (mode !== "promo" && mode !== "paid") ||
           !Number.isSafeInteger(maxCost) ||
           (maxCost as number) < 0 ||
+          (maxCost as number) > 100_000_000 ||
           (mode === "promo" && maxCost !== 0) ||
           // Paid with a $0 ceiling is incoherent (routes.ts
           // refuses it at parse); promo naming a non-promo
@@ -299,6 +316,20 @@ export function isPromoModel(config: PromoConfig, model: string): boolean {
     if (!config || !Array.isArray(config.models)) return false;
     if (config.models.length > 64) return false;
     const models = [...config.models];
+    // The badge is part of the $0 bargain, never hidden: a
+    // config whose badge does not carry the log/train + opt-in
+    // warning (or is junk/oversized/control-bearing) is off.
+    const badge: unknown = config.badge;
+    if (
+      typeof badge !== "string" ||
+      badge.length === 0 ||
+      badge.length > 512 ||
+      hasUnsafeControls(badge) ||
+      !/log\/train/i.test(badge) ||
+      !/opt-in/i.test(badge)
+    ) {
+      return false;
+    }
     return (
       models.length >= 1 &&
       models.length <= 64 &&
