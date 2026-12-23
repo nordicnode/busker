@@ -290,6 +290,7 @@ export function evaluateCapacity(
     [...route].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127) ||
     !Number.isSafeInteger(pool) ||
     (pool as number) < 0 ||
+    (pool as number) > 1_000_000 ||
     !Number.isSafeInteger(committed) ||
     (committed as number) < 0 ||
     !disabledRoutes ||

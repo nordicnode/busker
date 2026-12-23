@@ -65,6 +65,12 @@ import {
 //   pool never funds spend, reserve decisions are single-read,
 //   and a provider result for a different model than requested
 //   is refused in promo/Plus/paid.
+// - PASS 278 selective hardening (Space PASS 278 tar 699ac9e3 vs
+//   10e8616, repo-native): a reserve decision must name the exact
+//   reservation id requested (a hold under another id is not this
+//   request's hold), a paid provider cost above the reservation
+//   is refused and settled $0 instead of clamped into validity,
+//   and a promo badge must carry the log/train + opt-in warning.
 
 export interface BudgetPort {
   reserve(input: {
@@ -456,7 +462,10 @@ function todaySafe(deps: RouteDeps): string | null {
 
 /** A reserve decision is re-validated: allowed without a sane
  * reservation id is not an admission (no hold = unreserved spend). */
-function validReserveDecision(value: unknown): ReserveDecision | null {
+function validReserveDecision(
+  value: unknown,
+  expectedReservationId: string,
+): ReserveDecision | null {
   try {
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       return null;
@@ -468,7 +477,7 @@ function validReserveDecision(value: unknown): ReserveDecision | null {
     const reasonValue = d.reason;
     const messageValue = d.message;
     if (allowed === true) {
-      return isSaneProviderId(reservationId, 128)
+      return reservationId === expectedReservationId
         ? { allowed: true, reservationId }
         : null;
     }
@@ -670,6 +679,8 @@ export async function handleCompletions(
       [...promoBadge].some(
         (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
       ) ||
+      !/log\/train/i.test(promoBadge) ||
+      !/opt-in/i.test(promoBadge) ||
       !promoComplete
     ) {
       return json(
@@ -908,6 +919,7 @@ export async function handleCompletions(
         tier: effectiveTier,
         maxCostUsdMicros: parsed.maxCostUsdMicros,
       }),
+      reservationId,
     );
     if (!decision) throw new Error("junk reserve decision");
     decisionBox.current = decision;
@@ -1066,13 +1078,14 @@ export async function handleCompletions(
     );
     if (
       !result ||
+      result.costUsdMicros > parsed.maxCostUsdMicros ||
       (parsed.model !== null && result.model !== parsed.model)
     ) {
+      // Cost above the reservation is provider overspend, not a
+      // figure to clamp: refuse, settle $0 in the catch below.
       throw new Error("invalid provider result");
     }
-    // Never settle above the reservation (zero overshoot, ADR-0008);
-    // validated safe-integer cost, so settle is never NaN.
-    actual = Math.min(result.costUsdMicros, parsed.maxCostUsdMicros);
+    actual = result.costUsdMicros;
     if (!(await settleOnce(actual))) {
       // Settle failed: never retry as $0, never echo the completion
       // as paid-for. Reservation expiry reconciles the hold.
