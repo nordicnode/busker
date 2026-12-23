@@ -17,6 +17,11 @@
 // on the Free/Guest pool. The runtime kill-switch pause still stops
 // every tier; that check lives in kill-switch.ts, before this one.
 
+// PASS 296 selective hardening (Space PASS 296 tar 3ba64153 vs
+// e1b3402, repo-native): a duplicate active reservation id
+// refuses instead of overwriting the existing hold — one hold
+// can never fund two completions or settle twice.
+
 export type ReserveDecision =
   | { allowed: true; reservationId: string | null }
   | {
@@ -94,6 +99,13 @@ export class PoolBudget {
     if (!POOL_TIERS.has(input.tier)) {
       // BYOK (and Plus): unaffected by the pool, no reservation taken.
       return { allowed: true, reservationId: null };
+    }
+    if (input.reservationId in this.state.reservations) {
+      return {
+        allowed: false,
+        reason: "paid_pool_exhausted",
+        message: POOL_FALLBACK_MESSAGE,
+      };
     }
     if (this.state.poolUsdMicros <= 0) {
       return {
