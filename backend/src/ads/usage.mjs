@@ -1,0 +1,255 @@
+// /usage ads transparency — backend report (house-only launch).
+//
+// GET /v1/ads/usage answers "what ads have I seen, why, and what did
+// Busker earn from them?" from authoritative host context only:
+// plan, turn count, today's house counters, flag/kill-switch state,
+// and the creative list. It is a read-only transparency surface:
+//
+//   - house ads only at launch; direct/affiliate/sponsor/network
+//     creatives are counted as suppressed and never echoed (no
+//     destination, headline, or commercial terms);
+//   - revenue is zero BY CONSTRUCTION, not by measurement: house
+//     creatives are Busker's own promos, billable:false, credit 0.
+//     No input can raise it — revenue-shaped fields are never read;
+//   - served/viewable/clicked stay separate counters; viewable is
+//     the cap counter (6 viewable/day/user TOTAL house, counting
+//     >=1s continuous focus or user action, enforced upstream);
+//   - placeholder creatives (pending, .example, not_approved) are
+//     reported as servable:0 — nothing serves, and this report says
+//     so plainly instead of implying an ad ran;
+//   - paused (kill switch) / disabled state is reported, not hidden:
+//     transparency while paused is the point of the surface;
+//   - privacy allowlist: only the fields below are read. Prompt,
+//     code, path, repo, remote, identity, install_day_hash, and
+//     coarse-tag breakdowns are never accessed, echoed, or stored.
+//     Counters are the requesting user's own daily totals supplied
+//     by the host; there is no per-user lookup in this module.
+//
+// Framework-agnostic and pure: no network, no clock, no storage.
+// The host route supplies server context and serializes
+// {status, headers, body}; query parameters are ignored entirely
+// and can never enable ads, lift the kill switch, set counters,
+// or inject revenue/creatives.
+
+import {
+  DAILY_VIEWABLE_CAP,
+  FIRST_TURNS_SUPPRESSED,
+  LABEL,
+  PLACEHOLDER_HOUSE_CREATIVES,
+  VIEWABLE_FOCUS_MS,
+  validateCreative,
+} from "./house.mjs";
+
+export const ADS_USAGE_PATH = "/v1/ads/usage";
+export const ADS_USAGE_COMMAND = "/usage";
+export const ADS_USAGE_METHOD = "GET";
+
+// House revenue at launch. Frozen so no caller can mutate the
+// zero into a claim; a future billable tier needs a new module
+// revision plus Mikey's aggregate-cap/pricing decisions (#6).
+export const HOUSE_REVENUE = Object.freeze({
+  amount: 0,
+  currency: "USD",
+  source: "house_ads",
+  billable: false,
+  credit: 0,
+});
+
+const MAX_COUNTER = 1_000_000;
+const LOCAL_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+const isCount = (n) => Number.isInteger(n) && n >= 0 && n <= MAX_COUNTER;
+
+function isRealLocalDate(value) {
+  if (typeof value !== "string" || !LOCAL_DATE.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 &&
+    date.getUTCDate() === d;
+}
+
+const creativeType = (c) =>
+  String(c?.type ?? c?.kind ?? c?.advertiserType ?? c?.advertiser_type ??
+    "house").toLowerCase();
+
+// Reserved/placeholder destinations can never serve (approval.mjs
+// is the gate; this is the report-side mirror so a hand-stamped
+// "approved" placeholder still reads servable:false here).
+function isPlaceholderDestination(creative) {
+  for (const raw of [creative?.destinationUrl, creative?.displayDomain]) {
+    if (typeof raw !== "string") continue;
+    let host = raw.toLowerCase();
+    try { host = new URL(raw).hostname.toLowerCase(); } catch { /* bare domain */ }
+    if (host === "localhost" || !host.includes(".") ||
+        /\.(example|invalid|test|localhost|local|internal)$/.test(host) ||
+        host === "example.com" || host.endsWith(".example.com"))
+      return true;
+  }
+  return creative?.placeholder === true;
+}
+
+// Creative transparency summary: ids + status + servable only.
+// Destinations, headlines, and commercial terms never leave here.
+export function summarizeCreatives(creatives = PLACEHOLDER_HOUSE_CREATIVES) {
+  if (!Array.isArray(creatives))
+    return { valid: false, total: 0, house: 0, suppressed: 0,
+             servable: 0, creatives: [] };
+  const rows = [];
+  let house = 0, suppressed = 0, servable = 0;
+  for (const creative of creatives) {
+    const type = creativeType(creative);
+    const id = typeof creative?.id === "string" && SAFE_ID.test(creative.id)
+      ? creative.id : null;
+    if (type !== "house") {
+      suppressed += 1;
+      rows.push({ id, type, status: "suppressed", servable: false });
+      continue;
+    }
+    house += 1;
+    const ok = !isPlaceholderDestination(creative) &&
+      validateCreative(creative).length === 0;
+    if (ok) servable += 1;
+    rows.push({
+      id,
+      type: "house",
+      status: typeof creative?.status === "string" &&
+          /^[a-z_]{1,32}$/.test(creative.status)
+        ? creative.status : "unknown",
+      servable: ok,
+    });
+  }
+  return { valid: true, total: creatives.length, house, suppressed,
+           servable, creatives: rows };
+}
+
+// Pure report. Server context is authoritative; unknown/hostile
+// fields in the input object are never read (allowlist destructure
+// of named fields only, each validated before use).
+export function adsUsage({
+  enabled = false,
+  killSwitch = false,
+  plan = null,
+  turnCount = null,
+  localDate = null,
+  counters = null,
+  creatives = PLACEHOLDER_HOUSE_CREATIVES,
+} = {}) {
+  const paused = killSwitch === true;
+  const summary = summarizeCreatives(creatives);
+
+  // Counters: host-supplied daily totals for this user. Missing or
+  // corrupt counters fail closed to zeros + dataQuality flag —
+  // never invented, never negative, cap remaining never negative.
+  let served = 0, viewable = 0, clicked = 0, countersValid = true;
+  if (counters === null || counters === undefined) {
+    countersValid = false;
+  } else if (typeof counters === "object" && !Array.isArray(counters) &&
+      isCount(counters.served ?? 0) && isCount(counters.viewable ?? 0) &&
+      isCount(counters.clicked ?? 0)) {
+    served = counters.served ?? 0;
+    viewable = counters.viewable ?? 0;
+    clicked = counters.clicked ?? 0;
+  } else {
+    countersValid = false;
+  }
+  const capReached = viewable >= DAILY_VIEWABLE_CAP;
+  const remaining = Math.max(0, DAILY_VIEWABLE_CAP - viewable);
+
+  const planName = typeof plan === "string" && /^[a-z]{1,32}$/.test(plan)
+    ? plan : null;
+  const turns = Number.isInteger(turnCount) && turnCount >= 0
+    ? turnCount : null;
+
+  // Why no ad is showing, in gate order. Exactly one primary
+  // reason; "serving" only when an approved house creative exists
+  // and every gate passes.
+  let state, reason;
+  if (paused) { state = "paused"; reason = "kill_switch"; }
+  else if (enabled !== true) { state = "disabled"; reason = "ads_disabled"; }
+  else if (planName === "plus" || planName === "byok") {
+    state = "ineligible"; reason = "plan_no_ads";
+  } else if (turns !== null && turns <= FIRST_TURNS_SUPPRESSED) {
+    state = "ineligible"; reason = "first_turns_suppressed";
+  } else if (capReached) { state = "capped"; reason = "daily_cap_reached"; }
+  else if (!summary.valid) { state = "unavailable"; reason = "invalid_creatives"; }
+  else if (summary.servable === 0) {
+    state = "placeholder"; reason = "no_approved_creative";
+  } else { state = "serving"; reason = null; }
+
+  return {
+    command: ADS_USAGE_COMMAND,
+    label: LABEL,
+    state,
+    reason,
+    plan: planName,
+    turnCount: turns,
+    localDate: isRealLocalDate(localDate) ? localDate : null,
+    today: { served, viewable, clicked },
+    countersValid,
+    cap: {
+      houseViewablePerDay: DAILY_VIEWABLE_CAP,
+      viewableToday: viewable,
+      remaining,
+      reached: capReached,
+      counting: `viewable = >=${VIEWABLE_FOCUS_MS}ms continuous focus or user action`,
+    },
+    creatives: summary,
+    revenue: { ...HOUSE_REVENUE },
+    policy: {
+      houseOnly: true,
+      directSuppressed: true,
+      affiliateSuppressed: true,
+      networksResearchOnly: true,
+      coarseTagsOnly: ["lang", "engine", "task", "country"],
+      firstTurnsSuppressed: FIRST_TURNS_SUPPRESSED,
+      plusByokAds: false,
+    },
+  };
+}
+
+// Plain-text rendering for the CLI /usage surface. Single block,
+// no destination/headline, revenue stated as $0.00 explicitly —
+// an explicit zero, never an omitted line.
+export function formatAdsUsage(report) {
+  const r = report ?? adsUsage();
+  const lines = [
+    `${r.label} House ads — usage`,
+    `State: ${r.state}${r.reason ? ` (${r.reason})` : ""}`,
+    `Today: served ${r.today.served}, viewable ${r.today.viewable}, ` +
+      `clicked ${r.today.clicked}`,
+    `Cap: ${r.cap.viewableToday}/${r.cap.houseViewablePerDay} viewable ` +
+      `today, ${r.cap.remaining} remaining`,
+    `Creatives: ${r.creatives.servable} servable of ` +
+      `${r.creatives.house} house` +
+      (r.creatives.suppressed
+        ? `, ${r.creatives.suppressed} direct/affiliate suppressed` : ""),
+    `Revenue from ads: $0.00 (house ads only, not billable)`,
+  ];
+  if (!r.countersValid) lines.push("Counters: unavailable (reported as 0)");
+  return lines.join("\n");
+}
+
+// HTTP-shaped adapter matching next.mjs conventions. Query is
+// accepted for signature parity and ignored: it cannot enable
+// ads, lift the kill switch, set counters, or inject revenue.
+export function handleAdsUsageRequest({
+  method = ADS_USAGE_METHOD,
+  query = {},
+  ...context
+} = {}) {
+  void query;
+  const headers = { "cache-control": "no-store" };
+  if (String(method).toUpperCase() !== ADS_USAGE_METHOD)
+    return { status: 405, headers: { ...headers, allow: ADS_USAGE_METHOD },
+             body: { error: "method_not_allowed" } };
+  return { status: 200, headers, body: adsUsage(context) };
+}
+
+export function createAdsUsageHandler(deps = {}) {
+  return (request = {}) => handleAdsUsageRequest({ ...deps, ...request,
+    // Host deps stay authoritative over per-request claims for the
+    // gate fields; counters/plan come from server context either way.
+    enabled: deps.enabled, killSwitch: deps.killSwitch,
+    creatives: deps.creatives });
+}
