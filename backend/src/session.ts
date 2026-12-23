@@ -12,6 +12,11 @@
 // returned pin is a copy, cache_key opaque (no content/session id).
 // In-memory per isolate; no cross-session aggregator exists, so a
 // raised cache alert resolves only via aggregate observe or ack.
+//
+// PASS 284 selective hardening (Space PASS 284 tar 855bd30a vs
+// 34ff94d, repo-native): capacity/id/route/expiry/token bounds
+// are junk-safe — a NaN/0/huge capacity, control-bearing id, or
+// unsafe token figure can never unbound memory or overflow stats.
 
 export const SESSION_TTL_CAP_MS = 86_400_000;
 export const SESSION_DEFAULT_TTL_MS = 3_600_000;
@@ -59,10 +64,16 @@ function exactKeys(v: unknown, keys: string[]): Record<string, unknown> | null {
 }
 
 function posInt(v: unknown): number | null {
-  return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : null;
+  return Number.isSafeInteger(v) && (v as number) > 0 ? (v as number) : null;
 }
 function nonNegInt(v: unknown): number | null {
-  return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
+  return Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : null;
+}
+const SANE_ID = /^[A-Za-z0-9][A-Za-z0-9._\-/:]*$/;
+function saneId(v: unknown): v is string {
+  return typeof v === "string" && v.length >= 1 && v.length <= 128 &&
+    SANE_ID.test(v) && !v.includes("//") && !v.endsWith("/") &&
+    !v.endsWith(":");
 }
 
 /** Opaque cache key: FNV-1a over session+route+epoch, hex only. */
@@ -80,7 +91,11 @@ export class SessionTracker {
   private sessions = new Map<string, SessionState>();
   private maxSessions: number;
   constructor(maxSessions = 10_000) {
-    this.maxSessions = maxSessions;
+    this.maxSessions =
+      Number.isSafeInteger(maxSessions) && maxSessions >= 1 &&
+      maxSessions <= 100_000
+        ? maxSessions
+        : 10_000;
   }
   get size(): number {
     return this.sessions.size;
@@ -99,9 +114,9 @@ export class SessionTracker {
     const route = a.route;
     const now = posInt(a.now);
     const ttl = a.ttl_ms === undefined ? SESSION_DEFAULT_TTL_MS : posInt(a.ttl_ms);
-    if (typeof sessionId !== "string" || sessionId.length === 0 ||
-        typeof route !== "string" || route.length === 0 ||
-        now === null || ttl === null) {
+    if (!saneId(sessionId) || !saneId(route) ||
+        now === null || ttl === null ||
+        !Number.isSafeInteger(now + ttl)) {
       return { ok: false, status: 400, error: "invalid_session" };
     }
     if (ttl > SESSION_TTL_CAP_MS) {
@@ -151,8 +166,9 @@ export class SessionTracker {
     const turn = posInt(a.turn);
     const input = posInt(a.input_tokens);
     const cached = nonNegInt(a.cached_tokens);
-    if (typeof a.session_id !== "string" || turn === null ||
-        input === null || cached === null || cached > input) {
+    if (!saneId(a.session_id) || turn === null ||
+        input === null || cached === null || cached > input ||
+        input > 10_000_000) {
       return { ok: false, status: 400, error: "invalid_turn" };
     }
     const st = this.sessions.get(a.session_id);
@@ -163,6 +179,11 @@ export class SessionTracker {
         return { ok: true, replay: true, stats: this.stats(st) };
       }
       return { ok: false, status: 409, error: "turn_already_recorded" };
+    }
+    if (!Number.isSafeInteger(st.input + input) ||
+        !Number.isSafeInteger(st.cached + cached) ||
+        !Number.isSafeInteger(st.windowInput + input)) {
+      return { ok: false, status: 400, error: "invalid_turn" };
     }
     st.lastTurn = turn;
     st.lastInput = input;
