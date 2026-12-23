@@ -20,6 +20,7 @@ import type { SessionTracker } from "./session.ts";
 import {
   hasUnsafeControls,
   isPromoModel,
+  isPromoShapedModel,
   isSaneProviderId,
   SessionRoutePins,
   validateProviderResult,
@@ -116,6 +117,11 @@ import {
 //   e1b3402, repo-native): the body stream decodes as fatal
 //   UTF-8 — invalid bytes refuse instead of silently mutating
 //   the prompt with replacement characters.
+// - PASS 302 selective hardening (Space PASS 302 tar af4e297e
+//   vs 2b88fdb, repo-native): paid mode naming a promo-shaped
+//   model (":free" / "/promo") is refused at parse — promo
+//   models run only on the promo route, allowlisted, badged
+//   and opted into, never against the sponsor pool.
 
 export interface BudgetPort {
   reserve(input: {
@@ -302,6 +308,12 @@ function parseCompletionRequestInner(value: unknown): CompletionRequest | null {
   }
   const model = modelValue === undefined ? null : modelValue;
   if (model !== null && !isSaneProviderId(model)) return null;
+  // A promo-shaped model on the paid route would reserve pool
+  // money for a logging/training-terms model with no badge or
+  // opt-in ever shown (Plus included: it shares this parse).
+  if (mode === "paid" && model !== null && isPromoShapedModel(model)) {
+    return null;
+  }
   return {
     sessionId,
     mode,
