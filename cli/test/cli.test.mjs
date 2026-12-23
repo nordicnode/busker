@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { VERSION, byokStatus, detectGodotProject, run } from "../src/cli.mjs";
-import { byokConfig, forkEntryPath, forkInstalled, runFork } from "../src/busker/fork.mjs";
+import { byokConfig, forkEntryPath, forkEnv, forkInstalled, runFork } from "../src/busker/fork.mjs";
 
 function capture(argv, opts = {}) {
   const lines = [];
@@ -76,4 +76,43 @@ test("runFork preserves caller cwd and enters via the overlay wrapper", () => {
   assert.equal(seen.cmd, "bun");
   assert.deepEqual(seen.args, [forkEntryPath(), "run", "--standalone", "hi"]);
   assert.equal(seen.opts.cwd, "/tmp/some-project");
+});
+
+test("forkEnv disables upstream autoupdate and models fetch by default", () => {
+  // Census: overlay set no disable flags, so the fork phoned home to
+  // opencode.ai (updater) and fetched the models catalog by default.
+  const env = forkEnv({ PATH: "/usr/bin" });
+  assert.equal(env.OPENCODE_DISABLE_AUTOUPDATE, "1");
+  assert.equal(env.OPENCODE_DISABLE_MODELS_FETCH, "1");
+  assert.equal(env.PATH, "/usr/bin");
+});
+
+test("forkEnv respects explicit user override, including re-enabling", () => {
+  const env = forkEnv({
+    OPENCODE_DISABLE_AUTOUPDATE: "0",
+    OPENCODE_DISABLE_MODELS_FETCH: "false",
+  });
+  assert.equal(env.OPENCODE_DISABLE_AUTOUPDATE, "0");
+  assert.equal(env.OPENCODE_DISABLE_MODELS_FETCH, "false");
+  // One explicit, one unset: only the unset var gets the default.
+  const mixed = forkEnv({ OPENCODE_DISABLE_AUTOUPDATE: "true" });
+  assert.equal(mixed.OPENCODE_DISABLE_AUTOUPDATE, "true");
+  assert.equal(mixed.OPENCODE_DISABLE_MODELS_FETCH, "1");
+});
+
+test("forkEnv does not mutate the caller's env", () => {
+  const input = { PATH: "/usr/bin" };
+  forkEnv(input);
+  assert.deepEqual(input, { PATH: "/usr/bin" });
+});
+
+test("runFork passes forkEnv defaults to the fork child", () => {
+  let seen = null;
+  const code = runFork(["run", "hi"], {
+    env: { OPENCODE_DISABLE_MODELS_FETCH: "0" },
+    spawn: (cmd, args, opts) => { seen = { cmd, args, opts }; return { status: 0 }; },
+  });
+  assert.equal(code, 0);
+  assert.equal(seen.opts.env.OPENCODE_DISABLE_AUTOUPDATE, "1");
+  assert.equal(seen.opts.env.OPENCODE_DISABLE_MODELS_FETCH, "0");
 });

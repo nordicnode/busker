@@ -54,7 +54,7 @@ export function run(argv, { env = process.env, cwd = process.cwd(), out = consol
     return 0;
   }
   if (FORK_COMMANDS.includes(cmd)) {
-    const code = fork(argv);
+    const code = fork(argv, { env });
     if (code === null) {
       out("OpenCode fork not installed: cli/upstream missing. See cli/README.md.");
       return 1;

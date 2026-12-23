@@ -24,18 +24,35 @@ export function forkEntryPath() {
 }
 
 /**
+ * Env for the fork child. Busker must not phone home to upstream by
+ * default: the fork's updater checks opencode.ai and its models
+ * catalog fetch defaults on (legal census 2026-12-23), so the overlay
+ * defaults both off. An explicit user value always wins, including
+ * "0"/"false" to re-enable: only unset vars get the default.
+ * Upstream honours "1"/"true" for both flags
+ * (packages/cli/src/services/updater.ts, server-process.ts).
+ */
+export function forkEnv(env = process.env) {
+  return {
+    ...env,
+    OPENCODE_DISABLE_AUTOUPDATE: env.OPENCODE_DISABLE_AUTOUPDATE ?? "1",
+    OPENCODE_DISABLE_MODELS_FETCH: env.OPENCODE_DISABLE_MODELS_FETCH ?? "1",
+  };
+}
+
+/**
  * Delegate to the fork via the overlay entry wrapper, preserving the
  * caller's cwd: the fork resolves the session location and project
  * config (opencode.json providers) from process.cwd(), so delegating
  * with cwd=upstream made it operate on the upstream tree and ignore
  * the user's project. See fork-entry.mjs for the JSX preload reason.
  */
-export function runFork(argv, { spawn = spawnSync, cwd = process.cwd() } = {}) {
+export function runFork(argv, { spawn = spawnSync, cwd = process.cwd(), env = process.env } = {}) {
   if (!forkInstalled()) return null;
   const result = spawn("bun", [forkEntryPath(), ...argv], {
     cwd,
     stdio: "inherit",
-    env: process.env,
+    env: forkEnv(env),
   });
   return result.status ?? 1;
 }
