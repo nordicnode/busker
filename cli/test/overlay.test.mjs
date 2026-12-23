@@ -106,7 +106,7 @@ test("house ad eligibility: disabled default, kill switch, tier, first 3, cap 6"
   assert.equal(houseAdEligibility({ ...base, killSwitch: true }).reason, "kill_switch");
   assert.equal(houseAdEligibility({ ...base, tier: "plus" }).reason, "plan_not_free_or_guest");
   assert.equal(houseAdEligibility({ ...base, tier: "byok" }).reason, "plan_not_free_or_guest");
-  assert.equal(houseAdEligibility({ ...base, turnCount: 3 }).reason, "first_3_turns");
+  assert.equal(houseAdEligibility({ ...base, turnCount: 3 }).reason, "first_turns_suppressed");
   assert.equal(houseAdEligibility({ ...base, viewableToday: 5 }).eligible, true);
   assert.equal(houseAdEligibility({ ...base, viewableToday: 6 }).reason, "daily_cap_reached");
 });

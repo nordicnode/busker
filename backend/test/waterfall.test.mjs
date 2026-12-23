@@ -134,7 +134,7 @@ describe("house eligibility is exactly /v1/ads/next", () => {
     const at = (extra) => decideWaterfall({ ...base, creatives: house3, ...extra });
     assert.equal(at({ plan: "plus" }).reason, "plan_not_free_or_guest");
     assert.equal(at({ plan: "byok" }).reason, "plan_not_free_or_guest");
-    assert.equal(at({ turnCount: 3 }).reason, "first_3_turns");
+    assert.equal(at({ turnCount: 3 }).reason, "first_turns_suppressed");
     assert.equal(at({ turnCount: 4 }).tier, "house");
     assert.equal(at({ width: 31 }).reason, "width_below_32");
     assert.equal(at({ width: 32 }).tier, "house");

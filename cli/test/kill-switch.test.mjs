@@ -164,7 +164,7 @@ describe("paused hides all (slot wrapper)", () => {
     slot.update({ enabled: true, tier: "plus", turnCount: 4 });
     assert.deepEqual(slot.render().reasons, ["plan_not_free_or_guest"]);
     slot.update({ tier: "free", turnCount: 3 });
-    assert.deepEqual(slot.render().reasons, ["first_3_turns"]);
+    assert.deepEqual(slot.render().reasons, ["first_turns_suppressed"]);
     slot.update({ turnCount: 4, viewableToday: 6 });
     assert.deepEqual(slot.render().reasons, ["daily_cap_reached"]);
     slot.update({ viewableToday: 0 });

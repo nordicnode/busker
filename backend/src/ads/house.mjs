@@ -20,6 +20,18 @@ export const FREEZE_IDLE_SECONDS = 30.0;
 export const FREEZE_AFTER_SHOWN = 3;
 export const DAILY_VIEWABLE_CAP = 6;
 export const FIRST_TURNS_SUPPRESSED = 3;
+// Canonical eligibility reasons (Space95 taxonomy, adapted selective):
+// single definition so next/waterfall/usage/perf cannot drift.
+export const ELIGIBILITY_REASONS = Object.freeze({
+  plan: "plan_not_free_or_guest",
+  firstTurns: "first_turns_suppressed",
+  dailyCap: "daily_cap_reached",
+  width: "width_below_32",
+  paidPrecedence: "paid_creative_takes_precedence",
+});
+export const PLAN_REASON = ELIGIBILITY_REASONS.plan;
+export const FIRST_TURNS_REASON = ELIGIBILITY_REASONS.firstTurns;
+export const DAILY_CAP_REASON = ELIGIBILITY_REASONS.dailyCap;
 export const VIEWABLE_FOCUS_MS = 1000;
 export const MAX_URL_BYTES = 2083;
 export const ELIGIBLE_PLANS = new Set(["free", "guest"]);
@@ -96,12 +108,12 @@ export function isEligible({
   hasEligiblePaid = has_eligible_paid ?? hasEligiblePaid;
   const reasons = [];
   if (!ELIGIBLE_PLANS.has(String(plan ?? "").trim().toLowerCase()))
-    reasons.push("plan_not_free_or_guest");
-  if (turnCount <= FIRST_TURNS_SUPPRESSED) reasons.push("first_3_turns");
-  if (viewableTodayHouseTotal >= DAILY_VIEWABLE_CAP) reasons.push("daily_cap_reached");
+    reasons.push(PLAN_REASON);
+  if (turnCount <= FIRST_TURNS_SUPPRESSED) reasons.push(FIRST_TURNS_REASON);
+  if (viewableTodayHouseTotal >= DAILY_VIEWABLE_CAP) reasons.push(DAILY_CAP_REASON);
   if (width !== null && width !== undefined && width < MIN_WIDTH)
-    reasons.push("width_below_32");
-  if (hasEligiblePaid) reasons.push("paid_creative_takes_precedence");
+    reasons.push(ELIGIBILITY_REASONS.width);
+  if (hasEligiblePaid) reasons.push(ELIGIBILITY_REASONS.paidPrecedence);
   if (creative !== null && creative !== undefined)
     reasons.push(...validateCreative(creative));
   return { eligible: reasons.length === 0, reasons };

@@ -110,7 +110,7 @@ describe("approved fixture chain", () => {
   test("eligibility spellings pinned; hostile context dropped; no network", () => {
     const creatives = [fixture];
     const cases = [[{ enabled: false }, "ads_disabled"], [{ plan: "plus" }, "plan_not_free_or_guest"],
-      [{ plan: "byok" }, "plan_not_free_or_guest"], [{ turnCount: 3 }, "first_3_turns"]];
+      [{ plan: "byok" }, "plan_not_free_or_guest"], [{ turnCount: 3 }, "first_turns_suppressed"]];
     for (const [patch, reason] of cases) {
       const res = createAdsNextHandler({ ...ctx, creatives, ...patch })({ method: "GET" });
       assert.equal(res.body.ad, null);

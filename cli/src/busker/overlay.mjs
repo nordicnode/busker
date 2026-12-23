@@ -133,7 +133,7 @@ export function houseAdEligibility({
     return { eligible: false, reason: "plan_not_free_or_guest" };
   }
   if (!Number.isInteger(turnCount) || turnCount <= HOUSE_AD_FIRST_TURNS_SUPPRESSED) {
-    return { eligible: false, reason: "first_3_turns" };
+    return { eligible: false, reason: "first_turns_suppressed" };
   }
   if (!Number.isInteger(viewableToday) || viewableToday < 0 || viewableToday >= HOUSE_AD_DAILY_CAP) {
     return { eligible: false, reason: "daily_cap_reached" };
