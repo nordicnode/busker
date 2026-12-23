@@ -53,7 +53,7 @@ test("evaluateCapacity junk config/input fails closed, never bypasses", () => {
     [ok, { ...input, poolUsdMicros: -1 }],
     [ok, { ...input, committedTodayUsdMicros: Number.NaN }],
     [ok, null],
-  ] as never[]) {
+  ] as [never, never][]) {
     assert.equal(evaluateCapacity(config, inp).allowed, false);
   }
 });
