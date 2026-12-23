@@ -45,3 +45,11 @@ are bootstrap defaults only, used until the KV key is seeded; a garbled
 KV value or a KV read error fails closed (paused, $0). Enforcement in
 the request pipeline and 50/80/100% alerts are NOT built yet; seed the
 KV key before beta so vars stop mattering.
+
+## Prompt caching (B-018)
+
+Cache-hit rate is the #1 cost lever (plan 5.1). Prompt construction
+rules, route pinning, measurement, and the raised acceptance gates
+(>= 90% cumulative, >= 95% turns 5-20 on a scripted session) live in
+docs/CACHING.md; helpers in backend/src/cache.ts. The Worker must
+forward prompts unmutated or it becomes the cache breaker.

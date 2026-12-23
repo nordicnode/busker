@@ -30,3 +30,15 @@ defaults until the key is seeded. Garbled KV or a KV read error fails
 closed. KV propagation is about a minute; if that ever proves too
 slow at scale, move the switch into the Global Durable Object behind
 admin auth, keeping KV as the bootstrap.
+
+## ADR-0005: Caching is a first-class cost discipline (2026-12-23)
+
+Mikey: DeepSeek Harness and OpenChamber have really great caching;
+Busker must have equally great caching. The prompt is an append-only
+log with a byte-stable, session-frozen head (system, tools, project
+instructions), volatile content only at the tail, compaction as a
+rare cache-aware epoch change, one pinned provider route per session,
+and a backend that forwards prompts unmutated. B-018 gates raised:
+scripted 20-turn session >= 90% cumulative hit rate including the
+cold turn and >= 95% on turns 5-20; the plan's 85% becomes the alert
+floor. Full rules and measurement: docs/CACHING.md.
