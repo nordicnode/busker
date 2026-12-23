@@ -163,18 +163,25 @@ export function guardCreatives(creatives = []) {
 // Launch context for the overlay/next decision: paid candidates
 // are recorded as suppressed and hasEligiblePaid is forced false,
 // so a suppressed paid creative can never suppress house.
-export function guardLaunchContext({
-  creatives = [],
-  paidCandidates = null,
-  hasEligiblePaid = false,
-  ...rest
-} = {}) {
+export function guardLaunchContext(input = {}) {
+  const src = input && typeof input === "object" ? input : {};
+  const creatives = src.creatives ?? [];
+  const paidCandidates = src.paidCandidates ?? null;
+  const hasEligiblePaid = src.hasEligiblePaid ?? false;
   const guard = guardCreatives(creatives);
   const paid = Array.isArray(paidCandidates)
     ? guardCreatives(paidCandidates).suppressed
     : Object.freeze([]);
+  // Allowlisted context only (Space132 privacy audit): unknown
+  // host fields (prompt, code, path, repo, identity, ...) are
+  // never read or forwarded.
+  const context = {};
+  for (const field of ["plan", "tier", "turnCount",
+    "viewableTodayHouseTotal", "viewableToday", "width", "linkMode",
+    "link", "enabled", "index", "after"])
+    if (src[field] !== undefined) context[field] = src[field];
   return Object.freeze({
-    ...rest,
+    ...context,
     creatives: guard.allowed,
     hasEligiblePaid: false,
     suppressed: Object.freeze([...guard.suppressed, ...paid]),
