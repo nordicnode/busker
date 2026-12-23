@@ -16,3 +16,5 @@ prints `PASS save system round-trip`, exit 0.
   and `--quit` smoke check; report pass/fail, never upload the project.
 - Templates: player controller, state machine, save/load — to land
   with the fork slice, eval-gated at >= 70% on the 20-task set (B-035).
+
+Busker is an independent tool for Godot projects. It is not affiliated with, endorsed by, or sponsored by the Godot project or the Godot Foundation. Godot is a trademark of its respective owner.
