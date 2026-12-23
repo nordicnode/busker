@@ -1,0 +1,20 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+[ext_resource type="PackedScene" path="res://autotile.tscn" id="2"]
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1")
+
+[node name="Background" type="Polygon2D" parent="."]
+color = Color(0.13, 0.15, 0.18, 1)
+polygon = PackedVector2Array(0, 72, 1152, 72, 1152, 648, 0, 648)
+
+[node name="Status" type="Label" parent="."]
+offset_left = 16.0
+offset_top = 16.0
+offset_right = 1100.0
+offset_bottom = 48.0
+text = "Tiles 0"
+
+[node name="Autotile" parent="." instance=ExtResource("2")]

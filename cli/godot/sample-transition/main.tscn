@@ -1,0 +1,20 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scene.gd" id="1"]
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1")
+next_scene = "res://second.tscn"
+
+[node name="Background" type="Polygon2D" parent="."]
+color = Color(0.15, 0.25, 0.45, 1)
+polygon = PackedVector2Array(0, 0, 1152, 0, 1152, 648, 0, 648)
+
+[node name="Label" type="Label" parent="."]
+offset_left = 376.0
+offset_top = 300.0
+offset_right = 776.0
+offset_bottom = 348.0
+theme_override_font_sizes/font_size = 32
+text = "Scene A — press Enter"
+horizontal_alignment = 1

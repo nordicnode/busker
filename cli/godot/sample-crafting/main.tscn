@@ -1,0 +1,22 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1")
+
+[node name="Status" type="Label" parent="."]
+offset_left = 16.0
+offset_top = 16.0
+offset_right = 1100.0
+offset_bottom = 48.0
+text = "1-6 craft  Q/W/E/T/Y gather  U use potion  R reset  C crafting"
+
+[node name="CraftingPanel" type="PanelContainer" parent="."]
+offset_left = 16.0
+offset_top = 64.0
+offset_right = 560.0
+offset_bottom = 600.0
+
+[node name="Listing" type="Label" parent="CraftingPanel"]
+text = "Crafting (C toggles)"

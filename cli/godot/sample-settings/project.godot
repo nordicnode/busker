@@ -1,0 +1,16 @@
+; Engine configuration file.
+; Busker sample-settings: standalone minimal Godot 4 project.
+; PROTOTYPE — NOT SHIPPED. Local draft only; no publish/PR.
+config_version=5
+
+[application]
+config/name="BuskerSampleSettings"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.3", "Forward Plus")
+
+[autoload]
+Settings="*res://settings.gd"
+
+[display]
+window/size/viewport_width=1152
+window/size/viewport_height=648

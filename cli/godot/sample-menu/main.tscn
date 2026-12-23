@@ -1,0 +1,73 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+[ext_resource type="Script" path="res://settings_menu.gd" id="2"]
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1")
+
+[node name="Status" type="Label" parent="."]
+offset_left = 16.0
+offset_top = 16.0
+offset_right = 1000.0
+offset_bottom = 48.0
+text = "Committed: (loading)"
+
+[node name="OpenButton" type="Button" parent="."]
+offset_left = 16.0
+offset_top = 64.0
+offset_right = 216.0
+offset_bottom = 104.0
+text = "Settings (O)"
+
+[node name="SettingsMenu" type="CanvasLayer" parent="."]
+visible = false
+script = ExtResource("2")
+
+[node name="Panel" type="PanelContainer" parent="SettingsMenu"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -180.0
+offset_top = -170.0
+offset_right = 180.0
+offset_bottom = 170.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="VBox" type="VBoxContainer" parent="SettingsMenu/Panel"]
+
+[node name="Title" type="Label" parent="SettingsMenu/Panel/VBox"]
+text = "Settings"
+horizontal_alignment = 1
+
+[node name="VolumeLabel" type="Label" parent="SettingsMenu/Panel/VBox"]
+text = "Volume 0 dB"
+
+[node name="VolumeSlider" type="HSlider" parent="SettingsMenu/Panel/VBox"]
+min_value = -60.0
+max_value = 0.0
+step = 1.0
+value = 0.0
+
+[node name="MuteCheck" type="CheckBox" parent="SettingsMenu/Panel/VBox"]
+text = "Mute"
+
+[node name="FullscreenCheck" type="CheckBox" parent="SettingsMenu/Panel/VBox"]
+text = "Fullscreen"
+
+[node name="Status" type="Label" parent="SettingsMenu/Panel/VBox"]
+text = "No changes"
+
+[node name="Buttons" type="HBoxContainer" parent="SettingsMenu/Panel/VBox"]
+
+[node name="Apply" type="Button" parent="SettingsMenu/Panel/VBox/Buttons"]
+text = "Apply"
+
+[node name="Cancel" type="Button" parent="SettingsMenu/Panel/VBox/Buttons"]
+text = "Cancel"
+
+[node name="Reset" type="Button" parent="SettingsMenu/Panel/VBox/Buttons"]
+text = "Reset"

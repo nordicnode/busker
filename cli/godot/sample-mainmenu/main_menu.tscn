@@ -1,0 +1,138 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://main_menu.gd" id="1"]
+
+[node name="MainMenu" type="Control"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+
+[node name="Title" type="Label" parent="."]
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 96.0
+offset_bottom = 160.0
+grow_horizontal = 2
+theme_override_font_sizes/font_size = 48
+text = "Busker Sample"
+horizontal_alignment = 1
+
+[node name="VBox" type="VBoxContainer" parent="."]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -140.0
+offset_top = -110.0
+offset_right = 140.0
+offset_bottom = 110.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 12
+
+[node name="Start" type="Button" parent="VBox"]
+text = "Start"
+
+[node name="Continue" type="Button" parent="VBox"]
+disabled = true
+text = "Continue"
+
+[node name="Settings" type="Button" parent="VBox"]
+text = "Settings"
+
+[node name="Quit" type="Button" parent="VBox"]
+text = "Quit"
+
+[node name="Status" type="Label" parent="."]
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -72.0
+offset_bottom = -40.0
+grow_horizontal = 2
+grow_vertical = 0
+text = "Arrow keys + Enter, or click. Escape quits (with confirmation)."
+horizontal_alignment = 1
+
+[node name="Version" type="Label" parent="."]
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -200.0
+offset_top = -36.0
+offset_right = -16.0
+offset_bottom = -8.0
+grow_horizontal = 0
+grow_vertical = 0
+text = "v0.0.0"
+horizontal_alignment = 2
+
+[node name="SettingsPanel" type="PanelContainer" parent="."]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -180.0
+offset_top = -120.0
+offset_right = 180.0
+offset_bottom = 120.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="VBox" type="VBoxContainer" parent="SettingsPanel"]
+
+[node name="Title" type="Label" parent="SettingsPanel/VBox"]
+text = "Settings"
+horizontal_alignment = 1
+
+[node name="VolumeLabel" type="Label" parent="SettingsPanel/VBox"]
+text = "Master volume (dB)"
+
+[node name="VolumeSlider" type="HSlider" parent="SettingsPanel/VBox"]
+min_value = -60.0
+max_value = 0.0
+step = 1.0
+value = 0.0
+
+[node name="MuteCheck" type="CheckBox" parent="SettingsPanel/VBox"]
+text = "Mute"
+
+[node name="Close" type="Button" parent="SettingsPanel/VBox"]
+text = "Close (Escape)"
+
+[node name="QuitPanel" type="PanelContainer" parent="."]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -180.0
+offset_top = -90.0
+offset_right = 180.0
+offset_bottom = 90.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="VBox" type="VBoxContainer" parent="QuitPanel"]
+
+[node name="Title" type="Label" parent="QuitPanel/VBox"]
+text = "Quit the game?"
+horizontal_alignment = 1
+
+[node name="Buttons" type="HBoxContainer" parent="QuitPanel/VBox"]
+
+[node name="Yes" type="Button" parent="QuitPanel/VBox/Buttons"]
+text = "Yes, quit"
+
+[node name="No" type="Button" parent="QuitPanel/VBox/Buttons"]
+text = "No"

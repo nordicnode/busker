@@ -1,0 +1,94 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+[ext_resource type="Script" path="res://day_night.gd" id="2"]
+
+[sub_resource type="RectangleShape2D" id="player_shape"]
+size = Vector2(32, 48)
+
+[sub_resource type="RectangleShape2D" id="floor_shape"]
+size = Vector2(1400, 32)
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1")
+
+[node name="DayNight" type="Node2D" parent="."]
+script = ExtResource("2")
+
+[node name="Ambient" type="CanvasModulate" parent="DayNight"]
+color = Color(1, 1, 1, 1)
+
+[node name="Sky" type="Polygon2D" parent="DayNight"]
+z_index = -30
+color = Color(0.45, 0.75, 0.95, 1)
+polygon = PackedVector2Array(0, 0, 1152, 0, 1152, 648, 0, 648)
+
+[node name="Stars" type="Node2D" parent="DayNight"]
+z_index = -25
+
+[node name="Sun" type="Polygon2D" parent="DayNight"]
+z_index = -20
+position = Vector2(576, 120)
+color = Color(1, 0.85, 0.3, 1)
+polygon = PackedVector2Array(34, 0, 24, 24, 0, 34, -24, 24, -34, 0, -24, -24, 0, -34, 24, -24)
+
+[node name="Moon" type="Polygon2D" parent="DayNight"]
+z_index = -20
+position = Vector2(576, 120)
+color = Color(0.9, 0.92, 1, 1)
+polygon = PackedVector2Array(26, 0, 18, 18, 0, 26, -18, 18, -26, 0, -18, -18, 0, -26, 18, -18)
+
+[node name="Hills" type="Polygon2D" parent="."]
+z_index = -10
+color = Color(0.3, 0.5, 0.35, 1)
+polygon = PackedVector2Array(0, 560, 0, 440, 220, 380, 460, 460, 700, 390, 940, 470, 1152, 420, 1152, 560)
+
+[node name="House" type="Polygon2D" parent="."]
+color = Color(0.55, 0.4, 0.32, 1)
+polygon = PackedVector2Array(820, 560, 820, 440, 900, 390, 980, 440, 980, 560)
+
+[node name="Window" type="Polygon2D" parent="."]
+color = Color(1, 0.85, 0.45, 1)
+polygon = PackedVector2Array(880, 470, 920, 470, 920, 510, 880, 510)
+
+[node name="LampPost" type="Polygon2D" parent="."]
+color = Color(0.25, 0.25, 0.3, 1)
+polygon = PackedVector2Array(296, 560, 304, 560, 304, 430, 296, 430)
+
+[node name="LampHead" type="Polygon2D" parent="."]
+color = Color(1, 0.9, 0.55, 1)
+polygon = PackedVector2Array(312, 418, 304, 430, 288, 430, 288, 406, 304, 406)
+
+[node name="LampLight" type="PointLight2D" parent="."]
+position = Vector2(300, 418)
+color = Color(1, 0.82, 0.5, 1)
+energy = 0.0
+
+[node name="Player" type="CharacterBody2D" parent="." groups=["player"]]
+position = Vector2(140, 536)
+
+[node name="Collision" type="CollisionShape2D" parent="Player"]
+shape = SubResource("player_shape")
+
+[node name="Body" type="Polygon2D" parent="Player"]
+color = Color(0.3, 0.6, 0.95, 1)
+polygon = PackedVector2Array(-16, -24, 16, -24, 16, 24, -16, 24)
+
+[node name="Floor" type="StaticBody2D" parent="."]
+
+[node name="Collision" type="CollisionShape2D" parent="Floor"]
+position = Vector2(576, 576)
+shape = SubResource("floor_shape")
+
+[node name="Ground" type="Polygon2D" parent="Floor"]
+color = Color(0.35, 0.3, 0.28, 1)
+polygon = PackedVector2Array(-100, 560, 1252, 560, 1252, 648, -100, 648)
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="Status" type="Label" parent="HUD"]
+offset_left = 16.0
+offset_top = 16.0
+offset_right = 1100.0
+offset_bottom = 48.0
+text = "Day 1  10:00  day"

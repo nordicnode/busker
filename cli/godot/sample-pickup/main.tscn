@@ -1,0 +1,66 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+[ext_resource type="PackedScene" path="res://pickup.tscn" id="2"]
+
+[sub_resource type="RectangleShape2D" id="player_shape"]
+size = Vector2(32, 48)
+
+[sub_resource type="RectangleShape2D" id="floor_shape"]
+size = Vector2(1152, 32)
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1")
+
+[node name="Status" type="Label" parent="."]
+offset_left = 16.0
+offset_top = 16.0
+offset_right = 1100.0
+offset_bottom = 48.0
+text = "HP 100/100   Score 0   Pickups 0/4"
+
+[node name="Player" type="CharacterBody2D" parent="." groups=["player"]]
+position = Vector2(100, 536)
+
+[node name="Collision" type="CollisionShape2D" parent="Player"]
+shape = SubResource("player_shape")
+
+[node name="Body" type="Polygon2D" parent="Player"]
+color = Color(0.3, 0.6, 0.95, 1)
+polygon = PackedVector2Array(-16, -24, 16, -24, 16, 24, -16, 24)
+
+[node name="Floor" type="StaticBody2D" parent="."]
+
+[node name="Collision" type="CollisionShape2D" parent="Floor"]
+position = Vector2(576, 576)
+shape = SubResource("floor_shape")
+
+[node name="Ground" type="Polygon2D" parent="Floor"]
+color = Color(0.35, 0.3, 0.28, 1)
+polygon = PackedVector2Array(0, 560, 1152, 560, 1152, 592, 0, 592)
+
+[node name="Pickups" type="Node2D" parent="."]
+
+[node name="Coin1" parent="Pickups" instance=ExtResource("2")]
+position = Vector2(300, 520)
+pickup_id = "coin1"
+kind = "coin"
+amount = 10
+
+[node name="Coin2" parent="Pickups" instance=ExtResource("2")]
+position = Vector2(500, 520)
+pickup_id = "coin2"
+kind = "coin"
+amount = 10
+
+[node name="Gem1" parent="Pickups" instance=ExtResource("2")]
+position = Vector2(700, 470)
+pickup_id = "gem1"
+kind = "gem"
+amount = 50
+
+[node name="Heart1" parent="Pickups" instance=ExtResource("2")]
+position = Vector2(900, 520)
+pickup_id = "heart1"
+kind = "heart"
+amount = 25
