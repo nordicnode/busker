@@ -32,6 +32,7 @@
 
 import { DAILY_VIEWABLE_CAP, ELIGIBILITY_REASONS } from "./house.mjs";
 import { SUPPRESSION_REASONS } from "./suppression.mjs";
+import { ABUSE_REASONS } from "./abuse.mjs";
 import { extractContextTags } from "./context-tags.mjs";
 import { HOUSE_REVENUE } from "./usage.mjs";
 import { ABUSE_REASONS } from "./abuse.mjs";
