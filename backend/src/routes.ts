@@ -20,6 +20,7 @@ import type { SessionTracker } from "./session.ts";
 import {
   hasUnsafeControls,
   isPromoModel,
+  isPromoShapedModel,
   isSaneProviderId,
   SessionRoutePins,
   validateProviderResult,
@@ -111,6 +112,16 @@ import {
 //   a junk cap fails closed. Session route pins are bound to
 //   the authenticated subject, so one user cannot pin another
 //   user's session id to a route or pollute its cache stats.
+
+// - PASS 296 selective hardening (Space PASS 296 tar 3ba64153 vs
+//   e1b3402, repo-native): the body stream decodes as fatal
+//   UTF-8 — invalid bytes refuse instead of silently mutating
+//   the prompt with replacement characters.
+// - PASS 302 selective hardening (Space PASS 302 tar af4e297e
+//   vs 2b88fdb, repo-native): paid mode naming a promo-shaped
+//   model (":free" / "/promo") is refused at parse — promo
+//   models run only on the promo route, allowlisted, badged
+//   and opted into, never against the sponsor pool.
 
 export interface BudgetPort {
   reserve(input: {
@@ -297,6 +308,12 @@ function parseCompletionRequestInner(value: unknown): CompletionRequest | null {
   }
   const model = modelValue === undefined ? null : modelValue;
   if (model !== null && !isSaneProviderId(model)) return null;
+  // A promo-shaped model on the paid route would reserve pool
+  // money for a logging/training-terms model with no badge or
+  // opt-in ever shown (Plus included: it shares this parse).
+  if (mode === "paid" && model !== null && isPromoShapedModel(model)) {
+    return null;
+  }
   return {
     sessionId,
     mode,
@@ -642,6 +659,16 @@ async function readCompletionsJson(
         const { done, value } = await reader.read();
         if (done) break;
         if (!value) continue;
+        // Chunk-count cap too: millions of 1-byte chunks stay
+        // under the byte cap while burning memory/CPU per chunk.
+        if (chunks.length >= 65_536) {
+          try {
+            await reader.cancel();
+          } catch {
+            // Already over the cap; refusal stands either way.
+          }
+          return { ok: false, tooLarge: true };
+        }
         total += value.byteLength;
         if (total > COMPLETIONS_BODY_MAX_BYTES) {
           try {
@@ -659,7 +686,12 @@ async function readCompletionsJson(
         bytes.set(chunk, offset);
         offset += chunk.byteLength;
       }
-      return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) };
+      return {
+        ok: true,
+        value: JSON.parse(
+          new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes),
+        ),
+      };
     }
     const text = await request.text();
     if (new TextEncoder().encode(text).length > COMPLETIONS_BODY_MAX_BYTES) {
@@ -843,8 +875,14 @@ export async function handleCompletions(
     let promoProvider: ProviderPort | null = null;
     try {
       const promo = deps.promo;
-      if (promo && Array.isArray(promo.models)) promoModels = [...promo.models];
-      if (typeof promo?.badge === "string") promoBadge = promo.badge;
+      // Single-read snapshot: models/badge getters cannot flip
+      // between the typeof check and the value actually used.
+      const modelsRaw: unknown = promo?.models;
+      const badgeRaw: unknown = promo?.badge;
+      if (Array.isArray(modelsRaw) && modelsRaw.length <= 64) {
+        promoModels = [...modelsRaw];
+      }
+      if (typeof badgeRaw === "string") promoBadge = badgeRaw;
       promoProvider = deps.provider ?? null;
     } catch {
       promoModels = [];
@@ -1325,11 +1363,25 @@ export async function handleCompletions(
         maxCostUsdMicros: parsed.maxCostUsdMicros,
       }),
     );
-    if (
-      !result ||
-      result.costUsdMicros > parsed.maxCostUsdMicros ||
-      (parsed.model !== null && result.model !== parsed.model)
-    ) {
+    if (!result) {
+      throw new Error("invalid provider result");
+    }
+    // Never settle above the reservation (zero overshoot, ADR-0008);
+    // validated safe-integer cost, so settle is never NaN.
+    actual = Math.min(result.costUsdMicros, parsed.maxCostUsdMicros);
+    if (parsed.model !== null && result.model !== parsed.model) {
+      // The provider ran and reported a validated cost for a model
+      // we did not ask for: refuse the completion, but settle the
+      // real (capped) spend so the pool is not undercounted. A $0
+      // settle here would release money that was actually spent.
+      await settleOnce(actual);
+      await observePoolAlerts(deps, pool, day);
+      return json(
+        { ...guestField, error: "provider_error", message: "Provider returned a different model; the completion was refused.", fallback: ["promo", "byok"] },
+        502,
+      );
+    }
+    if (result.costUsdMicros > parsed.maxCostUsdMicros) {
       // Cost above the reservation is provider overspend, not a
       // figure to clamp: refuse, settle $0 in the catch below.
       throw new Error("invalid provider result");
