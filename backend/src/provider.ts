@@ -23,6 +23,10 @@
 // never settle NaN), promo ids / pins / mock inputs are bounded
 // junk-safe. No real provider, promo still empty-allowlist off.
 // PASS 260: result fields read once, throwing getters are null.
+// PASS 266 selective hardening (Space PASS 266 tar b127a497 vs
+// 31fcc91, repo-native): promo allowlist entries are re-validated
+// at use, mock requests are role/total bounded, env getters fail
+// closed to no provider.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -109,22 +113,36 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
   const safeModel = isSaneProviderId(model) ? model : "mock/mock-1";
   return {
     async complete(request) {
-      if (
-        !request ||
-        !Array.isArray(request.messages) ||
-        request.messages.length === 0 ||
-        request.messages.length > 256 ||
-        request.messages.some(
-          (m) =>
-            !m ||
-            typeof m.role !== "string" ||
-            typeof m.content !== "string" ||
-            m.content.length > 200_000,
-        )
-      ) {
+      let messages: { role: string; content: string }[];
+      try {
+        if (
+          !request ||
+          !Array.isArray(request.messages) ||
+          request.messages.length === 0 ||
+          request.messages.length > 256
+        ) {
+          throw new Error("invalid provider request");
+        }
+        let total = 0;
+        messages = request.messages.map((m) => {
+          const role = m?.role;
+          const content = m?.content;
+          if (
+            (role !== "system" && role !== "user" &&
+              role !== "assistant" && role !== "tool") ||
+            typeof content !== "string" ||
+            content.length > 200_000
+          ) {
+            throw new Error("invalid provider request");
+          }
+          total += content.length;
+          if (total > 1_000_000) throw new Error("invalid provider request");
+          return { role, content };
+        });
+      } catch {
         throw new Error("invalid provider request");
       }
-      const inputTokens = request.messages.reduce(
+      const inputTokens = messages.reduce(
         (n, m) => n + Math.ceil(m.content.length / 4),
         0,
       );
@@ -179,12 +197,23 @@ export function parsePromoConfig(raw: string | undefined): PromoConfig {
 
 export function isPromoModel(config: PromoConfig, model: string): boolean {
   try {
+    if (!config || !Array.isArray(config.models)) return false;
+    const models = [...config.models];
     return (
-      !!config &&
-      Array.isArray(config.models) &&
-      config.models.length <= 64 &&
+      models.length >= 1 &&
+      models.length <= 64 &&
+      // Every entry re-validated at use: a hand-built config with
+      // a paid/junk entry is not a $0 allowlist at all.
+      models.every(
+        (m) =>
+          typeof m === "string" &&
+          m.length >= 3 &&
+          m.includes("/") &&
+          isSaneProviderId(m) &&
+          (m.endsWith(":free") || m.includes("/promo")),
+      ) &&
       isSaneProviderId(model) &&
-      config.models.includes(model)
+      models.includes(model)
     );
   } catch {
     return false;
@@ -233,5 +262,9 @@ export class SessionRoutePins {
 export function providerFromEnv(env: {
   BUSKER_MOCK_PROVIDER?: string;
 }): ProviderPort | null {
-  return env?.BUSKER_MOCK_PROVIDER === "1" ? createMockProvider() : null;
+  try {
+    return env?.BUSKER_MOCK_PROVIDER === "1" ? createMockProvider() : null;
+  } catch {
+    return null;
+  }
 }
