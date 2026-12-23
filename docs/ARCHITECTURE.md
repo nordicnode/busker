@@ -34,6 +34,14 @@ Prompts/completions are never stored server-side (plan 7.3).
 
 ## Kill-switches (plan 9.5, must exist before beta)
 
-Config stub only: `GLOBAL_DAILY_SPEND_LIMIT_USD` (beta $15/day),
-`SIGNUPS_ENABLED` (defaults false), `MODEL_ROUTE_DISABLED[route]`.
-Enforcement in the request pipeline and 50/80/100% alerts are NOT built.
+The live switch is runtime state in KV (binding `CONFIG`, key
+`kill-switch`), read per request, so stopping spend never needs a
+redeploy: `wrangler kv key put --binding CONFIG kill-switch
+'{"paused":true}' --env prod` (KV propagates in about a minute).
+Fields: `paused` (hard stop, every tier), `global_daily_spend_limit_usd`
+(beta $15/day), `signups_enabled` (defaults false),
+`model_routes_disabled`. The wrangler.toml `[vars]` of the same names
+are bootstrap defaults only, used until the KV key is seeded; a garbled
+KV value or a KV read error fails closed (paused, $0). Enforcement in
+the request pipeline and 50/80/100% alerts are NOT built yet; seed the
+KV key before beta so vars stop mattering.

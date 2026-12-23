@@ -17,3 +17,16 @@ kill-switch enforcement and abuse gating exist (plan 9.1, 9.5).
 Recorded from the plan so the CLI lane does not re-litigate it: fork
 OpenCode (MIT), keep LICENSE/attribution, Busker changes in
 `cli/src/busker/*`, rebase upstream monthly. B-002 has not begun.
+
+## ADR-0004: Kill-switch is runtime KV state, not deploy-time vars (2026-12-23)
+
+Mikey: stopping spend must be a switch you flip instantly, not a
+redeploy. The live kill-switch is the KV key `kill-switch` in the
+`CONFIG` namespace (plan 6 already put config/kill-switch in KV),
+read per request with the shortest KV edge cache. `{"paused":true}`
+hard-stops every tier; the daily cap, signups flag, and disabled
+routes live in the same object. wrangler.toml `[vars]` are bootstrap
+defaults until the key is seeded. Garbled KV or a KV read error fails
+closed. KV propagation is about a minute; if that ever proves too
+slow at scale, move the switch into the Global Durable Object behind
+admin auth, keeping KV as the bootstrap.

@@ -8,7 +8,10 @@ compatibility_date = "2026-12-01"
 workers_dev = true
 
 [vars]
-# Kill-switch config stub (plan 9.5). Enforcement is not built yet.
+# Bootstrap defaults ONLY (plan 9.5). The live kill-switch is the KV key
+# "kill-switch" in CONFIG, read per request, flippable with no redeploy:
+#   wrangler kv key put --binding CONFIG kill-switch '{"paused":true}' --env prod
+# Vars apply only until that key is seeded. Enforcement is not built yet.
 GLOBAL_DAILY_SPEND_LIMIT_USD = "15"
 SIGNUPS_ENABLED = "false"
 MODEL_ROUTES_DISABLED = ""

@@ -1,5 +1,5 @@
 import type { Env } from "./env.ts";
-import { parseKillSwitchConfig } from "./kill-switch.ts";
+import { loadKillSwitchConfig } from "./kill-switch.ts";
 
 export { UserBudget } from "./budget/user-budget.ts";
 
@@ -19,11 +19,13 @@ export default {
       return json({ ok: true, stub: true });
     }
     if (request.method === "GET" && url.pathname === "/v1/config") {
-      const killSwitch = parseKillSwitchConfig(env);
+      // Live switch from KV, flippable without a redeploy (plan 9.5).
+      const killSwitch = await loadKillSwitchConfig(env);
       return json({
         stub: true,
         min_cli_version: env.MIN_CLI_VERSION,
         signups_enabled: killSwitch.signupsEnabled,
+        service_paused: killSwitch.paused,
         models: [],
       });
     }
