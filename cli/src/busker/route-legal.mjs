@@ -21,7 +21,16 @@ export const DIRECT_ONLY_PROVIDERS = Object.freeze(["anthropic", "deepseek"]);
 export const KNOWN_PROVIDERS = Object.freeze([
   "anthropic", "deepseek", "openai", "google", "openrouter",
 ]);
-export const DEEPSEEK_EXCLUDED_REGIONS = Object.freeze(["EEA", "UK", "CH"]);
+// EEA = EU-27 + NO/IS/LI; plus GB/UK and CH. Listing only the
+// literal "EEA" reopened DeepSeek for every member state (core
+// bugfix nordicnode008, 2026-12-23: route DeepSeek DE reopen —
+// region "DE"/"FR"/"GB" evaluated allow).
+export const DEEPSEEK_EXCLUDED_REGIONS = Object.freeze([
+  "EEA", "EU", "UK", "GB", "CH",
+  "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR",
+  "DE", "EL", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL",
+  "PL", "PT", "RO", "SK", "SI", "ES", "SE", "NO", "IS", "LI",
+]);
 export const DEEPSEEK_BADGE = "MAY TRAIN / UNKNOWN";
 
 const MODES = new Set(["byok", "promo", "pool"]);
@@ -75,7 +84,12 @@ export function evaluateRoute(input) {
     badges.push(DEEPSEEK_BADGE);
     if (snap.badgeAcknowledged !== true) reasons.push("badge_not_acknowledged");
     if (DEEPSEEK_EXCLUDED_REGIONS.includes(region)) reasons.push("region_excluded");
-    if (region === "") reasons.push("region_unknown");
+    // Only ISO alpha-2 (or the EEA/EU/UK group codes above) is a
+    // known region: "DEU"/"Germany"/junk fail closed as unknown
+    // rather than slipping past the exclusion list.
+    if (!/^[A-Z]{2}$/.test(region) && !["EEA", "EU", "UK"].includes(region)) {
+      reasons.push("region_unknown");
+    }
   }
 
   return Object.freeze({
