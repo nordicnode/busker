@@ -518,3 +518,18 @@ allowlist-only coarse aggregates (code/prompt/path/repo/identity
 fields rejected, not stripped). No sender exists or is enabled;
 policy enforcement only, not legal clearance; ship stays NO-GO.
 Tests: `cli/test/telemetry-consent.test.mjs`.
+
+Crash reports + support bundle (nordicnode008@gmail.com
+2026-12-23 reports; exact pastes never arrived, so repo-native,
+semantics per report): `src/busker/crash-report.mjs` builds a
+redacted, stack-free report (error class, sanitised truncated
+message, coarse context tokens, grouping fingerprint) and its
+reporter sends only with explicit telemetry consent, a valid
+report, and a caller-supplied sender — otherwise nothing leaves
+the machine. `src/busker/support-bundle.mjs` builds a local,
+allowlist-only diagnostics summary (app/platform tokens, tier,
+boolean/enum settings, consent state, up to 10 validated crash
+reports) rendered for the user to review; it has no sending
+path. Junk or throwing getters fail both closed. Policy
+enforcement only, not legal clearance; ship stays NO-GO.
+Tests: `cli/test/legal-crash-support.test.mjs`.
