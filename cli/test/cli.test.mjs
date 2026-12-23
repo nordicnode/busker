@@ -106,6 +106,23 @@ test("forkEnv does not mutate the caller's env", () => {
   assert.deepEqual(input, { PATH: "/usr/bin" });
 });
 
+test("forkEnv strips OPENCODE_API_KEY unless explicitly allowed", () => {
+  // Zen/inference provider is not offered; Busker must never route it.
+  const stripped = forkEnv({ OPENCODE_API_KEY: "secret", PATH: "/usr/bin" });
+  assert.equal("OPENCODE_API_KEY" in stripped, false);
+  assert.equal(stripped.PATH, "/usr/bin");
+  const allowed = forkEnv({ OPENCODE_API_KEY: "secret", BUSKER_ALLOW_OPENCODE_KEY: "1" });
+  assert.equal(allowed.OPENCODE_API_KEY, "secret");
+  const notAllowed = forkEnv({ OPENCODE_API_KEY: "secret", BUSKER_ALLOW_OPENCODE_KEY: "0" });
+  assert.equal("OPENCODE_API_KEY" in notAllowed, false);
+});
+
+test("forkEnv strip does not mutate the caller's env", () => {
+  const input = { OPENCODE_API_KEY: "secret" };
+  forkEnv(input);
+  assert.deepEqual(input, { OPENCODE_API_KEY: "secret" });
+});
+
 test("runFork passes forkEnv defaults to the fork child", () => {
   let seen = null;
   const code = runFork(["run", "hi"], {

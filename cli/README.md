@@ -46,7 +46,13 @@ resolves the session location and project `opencode.json` from
 and `OPENCODE_DISABLE_MODELS_FETCH=1` for the fork child so Busker
 does not phone home to upstream (opencode.ai updater, models catalog
 fetch); an explicit user value for either var always wins, including
-`0`/`false` to re-enable.
+`0`/`false` to re-enable. The overlay also strips `OPENCODE_API_KEY`
+from the fork child: it authenticates the upstream `opencode`
+inference provider (Zen successor), which Busker does not offer and
+must never route or resell; set `BUSKER_ALLOW_OPENCODE_KEY=1` to keep
+it deliberately. OpenCode Console sign-in is not offered (no
+credential, no Console calls), and the remote tunnel is opt-in only
+(`pair --remote` / `config.remote`), never on by default.
 
 Verified 2026-12-23: `bun install --filter @opencode/cli` in
 `cli/upstream` (665 packages, Bun 1.4.4), fork
