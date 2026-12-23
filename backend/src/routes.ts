@@ -1,6 +1,7 @@
 import type { SessionClaims } from "./auth/index.ts";
 import type { KillSwitchConfig } from "./kill-switch.ts";
-import { perUserShareUsdMicros, type DailyPaidPool } from "./pool.ts";
+import type { DailyPaidPool } from "./pool.ts";
+import { poolSharePerActiveUser } from "./active-free.ts";
 import {
   POOL_FALLBACK_MESSAGE,
   type ReserveDecision,
@@ -60,6 +61,13 @@ export interface RouteDeps {
   promo?: PromoConfig;
   /** Session route pins for cache stability. */
   routePins?: SessionRoutePins;
+  /**
+   * Runtime pool flag (src/runtime-config.ts). Index always sets
+   * it from KV (absent/garbled = false, fail closed); omitted only
+   * in unit tests of the pool logic. Pool-off stops paid
+   * Free/Guest with 503 pool_disabled; BYOK/Plus/promo unaffected.
+   */
+  poolEnabled?: boolean;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -305,6 +313,17 @@ export async function handleCompletions(
     });
   }
 
+  if (deps.poolEnabled === false) {
+    return json(
+      {
+        error: "pool_disabled",
+        message:
+          "The sponsor-funded paid pool is not enabled yet. Promo and BYOK still work.",
+        fallback: ["promo", "byok"],
+      },
+      503,
+    );
+  }
   const pool = await deps.loadPool();
   const reservationId = deps.newReservationId();
   const decision = await deps.budget.reserve({
@@ -403,15 +422,32 @@ export async function handleUsage(
   // ?active_free_users= must never inflate/deflate a share, so the
   // query string is ignored entirely; until server counts exist the
   // share is null (unknown), never faked.
-  const serverActive = deps.loadActiveFreeUsers
-    ? await deps.loadActiveFreeUsers()
-    : null;
+  let serverActive: number | null = null;
+  if (deps.loadActiveFreeUsers) {
+    try {
+      serverActive = await deps.loadActiveFreeUsers();
+    } catch {
+      // Broken server count: unknown (null), never fabricated 0.
+      serverActive = null;
+    }
+  }
   const active =
     typeof serverActive === "number" &&
     Number.isInteger(serverActive) &&
-    serverActive > 0
+    serverActive >= 0
       ? serverActive
       : null;
+  // Capped equal split (src/active-free.ts): share * active <= pool,
+  // pool above the $1 interim cap is refused (share null), never
+  // clamped. Proven-empty active (0) shares 0.
+  let share: number | null = null;
+  if (active !== null) {
+    try {
+      share = poolSharePerActiveUser(pool.poolUsdMicros, active).shareUsdMicros;
+    } catch {
+      share = null;
+    }
+  }
   return json({
     day: pool.day || deps.today(),
     daily_paid_pool_usd_micros: pool.poolUsdMicros,
@@ -420,8 +456,7 @@ export async function handleUsage(
     fixed_infra_usd_micros: pool.fixedInfraUsdMicros,
     paid_providers: pool.providers,
     active_free_users: active,
-    your_share_usd_micros:
-      active === null ? null : perUserShareUsdMicros(pool.poolUsdMicros, active),
+    your_share_usd_micros: share,
     user_id: claims?.sub ?? null,
     tier: claims?.tier ?? null,
     // No per-user ledger yet: null, never faked.
