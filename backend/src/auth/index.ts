@@ -16,6 +16,14 @@
 // - the GitHub access token is used once to read /user and is never
 //   stored, returned, or logged. Secrets arrive via env only.
 //
+// PASS258 selective landing (nordicnode0012@gmail.com Space delta 52
+// files, tar 44b8842f vs 76fca55; Space publishes no read/download
+// actions, so this is a repo-native port of the auth intent, not
+// verbatim): junk-input hardening — JWT header/claim bounds, GitHub
+// response status/size/shape checks, verification URI pinned to
+// github.com, error strings allowlisted (never echoed), store and
+// kill-switch failures fail closed 503, corrupt stored tier refused.
+//
 // Refresh revocation (migration 0007): refresh JWTs carry a jti;
 // only its SHA-256 hash is stored. Rotation revokes the old jti, so
 // replaying a rotated/leaked refresh token fails. When no store is
@@ -152,6 +160,25 @@ export async function signJwt(
 
 const TIERS: ReadonlySet<string> = new Set(["guest", "free", "plus", "byok", "banned"]);
 
+const MAX_TOKEN_LENGTH = 4096;
+const MAX_GITHUB_BODY_BYTES = 65_536;
+
+/** Printable ASCII, no whitespace/control, bounded. */
+function isBoundedPrintable(value: unknown, max: number): value is string {
+  if (typeof value !== "string" || value.length === 0 || value.length > max) {
+    return false;
+  }
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x21 || code > 0x7e) return false;
+  }
+  return true;
+}
+
+function isSafeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value);
+}
+
 /** Verify signature, expiry, and token type. Null on any failure. */
 export async function verifyJwt(
   secret: string,
@@ -159,12 +186,33 @@ export async function verifyJwt(
   nowSeconds: number,
   expectedTyp: "session" | "refresh",
 ): Promise<SessionClaims | null> {
+  if (!isSafeInt(nowSeconds) || nowSeconds <= 0) return null;
+  if (!isBoundedPrintable(token, MAX_TOKEN_LENGTH)) return null;
   const parts = token.split(".");
-  if (parts.length !== 3) return null;
+  if (parts.length !== 3 || parts.some((part) => part.length === 0)) return null;
   const [header, payload, signature] = parts as [string, string, string];
+  const headerBytes = base64UrlDecode(header);
   const signatureBytes = base64UrlDecode(signature);
   const payloadBytes = base64UrlDecode(payload);
-  if (!signatureBytes || !payloadBytes) return null;
+  if (!headerBytes || !signatureBytes || !payloadBytes) return null;
+  // HS256 signature is exactly 32 bytes; header must be exactly the
+  // alg/typ pair signJwt mints (no alg confusion, no extra fields).
+  if (signatureBytes.length !== 32) return null;
+  let headerClaims: unknown;
+  try {
+    headerClaims = JSON.parse(new TextDecoder().decode(headerBytes));
+  } catch {
+    return null;
+  }
+  if (typeof headerClaims !== "object" || headerClaims === null) return null;
+  const h = headerClaims as Record<string, unknown>;
+  if (
+    Object.keys(h).length !== 2 ||
+    h.alg !== "HS256" ||
+    h.typ !== "JWT"
+  ) {
+    return null;
+  }
   const valid = await crypto.subtle.verify(
     "HMAC",
     await hmacKey(secret),
@@ -180,16 +228,20 @@ export async function verifyJwt(
   }
   if (typeof claims !== "object" || claims === null) return null;
   const c = claims as Record<string, unknown>;
+  const allowedKeys = new Set(["sub", "tier", "typ", "iat", "exp", "jti"]);
+  if (Object.keys(c).some((key) => !allowedKeys.has(key))) return null;
+  if ("jti" in c && !isBoundedPrintable(c.jti, 128)) return null;
   if (
-    typeof c.sub !== "string" ||
-    c.sub.length === 0 ||
+    !isBoundedPrintable(c.sub, 128) ||
     typeof c.tier !== "string" ||
     !TIERS.has(c.tier) ||
     c.typ !== expectedTyp ||
-    typeof c.iat !== "number" ||
-    typeof c.exp !== "number" ||
+    !isSafeInt(c.iat) ||
+    !isSafeInt(c.exp) ||
     c.exp <= nowSeconds ||
-    c.iat > nowSeconds + 60
+    c.iat > nowSeconds + 60 ||
+    c.exp <= c.iat ||
+    c.exp - c.iat > REFRESH_TTL_SECONDS + 60
   ) {
     return null;
   }
@@ -199,7 +251,7 @@ export async function verifyJwt(
     typ: expectedTyp,
     iat: c.iat,
     exp: c.exp,
-    ...(typeof c.jti === "string" && c.jti.length > 0 ? { jti: c.jti } : {}),
+    ...(typeof c.jti === "string" ? { jti: c.jti } : {}),
   };
 }
 
@@ -244,9 +296,14 @@ async function githubJson(
   } catch {
     return null;
   }
+  // GitHub device-flow pending/slow_down arrive as 200 + error JSON;
+  // a non-2xx body is never trusted as a success shape.
+  if (!response.ok) return null;
   try {
-    const body: unknown = await response.json();
-    return typeof body === "object" && body !== null
+    const text = await response.text();
+    if (text.length > MAX_GITHUB_BODY_BYTES) return null;
+    const body: unknown = JSON.parse(text);
+    return typeof body === "object" && body !== null && !Array.isArray(body)
       ? (body as Record<string, unknown>)
       : null;
   } catch {
@@ -255,7 +312,12 @@ async function githubJson(
 }
 
 function authConfigError(deps: AuthDeps): Response | null {
-  if (!deps.githubClientId || !deps.jwtSecret) {
+  if (
+    !isBoundedPrintable(deps.githubClientId, 128) ||
+    typeof deps.jwtSecret !== "string" ||
+    deps.jwtSecret.trim().length < 16 ||
+    deps.jwtSecret.length > 4096
+  ) {
     return json(
       {
         error: "auth_not_configured",
@@ -269,8 +331,14 @@ function authConfigError(deps: AuthDeps): Response | null {
 }
 
 async function killSwitchError(deps: AuthDeps): Promise<Response | null> {
-  const killSwitch = await deps.loadKillSwitch();
-  if (killSwitch.paused) {
+  let killSwitch: KillSwitchConfig;
+  try {
+    killSwitch = await deps.loadKillSwitch();
+  } catch {
+    return json({ error: "auth_unavailable" }, 503);
+  }
+  // Anything other than an explicit boolean false is paused.
+  if (!killSwitch || killSwitch.paused !== false) {
     return json(
       {
         error: "kill_switch_paused",
@@ -298,9 +366,16 @@ export async function handleDeviceStart(
   })) as DeviceCodeResponse | null;
   if (
     !body ||
-    typeof body.device_code !== "string" ||
-    typeof body.user_code !== "string" ||
-    typeof body.verification_uri !== "string"
+    !isBoundedPrintable(body.device_code, 512) ||
+    !isBoundedPrintable(body.user_code, 64) ||
+    // Pinned: a junk/compromised upstream must not send users to a
+    // lookalike verification page.
+    (body.verification_uri !== "https://github.com/login/device" &&
+      body.verification_uri !== "https://github.com/login/device/") ||
+    (body.expires_in !== undefined &&
+      (!isSafeInt(body.expires_in) || body.expires_in < 60 || body.expires_in > 3600)) ||
+    (body.interval !== undefined &&
+      (!isSafeInt(body.interval) || body.interval < 1 || body.interval > 60))
   ) {
     return json({ error: "github_unavailable" }, 502);
   }
@@ -308,8 +383,8 @@ export async function handleDeviceStart(
     device_code: body.device_code,
     user_code: body.user_code,
     verification_uri: body.verification_uri,
-    expires_in: typeof body.expires_in === "number" ? body.expires_in : 900,
-    interval: typeof body.interval === "number" ? body.interval : 5,
+    expires_in: body.expires_in ?? 900,
+    interval: body.interval ?? 5,
   });
 }
 
@@ -318,8 +393,19 @@ async function issueSession(
   user: StoredUser,
 ): Promise<Response> {
   const now = deps.nowSeconds();
+  if (
+    !isSafeInt(now) ||
+    now <= 0 ||
+    !isBoundedPrintable(user.id, 128) ||
+    !TIERS.has(user.tier)
+  ) {
+    return json({ error: "auth_unavailable" }, 503);
+  }
   const secret = deps.jwtSecret as string;
   const jti = (deps.newJti ?? (() => crypto.randomUUID()))();
+  if (!isBoundedPrintable(jti, 128)) {
+    return json({ error: "auth_unavailable" }, 503);
+  }
   if (deps.refreshStore) {
     try {
       await deps.refreshStore.record(
@@ -331,10 +417,16 @@ async function issueSession(
       return json({ error: "auth_unavailable" }, 503);
     }
   }
-  const [sessionToken, refreshToken] = await Promise.all([
-    signJwt(secret, { sub: user.id, tier: user.tier, typ: "session" }, now, SESSION_TTL_SECONDS),
-    signJwt(secret, { sub: user.id, tier: user.tier, typ: "refresh", jti }, now, REFRESH_TTL_SECONDS),
-  ]);
+  let sessionToken: string;
+  let refreshToken: string;
+  try {
+    [sessionToken, refreshToken] = await Promise.all([
+      signJwt(secret, { sub: user.id, tier: user.tier, typ: "session" }, now, SESSION_TTL_SECONDS),
+      signJwt(secret, { sub: user.id, tier: user.tier, typ: "refresh", jti }, now, REFRESH_TTL_SECONDS),
+    ]);
+  } catch {
+    return json({ error: "auth_unavailable" }, 503);
+  }
   return json({
     session_token: sessionToken,
     refresh_token: refreshToken,
@@ -361,10 +453,11 @@ export async function handleDevicePoll(
     return json({ error: "invalid_request", detail: "body must be JSON" }, 400);
   }
   const deviceCode =
-    typeof body === "object" && body !== null
+    typeof body === "object" && body !== null && !Array.isArray(body) &&
+    Object.keys(body).length === 1
       ? (body as Record<string, unknown>).device_code
       : null;
-  if (typeof deviceCode !== "string" || deviceCode.length === 0) {
+  if (!isBoundedPrintable(deviceCode, 512)) {
     return json(
       { error: "invalid_request", detail: "expected {device_code}" },
       400,
@@ -385,20 +478,33 @@ export async function handleDevicePoll(
     },
   );
   if (!tokenBody) return json({ error: "github_unavailable" }, 502);
-  if (typeof tokenBody.error === "string") {
+  if ("error" in tokenBody) {
     if (tokenBody.error === "authorization_pending") {
       return json({ status: "authorization_pending", interval: 5 }, 202);
     }
     if (tokenBody.error === "slow_down") {
-      const interval =
-        typeof tokenBody.interval === "number" ? tokenBody.interval : 10;
+      const interval = isSafeInt(tokenBody.interval)
+        ? Math.min(60, Math.max(5, tokenBody.interval))
+        : 10;
       return json({ status: "slow_down", interval }, 202);
     }
-    // expired_token, access_denied, incorrect_device_code, ...
-    return json({ error: tokenBody.error }, 400);
+    // Known terminal device-flow errors only; upstream strings are
+    // never echoed back to the client.
+    const terminal = new Set([
+      "expired_token",
+      "access_denied",
+      "incorrect_device_code",
+      "incorrect_client_credentials",
+      "unsupported_grant_type",
+      "device_flow_disabled",
+    ]);
+    if (typeof tokenBody.error === "string" && terminal.has(tokenBody.error)) {
+      return json({ error: tokenBody.error }, 400);
+    }
+    return json({ error: "github_unavailable" }, 502);
   }
   const accessToken = tokenBody.access_token;
-  if (typeof accessToken !== "string" || accessToken.length === 0) {
+  if (!isBoundedPrintable(accessToken, 512)) {
     return json({ error: "github_unavailable" }, 502);
   }
 
@@ -411,9 +517,13 @@ export async function handleDevicePoll(
   });
   if (
     !githubUser ||
-    typeof githubUser.id !== "number" ||
+    !isSafeInt(githubUser.id) ||
+    githubUser.id <= 0 ||
     typeof githubUser.login !== "string" ||
-    typeof githubUser.created_at !== "string"
+    githubUser.login.length > 39 ||
+    !/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(githubUser.login) ||
+    typeof githubUser.created_at !== "string" ||
+    githubUser.created_at.length > 40
   ) {
     return json({ error: "github_unavailable" }, 502);
   }
@@ -430,10 +540,23 @@ export async function handleDevicePoll(
     );
   }
 
-  const existing = await deps.users.findByGithubId(githubUser.id);
+  let existing: StoredUser | null;
+  try {
+    existing = await deps.users.findByGithubId(githubUser.id);
+  } catch {
+    return json({ error: "auth_unavailable" }, 503);
+  }
+  if (existing && (!isBoundedPrintable(existing.id, 128) || !TIERS.has(existing.tier))) {
+    return json({ error: "auth_unavailable" }, 503);
+  }
   if (!existing) {
-    const killSwitch = await deps.loadKillSwitch();
-    if (!killSwitch.signupsEnabled) {
+    let killSwitch: KillSwitchConfig;
+    try {
+      killSwitch = await deps.loadKillSwitch();
+    } catch {
+      return json({ error: "auth_unavailable" }, 503);
+    }
+    if (!killSwitch || killSwitch.signupsEnabled !== true) {
       return json(
         {
           error: "signups_disabled",
@@ -443,13 +566,18 @@ export async function handleDevicePoll(
       );
     }
   }
-  const user = await deps.users.upsert({
-    id: existing?.id ?? deps.newUserId(),
-    githubId: githubUser.id,
-    githubLogin: githubUser.login,
-    githubCreatedAt: githubUser.created_at,
-    nowIso: new Date(now * 1000).toISOString(),
-  });
+  let user: StoredUser;
+  try {
+    user = await deps.users.upsert({
+      id: existing?.id ?? deps.newUserId(),
+      githubId: githubUser.id,
+      githubLogin: githubUser.login,
+      githubCreatedAt: githubUser.created_at,
+      nowIso: new Date(now * 1000).toISOString(),
+    });
+  } catch {
+    return json({ error: "auth_unavailable" }, 503);
+  }
   if (user.tier === "banned") {
     return json({ error: "account_banned" }, 403);
   }
@@ -472,10 +600,11 @@ export async function handleRefresh(
     return json({ error: "invalid_request", detail: "body must be JSON" }, 400);
   }
   const refreshToken =
-    typeof body === "object" && body !== null
+    typeof body === "object" && body !== null && !Array.isArray(body) &&
+    Object.keys(body).length === 1
       ? (body as Record<string, unknown>).refresh_token
       : null;
-  if (typeof refreshToken !== "string" || refreshToken.length === 0) {
+  if (!isBoundedPrintable(refreshToken, MAX_TOKEN_LENGTH)) {
     return json(
       { error: "invalid_request", detail: "expected {refresh_token}" },
       400,
@@ -524,7 +653,9 @@ export async function authenticate(
   const paused = await killSwitchError(deps);
   if (paused) return paused;
   const header = request.headers.get("authorization") ?? "";
-  const match = /^Bearer\s+(.+)$/i.exec(header);
+  const match = header.length <= MAX_TOKEN_LENGTH + 16
+    ? /^Bearer\s+(\S+)$/i.exec(header)
+    : null;
   if (!match) {
     return json(
       {
@@ -536,7 +667,7 @@ export async function authenticate(
   }
   const claims = await verifyJwt(
     deps.jwtSecret as string,
-    (match[1] as string).trim(),
+    match[1] as string,
     deps.nowSeconds(),
     "session",
   );
@@ -557,7 +688,11 @@ export function createD1UserStore(db: D1Database): UserStore {
         .prepare("SELECT id, tier FROM users WHERE github_id = ?")
         .bind(githubId)
         .first<{ id: string; tier: string }>();
-      return row ? { id: row.id, tier: row.tier as Tier } : null;
+      if (!row) return null;
+      if (!isBoundedPrintable(row.id, 128) || !TIERS.has(row.tier)) {
+        throw new Error("corrupt user row");
+      }
+      return { id: row.id, tier: row.tier as Tier };
     },
     async upsert(input) {
       const row = await db
@@ -580,6 +715,9 @@ export function createD1UserStore(db: D1Database): UserStore {
         )
         .first<{ id: string; tier: string }>();
       if (!row) throw new Error("user upsert returned no row");
+      if (!isBoundedPrintable(row.id, 128) || !TIERS.has(row.tier)) {
+        throw new Error("corrupt user row");
+      }
       return { id: row.id, tier: row.tier as Tier };
     },
   };
