@@ -91,9 +91,9 @@ test("calendar paid confirms, no double-book, FIFO promotion", () => {
   assert.equal(s.status, "confirmed");
   assert.equal(s.start_day + s.days, 17);
   assert.equal(paid(cal, "req-b", "slot-b", 17).status, "confirmed");
-  assert.equal(cal.calendar()[0].max_sponsors_at_once, 1);
-  assert.equal(cal.calendar()[0].price_cents, 5000);
-  assert.equal(cal.calendar()[0].impressions_promised, false);
+  assert.equal(cal.calendar()[0]?.max_sponsors_at_once, 1);
+  assert.equal(cal.calendar()[0]?.price_cents, 5000);
+  assert.equal(cal.calendar()[0]?.impressions_promised, false);
 
   const q = new SponsorCalendar();
   paid(q, "req-a", "slot-a", 10);

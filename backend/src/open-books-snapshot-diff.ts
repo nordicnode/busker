@@ -29,7 +29,7 @@ export interface OpenBooksSnapshot {
   month_net_cents: number; head_hash: string;
 }
 function parseDay(date: string, label: string): number {
-  const [y, m, d] = date.split("-").map(Number);
+  const [y = 0, m = 0, d = 0] = date.split("-").map(Number);
   const ms = Date.UTC(y, m - 1, d);
   const back = new Date(ms);
   if (back.getUTCFullYear() !== y || back.getUTCMonth() !== m - 1
