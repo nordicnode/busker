@@ -140,7 +140,7 @@ test("cache usage single-read: flipping getter cannot break [0,1]", () => {
   const seq = [90, 90, 0, 90];
   let i = 0;
   const flipping = {
-    get hitTokens() { return seq[Math.min(i++, seq.length - 1)] as number; },
+    get hitTokens() { return seq[Math.min(i++, seq.length - 1)] ?? 0; },
     missTokens: 10,
   };
   const rate = cacheHitRate(flipping);
