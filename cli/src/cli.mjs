@@ -25,6 +25,7 @@ import {
 } from "./busker/fork.mjs";
 import { join } from "node:path";
 import { fetchHouseAdLine, fetchUsage, formatUsage } from "./busker/overlay.mjs";
+import { doctorCacheGate, formatCacheGate } from "./busker/route-pin.mjs";
 
 export const VERSION = "0.1.0";
 
@@ -140,6 +141,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     }
     const godot = detectGodotProject(cwd);
     out(godot.isGodot ? `Godot project: yes${godot.name ? ` (${godot.name})` : ""}` : "Godot project: no (no project.godot here)");
+    out(formatCacheGate(doctorCacheGate(env)));
     out(isPrewarmed(env) ? "Fork prewarm: done" : "Fork prewarm: not done (first run will be slow; run `busker prewarm`)");
     if (!byokStatus(env).some((p) => p.configured)) {
       out("No BYOK key set. Set one of the env vars above to use your own provider key.");
