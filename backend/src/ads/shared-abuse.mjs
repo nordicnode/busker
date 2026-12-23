@@ -520,7 +520,7 @@ export function createSharedAdsAbuseGuard({
         // Contention backoff so the in-flight writer can finish;
         // verdicts stay exact regardless of timing.
         await new Promise((resolve) =>
-          setTimeout(resolve, Math.min(2 ** i, 16)));
+          globalThis.setTimeout(resolve, Math.min(2 ** i, 16)));
       }
       // Contention never settled: fail closed, record nothing
       // beyond what winning writers already recorded.
