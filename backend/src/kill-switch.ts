@@ -136,7 +136,7 @@ function parseKillSwitchOverrideInner(
             typeof r !== "string" ||
             r.trim().length === 0 ||
             r.trim().length > 128 ||
-            /[\s\u0000-\u001f\u007f]/.test(r.trim()),
+            [...r.trim()].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127),
         )
       ) {
         return FAIL_CLOSED;
