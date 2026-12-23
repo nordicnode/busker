@@ -303,6 +303,32 @@ sets, mp3+aac pairs) plus `packages/ai/examples/assets/hello.mp3`,
 same caveat. This inventory is a census, not a clearance: ship stays
 NO-GO until legal clears font/audio provenance.
 
+## Asset build allowlist gate (2026-12-23)
+
+`node cli/scripts/asset-gate.mjs --check` is the build-side enforcement
+of the inventory above; CI runs it as its own step plus
+`cli/test/asset-gate.test.mjs` (6 tests). Shipped-cleared means
+non-flagged category (image only) with a licence file inside its own
+package. Fonts, audio, PDF and video are flagged uncleared and always
+excluded — even with a licence in package, since an adjacent MIT licence
+does not establish font/audio provenance — as are images carrying only
+the upstream root licence.
+
+Exact gate result on the current tree: census 1,345 assets matching
+`cli/ASSETS.json` (paths and SHA-256), shipped-cleared 1,237, excluded
+108 (106 flagged + `packages/ai/examples/assets/photo.jpg` and
+`packages/tui/test/fixture/media/image.png`), uncleared artefacts in
+the shipped set 0, notices carried with the shipped set: `LICENSE` and
+`packages/ui/LICENSE` (both verified present in the tree), plus
+Busker's own `cli/NOTICE`, whose presence the gate also requires. The derived
+allowlist is committed as `cli/ASSET-ALLOWLIST.json`
+(`asset-gate.mjs --write` regenerates it; `--check` fails if stale, if
+the census drifts from the expected 1,345/106/1,237/108, if any
+exclusion is missing or unreasoned, or if a notice file disappears).
+This is enforcement of current policy, not legal clearance: provenance
+is still unknown for every asset and ship stays NO-GO until legal
+review.
+
 ## Packaging prototype: compiled binary (2026-12-23)
 
 `node cli/scripts/package-prototype.mjs` builds the fork with
@@ -344,3 +370,25 @@ wrapper spawns it or they are baked in, and its version string is
 branch-derived (`v0.0.0-feat-...`). Default build output is
 `cli/dist/package-prototype/` (gitignored), not tmpdir: the binary
 filled a 512 MB tmpfs `/tmp` mid-build (ENOSPC).
+
+## NOTICE + egress allowlist (2026-12-23)
+
+`cli/NOTICE` lands the legal peer's (nordicnode008@gmail.com)
+attribution text: independent fork of OpenCode, non-affiliation
+adjacent, upstream MIT text verbatim, fork base
+`1b18877181a7c61336769ab1ee4e189403096872`, third-party rows via
+THIRD_PARTY_NOTICES/in-CLI licences, unknown = exclude, SBOM flags
+recorded (918/921 known, UNKNOWN 3, LGPL/MPL/proprietary-SDK/CC-BY
+flags above). No Busker licence is granted by the notice and no
+licence file is added by assumption: licence/D1 remains Mikey's
+decision. Census, not clearance; ship stays NO-GO.
+
+Egress is default-deny (`docs/egress-allowlist.md`,
+`cli/src/busker/egress.mjs`): Zen/auth/Console/inference/share,
+auto-update, models catalog, app proxy, tunnel, Figma, Exa-by-default
+and telemetry hosts are denied, as are unknown hosts. Only
+explicitly user-configured destinations are allowed: direct BYOK
+providers (Anthropic/DeepSeek/OpenAI/Google/OpenRouter, user's own
+key, device → provider, never via Busker), user-configured MCP
+servers, and loopback. `forkEnv` already defaults autoupdate/models
+fetch off and strips `OPENCODE_API_KEY`.
