@@ -53,6 +53,11 @@ import {
 //   provider, settle is attempted exactly once (a failed settle
 //   is never retried as $0), unknown claim tiers never fall
 //   through to the pool. Auth delta is PR #64, not duplicated.
+// - PASS 266 selective hardening (Space PASS 266 tar b127a497 vs
+//   31fcc91, repo-native): claims/kill-switch/promo/provider are
+//   snapshotted once (getters cannot flip a validated value), a
+//   pinned route that has since been disabled is refused, and a
+//   junk poolEnabled flag fails closed like pool-off.
 
 export interface BudgetPort {
   reserve(input: {
@@ -294,10 +299,19 @@ function validClaims(value: unknown): SessionClaims | null {
     const sub = c.sub;
     const tier = c.tier;
     const typ = c.typ;
+    const iat = c.iat;
+    const exp = c.exp;
     if (!isSaneProviderId(sub, 128)) return null;
     if (tier !== "free" && tier !== "guest" && tier !== "plus") return null;
     if (typ !== undefined && typ !== "session") return null;
-    return value as SessionClaims;
+    // Snapshot: later reads must not see a getter-flipped tier/sub.
+    return {
+      sub,
+      tier,
+      typ: "session",
+      iat: Number.isSafeInteger(iat) ? (iat as number) : 0,
+      exp: Number.isSafeInteger(exp) ? (exp as number) : 0,
+    };
   } catch {
     return null;
   }
@@ -451,17 +465,21 @@ export async function handleCompletions(
       ? claims.tier
       : parsed.tier;
 
-  let killSwitch: KillSwitchConfig;
+  let killPaused: boolean;
+  let killDisabledRoutes: ReadonlySet<string>;
   try {
-    killSwitch = await deps.loadKillSwitch();
+    const killSwitch: KillSwitchConfig = await deps.loadKillSwitch();
+    const paused: unknown = killSwitch?.paused;
+    const disabledRoutes: unknown = killSwitch?.disabledRoutes;
     if (
-      !killSwitch ||
-      typeof killSwitch.paused !== "boolean" ||
-      !killSwitch.disabledRoutes ||
-      typeof killSwitch.disabledRoutes.has !== "function"
+      typeof paused !== "boolean" ||
+      !disabledRoutes ||
+      typeof (disabledRoutes as ReadonlySet<string>).has !== "function"
     ) {
       throw new Error("junk kill-switch");
     }
+    killPaused = paused;
+    killDisabledRoutes = disabledRoutes as ReadonlySet<string>;
   } catch {
     return json(
       {
@@ -471,7 +489,7 @@ export async function handleCompletions(
       503,
     );
   }
-  if (killSwitch.paused) {
+  if (killPaused) {
     return json(
       {
         error: "kill_switch_paused",
@@ -480,12 +498,14 @@ export async function handleCompletions(
       503,
     );
   }
-  let routeDisabled = false;
-  try {
-    routeDisabled = killSwitch.disabledRoutes.has(parsed.route) === true;
-  } catch {
-    routeDisabled = true;
-  }
+  const isRouteDisabled = (route: string): boolean => {
+    try {
+      return killDisabledRoutes.has(route) !== false;
+    } catch {
+      return true;
+    }
+  };
+  const routeDisabled = isRouteDisabled(parsed.route);
   if (routeDisabled) {
     return json({ error: "route_disabled", route: parsed.route }, 503);
   }
@@ -523,6 +543,11 @@ export async function handleCompletions(
       // Pin failure never admits or blocks spend by itself.
     }
   }
+  // A route pinned earlier in the session may have been disabled
+  // since: the pin never overrides the operator switch.
+  if (pinnedRoute !== parsed.route && isRouteDisabled(pinnedRoute)) {
+    return json({ error: "route_disabled", route: pinnedRoute }, 503);
+  }
   const recordCacheTurn = async (inputTokens: number, cachedTokens: number) => {
     if (!deps.sessionTracker || !deps.alerts) return;
     try {
@@ -538,15 +563,29 @@ export async function handleCompletions(
   };
 
   if (parsed.mode === "promo") {
-    const promo = deps.promo;
+    let promoModels: string[] = [];
+    let promoBadge = "";
+    let promoProvider: ProviderPort | null = null;
+    try {
+      const promo = deps.promo;
+      if (promo && Array.isArray(promo.models)) promoModels = [...promo.models];
+      if (typeof promo?.badge === "string") promoBadge = promo.badge;
+      promoProvider = deps.provider ?? null;
+    } catch {
+      promoModels = [];
+      promoBadge = "";
+      promoProvider = null;
+    }
+    const promo = { models: promoModels, badge: promoBadge };
     if (
-      !promo ||
-      !Array.isArray(promo.models) ||
-      promo.models.length === 0 ||
-      typeof promo.badge !== "string" ||
-      promo.badge.length === 0 ||
-      promo.badge.length > 512 ||
-      !deps.provider
+      promoModels.length === 0 ||
+      promoBadge.length === 0 ||
+      promoBadge.length > 512 ||
+      [...promoBadge].some(
+        (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
+      ) ||
+      !promoProvider ||
+      typeof promoProvider.complete !== "function"
     ) {
       return json(
         {
@@ -580,7 +619,7 @@ export async function handleCompletions(
     let result;
     try {
       result = validateProviderResult(
-        await deps.provider.complete({
+        await promoProvider.complete({
           sessionId: parsed.sessionId,
           route: pinnedRoute,
           mode: "promo",
@@ -620,7 +659,13 @@ export async function handleCompletions(
 
   if (claims?.tier === "plus") {
     // Plus pays its own way and never draws the sponsor pool.
-    if (!deps.provider) {
+    let plusProvider: ProviderPort | null = null;
+    try {
+      plusProvider = deps.provider ?? null;
+    } catch {
+      plusProvider = null;
+    }
+    if (!plusProvider || typeof plusProvider.complete !== "function") {
       return json(
         {
           error: "provider_not_configured",
@@ -635,7 +680,7 @@ export async function handleCompletions(
     let result;
     try {
       result = validateProviderResult(
-        await deps.provider.complete({
+        await plusProvider.complete({
           sessionId: parsed.sessionId,
           route: pinnedRoute,
           mode: "paid",
@@ -668,7 +713,13 @@ export async function handleCompletions(
     });
   }
 
-  if (deps.poolEnabled === false) {
+  let poolEnabledFlag: unknown;
+  try {
+    poolEnabledFlag = deps.poolEnabled;
+  } catch {
+    poolEnabledFlag = false;
+  }
+  if (poolEnabledFlag !== undefined && poolEnabledFlag !== true) {
     return json(
       {
         error: "pool_disabled",
@@ -858,7 +909,13 @@ export async function handleCompletions(
   const guestField =
     guestRemaining === null ? {} : { guest_remaining: guestRemaining };
 
-  if (!deps.provider) {
+  let paidProvider: ProviderPort | null = null;
+  try {
+    paidProvider = deps.provider ?? null;
+  } catch {
+    paidProvider = null;
+  }
+  if (!paidProvider || typeof paidProvider.complete !== "function") {
     // Admitted by the pool, but no paid provider route configured.
     // Settle at $0 so the reservation is released, nothing spent.
     await settleOnce(0);
@@ -879,7 +936,7 @@ export async function handleCompletions(
   let actual = 0;
   try {
     const result = validateProviderResult(
-      await deps.provider.complete({
+      await paidProvider.complete({
         sessionId: parsed.sessionId,
         route: pinnedRoute,
         mode: "paid",
