@@ -20,6 +20,15 @@
 // Enforcement in the request pipeline is still not built (no provider
 // calls exist yet); evaluateCapacity is the decision the pipeline will
 // call, and /v1/config already reads the live switch.
+//
+// PASS 260 selective hardening (nordicnode0012@gmail.com Space 52
+// files PASS 260 tar b67e8386 vs ba8a9a2; Space publishes no
+// read/download actions, so repo-native port, not verbatim): a
+// present KV value wins over bootstrap vars entirely (absent
+// signups/routes in a seeded value mean off/none, agreeing with
+// runtime-config.ts, never resurrecting deploy-time vars),
+// fields are read once, bootstrap vars and evaluateCapacity are
+// junk-safe. Auth hardening from the same delta is PR #64.
 export interface KillSwitchConfig {
   /** Hard stop: every tier, every route. The emergency switch. */
   paused: boolean;
@@ -34,15 +43,32 @@ export function parseKillSwitchConfig(vars: {
   SIGNUPS_ENABLED?: string;
   MODEL_ROUTES_DISABLED?: string;
 }): KillSwitchConfig {
+  let signups: unknown;
+  let routesRaw: unknown;
+  try {
+    signups = vars?.SIGNUPS_ENABLED;
+    routesRaw = vars?.MODEL_ROUTES_DISABLED;
+  } catch {
+    return { paused: true, signupsEnabled: false, disabledRoutes: new Set() };
+  }
+  const routes = new Set<string>();
+  if (typeof routesRaw === "string" && routesRaw.length <= 16_384) {
+    for (const part of routesRaw.split(",")) {
+      const route = part.trim();
+      if (
+        route.length >= 1 &&
+        route.length <= 128 &&
+        ![...route].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127)
+      ) {
+        routes.add(route);
+        if (routes.size >= 128) break;
+      }
+    }
+  }
   return {
     paused: false,
-    signupsEnabled: vars.SIGNUPS_ENABLED === "true",
-    disabledRoutes: new Set(
-      (vars.MODEL_ROUTES_DISABLED ?? "")
-        .split(",")
-        .map((r) => r.trim())
-        .filter((r) => r.length > 0),
-    ),
+    signupsEnabled: signups === "true",
+    disabledRoutes: routes,
   };
 }
 
@@ -101,11 +127,31 @@ function parseKillSwitchOverrideInner(
   for (const key of Object.keys(raw)) {
     if (!known.includes(key)) return FAIL_CLOSED;
   }
-  for (const key of ["signups_enabled", "pool_enabled", "ads_enabled"]) {
-    if (key in raw && typeof raw[key] !== "boolean") return FAIL_CLOSED;
+  // Single-read snapshot: every field is read once, here.
+  const pausedValue = raw.paused;
+  const signupsValue = raw.signups_enabled;
+  const poolValue = raw.pool_enabled;
+  const adsValue = raw.ads_enabled;
+  const cap = raw.global_daily_cap_micro_usd;
+  const disabledValue = raw.disabled_routes;
+  const legacyRoutesValue = raw.model_routes_disabled;
+  // Byte bound agrees with runtime-config.ts, from the snapshot.
+  let bytes: number;
+  try {
+    bytes = new TextEncoder().encode(
+      JSON.stringify({
+        pausedValue, signupsValue, poolValue, adsValue, cap,
+        disabledValue, legacyRoutesValue,
+      }),
+    ).length;
+  } catch {
+    return FAIL_CLOSED;
   }
-  if ("global_daily_cap_micro_usd" in raw) {
-    const cap = raw.global_daily_cap_micro_usd;
+  if (bytes === 0 || bytes > 16_384) return FAIL_CLOSED;
+  for (const flag of [signupsValue, poolValue, adsValue]) {
+    if (flag !== undefined && typeof flag !== "boolean") return FAIL_CLOSED;
+  }
+  if (cap !== undefined) {
     if (!Number.isSafeInteger(cap) || (cap as number) < 0 || (cap as number) > 1_000_000) {
       return FAIL_CLOSED;
     }
@@ -113,35 +159,35 @@ function parseKillSwitchOverrideInner(
 
   // Only an explicit false unpauses. A present KV value without a
   // boolean paused is garbled (runtime-config agrees) and pauses.
-  const paused = raw.paused !== false;
+  const paused = pausedValue !== false;
 
-  let signupsEnabled = fallback.signupsEnabled;
-  if ("signups_enabled" in raw) {
-    signupsEnabled = raw.signups_enabled === true;
-  }
+  // Present KV wins over bootstrap entirely (header contract):
+  // absent signups/routes mean off/none, as runtime-config reads
+  // the same value. `fallback` applies only when the key is
+  // absent, handled by loadKillSwitchConfig.
+  void fallback;
+  const signupsEnabled = signupsValue === true;
 
-  let disabledRoutes = fallback.disabledRoutes;
-  const routeFields = ["disabled_routes", "model_routes_disabled"].filter(
-    (key) => key in raw,
+  let disabledRoutes: ReadonlySet<string> = new Set();
+  const routeFields = [disabledValue, legacyRoutesValue].filter(
+    (v) => v !== undefined,
   );
   if (routeFields.length > 0) {
     const union = new Set<string>();
-    for (const key of routeFields) {
-      const routes = raw[key];
-      if (
-        !Array.isArray(routes) ||
-        routes.length > 128 ||
-        routes.some(
-          (r) =>
-            typeof r !== "string" ||
-            r.trim().length === 0 ||
-            r.trim().length > 128 ||
-            [...r.trim()].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127),
-        )
-      ) {
-        return FAIL_CLOSED;
+    for (const routes of routeFields) {
+      if (!Array.isArray(routes) || routes.length > 128) return FAIL_CLOSED;
+      for (const entry of routes) {
+        if (typeof entry !== "string") return FAIL_CLOSED;
+        const route = entry.trim();
+        if (
+          route.length === 0 ||
+          route.length > 128 ||
+          [...route].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127)
+        ) {
+          return FAIL_CLOSED;
+        }
+        union.add(route);
       }
-      for (const route of routes as string[]) union.add(route.trim());
     }
     disabledRoutes = union;
   }
@@ -197,24 +243,55 @@ export function evaluateCapacity(
     committedTodayUsdMicros: number;
   },
 ): CapacityDecision {
-  if (config.paused) {
+  let paused: unknown;
+  let disabledRoutes: unknown;
+  let tier: unknown, route: unknown, pool: unknown, committed: unknown;
+  try {
+    paused = config?.paused;
+    disabledRoutes = config?.disabledRoutes;
+    tier = input?.tier;
+    route = input?.route;
+    pool = input?.poolUsdMicros;
+    committed = input?.committedTodayUsdMicros;
+  } catch {
+    return { allowed: false, reason: "capacity_unknown" };
+  }
+  if (paused === true) {
     return { allowed: false, reason: "kill_switch_paused" };
   }
-  if (config.disabledRoutes.has(input.route)) {
-    return { allowed: false, reason: "route_disabled" };
-  }
-  // Unknown tier or garbled money figures must never fall through to
-  // the Plus/BYOK pool bypass: fail closed.
+  // Unknown tier, junk config, or garbled money figures must never
+  // fall through to the Plus/BYOK pool bypass: fail closed.
   if (
-    !["free", "guest", "plus", "byok"].includes(input.tier) ||
-    typeof input.route !== "string" ||
-    input.route.length === 0 ||
-    !Number.isSafeInteger(input.poolUsdMicros) ||
-    !Number.isSafeInteger(input.committedTodayUsdMicros) ||
-    input.committedTodayUsdMicros < 0
+    paused !== false ||
+    !["free", "guest", "plus", "byok"].includes(tier as string) ||
+    typeof route !== "string" ||
+    route.length === 0 ||
+    route.length > 128 ||
+    [...route].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127) ||
+    !Number.isSafeInteger(pool) ||
+    (pool as number) < 0 ||
+    !Number.isSafeInteger(committed) ||
+    (committed as number) < 0 ||
+    !disabledRoutes ||
+    typeof (disabledRoutes as Set<string>).has !== "function"
   ) {
     return { allowed: false, reason: "capacity_unknown" };
   }
+  let routeDisabled: boolean;
+  try {
+    routeDisabled = (disabledRoutes as Set<string>).has(route);
+  } catch {
+    return { allowed: false, reason: "capacity_unknown" };
+  }
+  if (routeDisabled) {
+    return { allowed: false, reason: "route_disabled" };
+  }
+  input = {
+    tier: tier as string,
+    route,
+    poolUsdMicros: pool as number,
+    committedTodayUsdMicros: committed as number,
+  };
   const pooled = input.tier === "free" || input.tier === "guest";
   if (pooled && input.poolUsdMicros <= 0) {
     return { allowed: false, reason: "paid_pool_empty" };

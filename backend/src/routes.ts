@@ -45,6 +45,14 @@ import {
 //   results validated in every mode before settle/echo, provider
 //   throws in promo/Plus are 502 not uncaught, paid settle is
 //   never NaN/above reservation.
+// - PASS 260 selective hardening (Space PASS 260 tar b67e8386 vs
+//   ba8a9a2, repo-native, not verbatim): every injected dep is
+//   validated before it can admit spend — authenticate/loadKill-
+//   Switch/loadPool/reserve throws or junk fail closed, an
+//   allowed decision without a reservation id never reaches a
+//   provider, settle is attempted exactly once (a failed settle
+//   is never retried as $0), unknown claim tiers never fall
+//   through to the pool. Auth delta is PR #64, not duplicated.
 
 export interface BudgetPort {
   reserve(input: {
@@ -140,6 +148,14 @@ interface CompletionRequest {
  * for shape only and never stored or logged.
  */
 export function parseCompletionRequest(value: unknown): CompletionRequest | null {
+  try {
+    return parseCompletionRequestInner(value);
+  } catch {
+    return null;
+  }
+}
+
+function parseCompletionRequestInner(value: unknown): CompletionRequest | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return null;
   }
@@ -153,15 +169,23 @@ export function parseCompletionRequest(value: unknown): CompletionRequest | null
   for (const key of Object.keys(raw)) {
     if (!allowed.includes(key)) return null;
   }
-  if (!isSaneProviderId(raw.session_id, 128)) return null;
-  if (raw.mode !== "byok" && raw.mode !== "promo" && raw.mode !== "paid") {
-    return null;
-  }
-  const tier = "tier" in raw ? raw.tier : "free";
+  // Single-read snapshot: a getter that changes its answer cannot
+  // validate one value and ship another.
+  const sessionId = raw.session_id;
+  const mode = raw.mode;
+  const tierValue = raw.tier;
+  const routeValue = raw.route;
+  const maxCostValue = raw.max_cost_usd_micros;
+  const modelValue = raw.model;
+  const promoOptInValue = raw.promo_opt_in;
+  const messagesValue = raw.messages;
+  if (!isSaneProviderId(sessionId, 128)) return null;
+  if (mode !== "byok" && mode !== "promo" && mode !== "paid") return null;
+  const tier = tierValue === undefined ? "free" : tierValue;
   if (tier !== "free" && tier !== "guest") return null;
-  const route = "route" in raw ? raw.route : "default";
+  const route = routeValue === undefined ? "default" : routeValue;
   if (!isSaneProviderId(route, 128)) return null;
-  const maxCost = "max_cost_usd_micros" in raw ? raw.max_cost_usd_micros : 0;
+  const maxCost = maxCostValue === undefined ? 0 : maxCostValue;
   if (
     !Number.isSafeInteger(maxCost) ||
     (maxCost as number) < 0 ||
@@ -169,19 +193,20 @@ export function parseCompletionRequest(value: unknown): CompletionRequest | null
   ) {
     return null;
   }
-  if (raw.mode === "paid" && maxCost === 0) return null;
-  if ("promo_opt_in" in raw && typeof raw.promo_opt_in !== "boolean") {
+  if (mode === "paid" && maxCost === 0) return null;
+  if (promoOptInValue !== undefined && typeof promoOptInValue !== "boolean") {
     return null;
   }
   if (
-    !Array.isArray(raw.messages) ||
-    raw.messages.length === 0 ||
-    raw.messages.length > 256
+    !Array.isArray(messagesValue) ||
+    messagesValue.length === 0 ||
+    messagesValue.length > 256
   ) {
     return null;
   }
   let totalContent = 0;
-  for (const message of raw.messages) {
+  const messages: { role: string; content: string }[] = [];
+  for (const message of messagesValue) {
     if (typeof message !== "object" || message === null || Array.isArray(message)) {
       return null;
     }
@@ -189,33 +214,32 @@ export function parseCompletionRequest(value: unknown): CompletionRequest | null
     for (const key of Object.keys(m)) {
       if (key !== "role" && key !== "content") return null;
     }
+    const role = m.role;
+    const content = m.content;
     if (
-      m.role !== "system" &&
-      m.role !== "user" &&
-      m.role !== "assistant" &&
-      m.role !== "tool"
+      role !== "system" &&
+      role !== "user" &&
+      role !== "assistant" &&
+      role !== "tool"
     ) {
       return null;
     }
-    if (typeof m.content !== "string" || m.content.length > 200_000) {
-      return null;
-    }
-    totalContent += m.content.length;
+    if (typeof content !== "string" || content.length > 200_000) return null;
+    totalContent += content.length;
     if (totalContent > 1_000_000) return null;
+    messages.push({ role, content });
   }
-  const model = "model" in raw ? raw.model : null;
+  const model = modelValue === undefined ? null : modelValue;
   if (model !== null && !isSaneProviderId(model)) return null;
   return {
-    sessionId: raw.session_id,
-    mode: raw.mode,
+    sessionId,
+    mode,
     tier,
     route,
     maxCostUsdMicros: maxCost as number,
     model,
-    promoOptIn: raw.promo_opt_in === true,
-    messages: (raw.messages as { role: string; content: string }[]).map(
-      (m) => ({ role: m.role, content: m.content }),
-    ),
+    promoOptIn: promoOptInValue === true,
+    messages,
   };
 }
 
@@ -257,16 +281,150 @@ async function observePoolAlerts(
   }
 }
 
+
+/** Claims from the auth dep are re-validated before they can admit
+ * spend: unknown/banned/byok tiers and refresh tokens fail closed,
+ * never fall through to the sponsor pool. */
+function validClaims(value: unknown): SessionClaims | null {
+  try {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return null;
+    }
+    const c = value as Record<string, unknown>;
+    const sub = c.sub;
+    const tier = c.tier;
+    const typ = c.typ;
+    if (!isSaneProviderId(sub, 128)) return null;
+    if (tier !== "free" && tier !== "guest" && tier !== "plus") return null;
+    if (typ !== undefined && typ !== "session") return null;
+    return value as SessionClaims;
+  } catch {
+    return null;
+  }
+}
+
+async function authenticateSafe(
+  request: Request,
+  deps: RouteDeps,
+): Promise<SessionClaims | Response | null> {
+  if (!deps.authenticate) return null;
+  let auth: unknown;
+  try {
+    auth = await deps.authenticate(request);
+  } catch {
+    return json({ error: "auth_unavailable", fallback: ["byok"] }, 503);
+  }
+  if (auth instanceof Response) return auth;
+  const claims = validClaims(auth);
+  if (!claims) return json({ error: "auth_unavailable", fallback: ["byok"] }, 503);
+  return claims;
+}
+
+function isValidDay(day: unknown): day is string {
+  if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const ms = Date.parse(`${day}T00:00:00Z`);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === day;
+}
+
+/** Pool figures are re-validated before reserve/echo: junk money
+ * (NaN/negative/fractional) or junk providers fail closed. */
+function validPool(value: unknown): DailyPaidPool | null {
+  try {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return null;
+    }
+    const pool = value as Record<string, unknown>;
+    const day = pool.day;
+    const poolUsdMicros = pool.poolUsdMicros;
+    const yesterday = pool.yesterdayRevenueUsdMicros;
+    const credits = pool.creditsAllottedUsdMicros;
+    const infra = pool.fixedInfraUsdMicros;
+    const providers = pool.providers;
+    if (day !== "" && !isValidDay(day)) return null;
+    for (const n of [poolUsdMicros]) {
+      if (!Number.isSafeInteger(n) || (n as number) < 0) return null;
+    }
+    for (const n of [yesterday, credits, infra]) {
+      if (n !== null && (!Number.isSafeInteger(n) || (n as number) < 0)) {
+        return null;
+      }
+    }
+    if (
+      !Array.isArray(providers) ||
+      providers.length > 64 ||
+      providers.some((provider) => !isSaneProviderId(provider, 128))
+    ) {
+      return null;
+    }
+    return {
+      day: day as string,
+      poolUsdMicros: poolUsdMicros as number,
+      yesterdayRevenueUsdMicros: yesterday as number | null,
+      creditsAllottedUsdMicros: credits as number | null,
+      fixedInfraUsdMicros: infra as number | null,
+      providers: [...(providers as string[])],
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function loadPoolSafe(deps: RouteDeps): Promise<DailyPaidPool | null> {
+  try {
+    return validPool(await deps.loadPool());
+  } catch {
+    return null;
+  }
+}
+
+function todaySafe(deps: RouteDeps): string | null {
+  try {
+    const day = deps.today();
+    return isValidDay(day) ? day : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A reserve decision is re-validated: allowed without a sane
+ * reservation id is not an admission (no hold = unreserved spend). */
+function validReserveDecision(value: unknown): ReserveDecision | null {
+  try {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return null;
+    }
+    const d = value as Record<string, unknown>;
+    if (d.allowed === true) {
+      return isSaneProviderId(d.reservationId, 128)
+        ? { allowed: true, reservationId: d.reservationId }
+        : null;
+    }
+    if (d.allowed === false) {
+      const reason =
+        d.reason === "paid_pool_empty" || d.reason === "paid_pool_exhausted"
+          ? d.reason
+          : "paid_pool_exhausted";
+      const message =
+        typeof d.message === "string" &&
+        d.message.length >= 1 &&
+        d.message.length <= 512
+          ? d.message
+          : POOL_FALLBACK_MESSAGE;
+      return { allowed: false, reason, message };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function handleCompletions(
   request: Request,
   deps: RouteDeps,
 ): Promise<Response> {
-  let claims: SessionClaims | null = null;
-  if (deps.authenticate) {
-    const auth = await deps.authenticate(request);
-    if (auth instanceof Response) return auth;
-    claims = auth;
-  }
+  const auth = await authenticateSafe(request, deps);
+  if (auth instanceof Response) return auth;
+  const claims: SessionClaims | null = auth;
   let body: unknown;
   try {
     body = await request.json();
@@ -293,7 +451,26 @@ export async function handleCompletions(
       ? claims.tier
       : parsed.tier;
 
-  const killSwitch = await deps.loadKillSwitch();
+  let killSwitch: KillSwitchConfig;
+  try {
+    killSwitch = await deps.loadKillSwitch();
+    if (
+      !killSwitch ||
+      typeof killSwitch.paused !== "boolean" ||
+      !killSwitch.disabledRoutes ||
+      typeof killSwitch.disabledRoutes.has !== "function"
+    ) {
+      throw new Error("junk kill-switch");
+    }
+  } catch {
+    return json(
+      {
+        error: "kill_switch_unavailable",
+        message: "Busker is paused by the operator kill-switch. Try again later.",
+      },
+      503,
+    );
+  }
   if (killSwitch.paused) {
     return json(
       {
@@ -303,7 +480,13 @@ export async function handleCompletions(
       503,
     );
   }
-  if (killSwitch.disabledRoutes.has(parsed.route)) {
+  let routeDisabled = false;
+  try {
+    routeDisabled = killSwitch.disabledRoutes.has(parsed.route) === true;
+  } catch {
+    routeDisabled = true;
+  }
+  if (routeDisabled) {
     return json({ error: "route_disabled", route: parsed.route }, 503);
   }
 
@@ -318,15 +501,27 @@ export async function handleCompletions(
     });
   }
 
-  const pins = deps.routePins ?? new SessionRoutePins();
-  let pinnedRoute = pins.pin(parsed.sessionId, parsed.route);
+  let pinnedRoute = parsed.route;
+  try {
+    const pins = deps.routePins ?? new SessionRoutePins();
+    const pinned = pins.pin(parsed.sessionId, parsed.route);
+    if (isSaneProviderId(pinned, 128)) pinnedRoute = pinned;
+  } catch {
+    pinnedRoute = parsed.route;
+  }
   if (deps.sessionTracker) {
-    const pinned = deps.sessionTracker.pin({
-      session_id: parsed.sessionId,
-      route: pinnedRoute,
-      now: Date.now(),
-    });
-    if (pinned.ok) pinnedRoute = pinned.pin.route;
+    try {
+      const pinned = deps.sessionTracker.pin({
+        session_id: parsed.sessionId,
+        route: pinnedRoute,
+        now: Date.now(),
+      });
+      if (pinned?.ok && isSaneProviderId(pinned.pin?.route, 128)) {
+        pinnedRoute = pinned.pin.route;
+      }
+    } catch {
+      // Pin failure never admits or blocks spend by itself.
+    }
   }
   const recordCacheTurn = async (inputTokens: number, cachedTokens: number) => {
     if (!deps.sessionTracker || !deps.alerts) return;
@@ -344,7 +539,15 @@ export async function handleCompletions(
 
   if (parsed.mode === "promo") {
     const promo = deps.promo;
-    if (!promo || promo.models.length === 0 || !deps.provider) {
+    if (
+      !promo ||
+      !Array.isArray(promo.models) ||
+      promo.models.length === 0 ||
+      typeof promo.badge !== "string" ||
+      promo.badge.length === 0 ||
+      promo.badge.length > 512 ||
+      !deps.provider
+    ) {
       return json(
         {
           error: "provider_not_configured",
@@ -476,14 +679,27 @@ export async function handleCompletions(
       503,
     );
   }
-  const pool = await deps.loadPool();
-  const day = pool.day || deps.today();
+  const pool = await loadPoolSafe(deps);
+  const day = pool ? pool.day || todaySafe(deps) : null;
+  if (!pool || !day) {
+    return json(
+      {
+        error: "pool_unavailable",
+        message: POOL_FALLBACK_MESSAGE,
+        daily_paid_pool_usd_micros: 0,
+        fallback: ["promo", "byok"],
+      },
+      503,
+    );
+  }
   // Unacked critical alert blocks paid Free/Guest (never BYOK/Plus/
   // promo, handled above). Broken alert store fails paid closed.
   if (deps.alerts) {
     let blocked: boolean;
     try {
-      blocked = await deps.alerts.paidGateBlocked();
+      const verdict: unknown = await deps.alerts.paidGateBlocked();
+      if (typeof verdict !== "boolean") throw new Error("junk alert gate");
+      blocked = verdict;
     } catch {
       return json(
         {
@@ -505,51 +721,93 @@ export async function handleCompletions(
       );
     }
   }
-  const reservationId = deps.newReservationId();
+  let reservationId: string;
+  try {
+    reservationId = deps.newReservationId();
+  } catch {
+    reservationId = "";
+  }
+  if (!isSaneProviderId(reservationId, 128)) {
+    return json(
+      { error: "budget_unavailable", fallback: ["promo", "byok"] },
+      503,
+    );
+  }
   const decisionBox: { current: ReserveDecision | null } = { current: null };
   let guestRemaining: number | null = null;
   const reservePool = async (): Promise<ReserveDecision> => {
-    decisionBox.current = await deps.budget.reserve({
-      day,
-      poolUsdMicros: pool.poolUsdMicros,
-      reservationId,
-      tier: effectiveTier,
-      maxCostUsdMicros: parsed.maxCostUsdMicros,
-    });
-    return decisionBox.current as ReserveDecision;
+    const decision = validReserveDecision(
+      await deps.budget.reserve({
+        day,
+        poolUsdMicros: pool.poolUsdMicros,
+        reservationId,
+        tier: effectiveTier,
+        maxCostUsdMicros: parsed.maxCostUsdMicros,
+      }),
+    );
+    if (!decision) throw new Error("junk reserve decision");
+    decisionBox.current = decision;
+    return decision;
+  };
+  // Settle is attempted exactly once per reservation: a failed
+  // settle is never retried as $0 (that could release real spend).
+  let settleAttempted = false;
+  const settleOnce = async (amount: number): Promise<boolean> => {
+    if (settleAttempted) return false;
+    settleAttempted = true;
+    try {
+      await deps.budget.settle(reservationId, amount);
+      return true;
+    } catch {
+      return false;
+    }
   };
   if (effectiveTier === "guest") {
     // Pool-first (src/guest-quota.ts): pool $0/exhausted refuses
     // before guest quota is burned; guest refusal releases the
     // pool hold. No identity/port fails closed after release.
-    const authz = await authorizeGuestPoolRequest({
-      poolUsdMicros: pool.poolUsdMicros,
-      reservePool: async () => {
-        const d = await reservePool();
-        return {
-          allowed: d.allowed,
-          release: async () => {
-            if (d.allowed && d.reservationId) {
-              await deps.budget.settle(d.reservationId, 0);
-            }
-          },
-        };
-      },
-      reserveGuest: async () =>
-        deps.guestQuota && claims?.sub
-          ? deps.guestQuota.reserve({
-              subject: claims.sub,
-              requestId: reservationId,
-              day,
-            })
-          : { allowed: false as const, reason: "guest_quota_unavailable" as const },
-    });
+    let authz;
+    try {
+      authz = await authorizeGuestPoolRequest({
+        poolUsdMicros: pool.poolUsdMicros,
+        reservePool: async () => {
+          const d = await reservePool();
+          return {
+            allowed: d.allowed,
+            release: async () => {
+              if (d.allowed && d.reservationId) await settleOnce(0);
+            },
+          };
+        },
+        reserveGuest: async () =>
+          deps.guestQuota && claims?.sub
+            ? deps.guestQuota.reserve({
+                subject: claims.sub,
+                requestId: reservationId,
+                day,
+              })
+            : { allowed: false as const, reason: "guest_quota_unavailable" as const },
+      });
+    } catch {
+      return json(
+        { error: "budget_unavailable", fallback: ["promo", "byok"] },
+        503,
+      );
+    }
     await observePoolAlerts(deps, pool, day);
+    if (!authz || typeof authz.allowed !== "boolean") {
+      return json(
+        { error: "budget_unavailable", fallback: ["promo", "byok"] },
+        503,
+      );
+    }
     if (!authz.allowed) {
       const poolDecision = decisionBox.current;
       return json(
         {
-          error: authz.reason,
+          error: isSaneProviderId(authz.reason, 128)
+            ? authz.reason
+            : "budget_unavailable",
           message:
             poolDecision && !poolDecision.allowed
               ? poolDecision.message || POOL_FALLBACK_MESSAGE
@@ -557,12 +815,28 @@ export async function handleCompletions(
           daily_paid_pool_usd_micros: pool.poolUsdMicros,
           fallback: ["promo", "byok"],
         },
-        authz.status,
+        Number.isSafeInteger(authz.status) &&
+          authz.status >= 400 &&
+          authz.status <= 599
+          ? authz.status
+          : 503,
       );
     }
-    guestRemaining = authz.guest.remaining;
+    guestRemaining =
+      Number.isSafeInteger(authz.guest?.remaining) &&
+      (authz.guest.remaining as number) >= 0
+        ? authz.guest.remaining
+        : null;
   } else {
-    const freeDecision = await reservePool();
+    let freeDecision: ReserveDecision;
+    try {
+      freeDecision = await reservePool();
+    } catch {
+      return json(
+        { error: "budget_unavailable", fallback: ["promo", "byok"] },
+        503,
+      );
+    }
     await observePoolAlerts(deps, pool, day);
     if (!freeDecision.allowed) {
       return json(
@@ -587,9 +861,7 @@ export async function handleCompletions(
   if (!deps.provider) {
     // Admitted by the pool, but no paid provider route configured.
     // Settle at $0 so the reservation is released, nothing spent.
-    if (decision.reservationId) {
-      await deps.budget.settle(decision.reservationId, 0);
-    }
+    await settleOnce(0);
     await observePoolAlerts(deps, pool, day);
     return json(
       {
@@ -619,8 +891,14 @@ export async function handleCompletions(
     // Never settle above the reservation (zero overshoot, ADR-0008);
     // validated safe-integer cost, so settle is never NaN.
     actual = Math.min(result.costUsdMicros, parsed.maxCostUsdMicros);
-    if (decision.reservationId) {
-      await deps.budget.settle(decision.reservationId, actual);
+    if (!(await settleOnce(actual))) {
+      // Settle failed: never retry as $0, never echo the completion
+      // as paid-for. Reservation expiry reconciles the hold.
+      await observePoolAlerts(deps, pool, day);
+      return json(
+        { ...guestField, error: "budget_unavailable", fallback: ["promo", "byok"] },
+        502,
+      );
     }
     await observePoolAlerts(deps, pool, day);
     await recordCacheTurn(result.inputTokens, result.cachedTokens);
@@ -642,9 +920,7 @@ export async function handleCompletions(
       completion: { role: "assistant", content: result.text },
     });
   } catch {
-    if (decision.reservationId) {
-      await deps.budget.settle(decision.reservationId, 0);
-    }
+    await settleOnce(0);
     await observePoolAlerts(deps, pool, day);
     return json(
       { ...guestField, error: "provider_error", message: "Provider failed; nothing was spent.", fallback: ["promo", "byok"] },
@@ -657,13 +933,14 @@ export async function handleUsage(
   request: Request,
   deps: RouteDeps,
 ): Promise<Response> {
-  let claims: SessionClaims | null = null;
-  if (deps.authenticate) {
-    const auth = await deps.authenticate(request);
-    if (auth instanceof Response) return auth;
-    claims = auth;
+  const auth = await authenticateSafe(request, deps);
+  if (auth instanceof Response) return auth;
+  const claims: SessionClaims | null = auth;
+  const pool = await loadPoolSafe(deps);
+  const day = pool ? pool.day || todaySafe(deps) : null;
+  if (!pool || !day) {
+    return json({ error: "usage_unavailable" }, 503);
   }
-  const pool = await deps.loadPool();
   // Share comes from server counts only. A client-supplied
   // ?active_free_users= must never inflate/deflate a share, so the
   // query string is ignored entirely; until server counts exist the
@@ -679,7 +956,7 @@ export async function handleUsage(
   }
   const active =
     typeof serverActive === "number" &&
-    Number.isInteger(serverActive) &&
+    Number.isSafeInteger(serverActive) &&
     serverActive >= 0
       ? serverActive
       : null;
@@ -689,13 +966,18 @@ export async function handleUsage(
   let share: number | null = null;
   if (active !== null) {
     try {
-      share = poolSharePerActiveUser(pool.poolUsdMicros, active).shareUsdMicros;
+      const candidate: unknown =
+        poolSharePerActiveUser(pool.poolUsdMicros, active).shareUsdMicros;
+      share =
+        Number.isSafeInteger(candidate) && (candidate as number) >= 0
+          ? (candidate as number)
+          : null;
     } catch {
       share = null;
     }
   }
   return json({
-    day: pool.day || deps.today(),
+    day,
     daily_paid_pool_usd_micros: pool.poolUsdMicros,
     yesterday_revenue_usd_micros: pool.yesterdayRevenueUsdMicros,
     credits_allotted_usd_micros: pool.creditsAllottedUsdMicros,
