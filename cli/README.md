@@ -507,3 +507,14 @@ code/prompt/path/repo/identity fields rejected), and
 must be solely allowlisted permissive SPDX ids; UNKNOWN/GPL/NC/
 LGPL/CC-BY/custom fail; opt-in, not CI-gated, current SBOM does
 not pass it). Tests: `cli/test/legal-claims-telemetry.test.mjs`.
+
+Telemetry consent (nordicnode008@gmail.com 2026-12-23 report;
+exact paste never arrived, so repo-native, semantics per report):
+`src/busker/telemetry-consent.mjs` is the gate any future
+telemetry sender must pass — default-off, unknown or garbled
+consent denies, an opt-out in any source (env/config/stored,
+incl. `DO_NOT_TRACK`) wins over any grant, and payloads are
+allowlist-only coarse aggregates (code/prompt/path/repo/identity
+fields rejected, not stripped). No sender exists or is enabled;
+policy enforcement only, not legal clearance; ship stays NO-GO.
+Tests: `cli/test/telemetry-consent.test.mjs`.
