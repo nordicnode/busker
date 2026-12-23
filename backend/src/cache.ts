@@ -13,8 +13,23 @@ export interface CacheUsage {
   missTokens: number;
 }
 
-/** Hit rate in [0, 1]; null when there were no input tokens to judge. */
+function validUsage(usage: CacheUsage): boolean {
+  // Token counts are non-negative safe integers. Anything else
+  // (NaN, Infinity, negative, fractional) is garbled provider data:
+  // fail closed rather than letting NaN comparisons pass a gate.
+  return (
+    usage !== null &&
+    typeof usage === "object" &&
+    Number.isSafeInteger(usage.hitTokens) &&
+    Number.isSafeInteger(usage.missTokens) &&
+    usage.hitTokens >= 0 &&
+    usage.missTokens >= 0
+  );
+}
+
+/** Hit rate in [0, 1]; null when no input tokens or usage is invalid. */
 export function cacheHitRate(usage: CacheUsage): number | null {
+  if (!validUsage(usage)) return null;
   const total = usage.hitTokens + usage.missTokens;
   if (total <= 0) return null;
   return usage.hitTokens / total;
@@ -35,8 +50,18 @@ export function evaluateCacheGate(turns: CacheUsage[]): CacheGateResult {
     hitTokens: list.reduce((n, t) => n + t.hitTokens, 0),
     missTokens: list.reduce((n, t) => n + t.missTokens, 0),
   });
+  if (!Array.isArray(turns) || turns.some((t) => !validUsage(t))) {
+    return {
+      pass: false,
+      cumulativeRate: null,
+      steadyStateRate: null,
+      reasons: ["invalid cache usage: token counts must be non-negative integers"],
+    };
+  }
   const cumulativeRate = cacheHitRate(sum(turns));
-  const steadyStateRate = cacheHitRate(sum(turns.slice(4)));
+  // Steady state is turns 5-20 exactly; later turns must not dilute
+  // or rescue the scripted window.
+  const steadyStateRate = cacheHitRate(sum(turns.slice(4, 20)));
   if (turns.length < 20) {
     reasons.push(`scripted session too short: ${turns.length} turns, need 20`);
   }
@@ -56,18 +81,40 @@ export function evaluateCacheGate(turns: CacheUsage[]): CacheGateResult {
  * prefix diverges.
  */
 export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value) ?? "null";
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map(canonicalJson).join(",")}]`;
-  }
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, v]) => v !== undefined)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return `{${entries
-    .map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`)
-    .join(",")}}`;
+  const seen = new Set<object>();
+  const encode = (v: unknown): string => {
+    if (v === null) return "null";
+    if (typeof v === "number") {
+      // JSON.stringify maps NaN/Infinity to null, which would make
+      // distinct tool definitions collide byte-identically.
+      if (!Number.isFinite(v)) throw new TypeError("canonicalJson: non-finite number");
+      return JSON.stringify(v);
+    }
+    if (typeof v === "string" || typeof v === "boolean") return JSON.stringify(v);
+    if (typeof v !== "object") {
+      throw new TypeError(`canonicalJson: unsupported type ${typeof v}`);
+    }
+    if (seen.has(v)) throw new TypeError("canonicalJson: circular structure");
+    seen.add(v);
+    try {
+      if (Array.isArray(v)) {
+        return `[${v.map((item) => (item === undefined ? "null" : encode(item))).join(",")}]`;
+      }
+      const proto = Object.getPrototypeOf(v);
+      if (proto !== Object.prototype && proto !== null) {
+        throw new TypeError("canonicalJson: only plain objects are supported");
+      }
+      const entries = Object.entries(v as Record<string, unknown>)
+        .filter(([, entry]) => entry !== undefined)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+      return `{${entries
+        .map(([k, entry]) => `${JSON.stringify(k)}:${encode(entry)}`)
+        .join(",")}}`;
+    } finally {
+      seen.delete(v);
+    }
+  };
+  return encode(value);
 }
 
 /**

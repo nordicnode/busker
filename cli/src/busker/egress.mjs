@@ -54,8 +54,66 @@ function hostExact(host, list) {
   return list.includes(host);
 }
 
+function ipv4Parts(host) {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!match) return null;
+  const parts = match.slice(1).map(Number);
+  return parts.every((n) => n <= 255) ? parts : null;
+}
+
+// IPv4-mapped IPv6, dotted or hex form (URL parsers normalise
+// ::ffff:10.0.0.5 to ::ffff:a00:5). Returns dotted IPv4 or null.
+function mappedIpv4(host) {
+  const dotted = /^\[?::ffff:(\d+\.\d+\.\d+\.\d+)\]?$/.exec(host);
+  if (dotted) return dotted[1];
+  const hex = /^\[?::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]?$/.exec(host);
+  if (!hex) return null;
+  const hi = Number.parseInt(hex[1], 16);
+  const lo = Number.parseInt(hex[2], 16);
+  return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+}
+
 function isLoopback(host) {
-  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  if (host === "localhost" || host === "::1" || host === "[::1]") return true;
+  const mapped = mappedIpv4(host);
+  if (mapped) return isLoopback(mapped);
+  const parts = ipv4Parts(host);
+  return parts !== null && parts[0] === 127; // whole 127/8 is loopback
+}
+
+// Private, link-local (incl. cloud metadata 169.254.169.254), CGNAT,
+// benchmarking, multicast and reserved space. Explicit user config
+// (e.g. an MCP URL pasted from elsewhere) must not turn Busker into
+// an SSRF client against the user's own network; loopback above is
+// the only local destination, for the fork serve/mock.
+function isNonPublicIp(host) {
+  const parts = ipv4Parts(host);
+  if (parts) {
+    const [a, b] = parts;
+    return (
+      a === 0 ||
+      a === 10 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 0) ||
+      (a === 192 && b === 88) ||
+      (a === 192 && b === 168) ||
+      (a === 198 && (b === 18 || b === 19 || b === 51)) ||
+      (a === 203 && b === 0) ||
+      a >= 224
+    );
+  }
+  const v6 = host.replace(/^\[|\]$/g, "");
+  if (v6.includes(":")) {
+    if (v6 === "::") return true;
+    if (/^fe[89ab]/.test(v6)) return true; // fe80::/10 link-local
+    if (/^f[cd]/.test(v6)) return true; // fc00::/7 unique-local
+    if (/^ff/.test(v6)) return true; // multicast
+    const mapped = mappedIpv4(host);
+    if (mapped) return isLoopback(mapped) ? false : isNonPublicIp(mapped);
+  }
+  return false;
 }
 
 /**
@@ -77,11 +135,26 @@ export function egressDecision(url, { explicit = false } = {}) {
   if (parsed.username || parsed.password) {
     return { allow: false, category: "credentials-in-url", reason: "URL credentials denied", host };
   }
-  if (parsed.protocol !== "https:" && !isLoopback(host)) {
+  const loopback = isLoopback(host);
+  // Only network protocols Busker speaks: https/wss anywhere, plus
+  // http/ws to loopback for the local fork serve/mock. file:, ftp:
+  // etc. are not egress and never inherit the loopback allowance.
+  const protocolOk = loopback
+    ? ["http:", "https:", "ws:", "wss:"].includes(parsed.protocol)
+    : ["https:", "wss:"].includes(parsed.protocol);
+  if (!protocolOk) {
     return { allow: false, category: "insecure", reason: "non-HTTPS egress denied", host };
   }
-  if (isLoopback(host)) {
+  if (loopback) {
     return { allow: true, category: "loopback", reason: "local fork serve/mock", host };
+  }
+  if (isNonPublicIp(host)) {
+    return {
+      allow: false,
+      category: "non-public-ip",
+      reason: "private/link-local/reserved IP denied even when explicit",
+      host,
+    };
   }
   if (hostMatches(host, DENIED_HOSTS)) {
     return {
