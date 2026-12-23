@@ -51,12 +51,14 @@ export const PLACEHOLDER_HOUSE_CREATIVES = Object.freeze([
 
 // Accept camelCase or Python snake_case fields; apply Python defaults.
 export function normalizeCreative(c = {}) {
+  if (!c || typeof c !== "object") c = {};
+  const str = (v, fallback = "") => (typeof v === "string" ? v : fallback);
   return {
-    id: c.id ?? "",
-    headline: c.headline ?? "",
-    displayDomain: c.displayDomain ?? c.display_domain ?? "",
-    destinationUrl: c.destinationUrl ?? c.destination_url ?? "",
-    advertiser: c.advertiser ?? "Busker",
+    id: str(c.id),
+    headline: str(c.headline),
+    displayDomain: str(c.displayDomain ?? c.display_domain),
+    destinationUrl: str(c.destinationUrl ?? c.destination_url),
+    advertiser: str(c.advertiser, "Busker"),
     status: c.status ?? "approved",
     approvedBy: c.approvedBy ?? c.approved_by ?? null,
     approvedAt: c.approvedAt ?? c.approved_at ?? null,
@@ -79,7 +81,10 @@ export function validateCreative(input) {
   if (MIMICRY_PREFIXES.some((p) => c.headline.trim().toLowerCase().startsWith(p)))
     errors.push("headline_mimicry");
   if (c.status !== "approved") errors.push("not_approved");
-  else if (!c.approvedBy || c.approvedAt === null) errors.push("approved_without_approver");
+  else if (typeof c.approvedBy !== "string" || !c.approvedBy.trim() ||
+           !((typeof c.approvedAt === "string" && c.approvedAt.trim()) ||
+             (typeof c.approvedAt === "number" && Number.isFinite(c.approvedAt))))
+    errors.push("approved_without_approver");
   if (hasControls(c.destinationUrl) ||
       new TextEncoder().encode(c.destinationUrl).length >= MAX_URL_BYTES)
     errors.push("url_control_or_too_long");
@@ -107,11 +112,19 @@ export function isEligible({
   viewableTodayHouseTotal ??= viewable_today_house_total;
   hasEligiblePaid = has_eligible_paid ?? hasEligiblePaid;
   const reasons = [];
-  if (!ELIGIBLE_PLANS.has(String(plan ?? "").trim().toLowerCase()))
+  if (typeof plan !== "string" ||
+      !ELIGIBLE_PLANS.has(plan.trim().toLowerCase()))
     reasons.push(PLAN_REASON);
-  if (turnCount <= FIRST_TURNS_SUPPRESSED) reasons.push(FIRST_TURNS_REASON);
-  if (viewableTodayHouseTotal >= DAILY_VIEWABLE_CAP) reasons.push(DAILY_CAP_REASON);
-  if (width !== null && width !== undefined && width < MIN_WIDTH)
+  // Fail closed: junk/missing counters suppress, never pass by
+  // comparison accident ("x" <= 3 and NaN >= 6 are both false).
+  if (!Number.isFinite(turnCount) || turnCount <= FIRST_TURNS_SUPPRESSED)
+    reasons.push(FIRST_TURNS_REASON);
+  if (!Number.isFinite(viewableTodayHouseTotal) ||
+      viewableTodayHouseTotal < 0 ||
+      viewableTodayHouseTotal >= DAILY_VIEWABLE_CAP)
+    reasons.push(DAILY_CAP_REASON);
+  if (width !== null && width !== undefined &&
+      (!Number.isFinite(width) || width < MIN_WIDTH))
     reasons.push(ELIGIBILITY_REASONS.width);
   if (hasEligiblePaid) reasons.push(ELIGIBILITY_REASONS.paidPrecedence);
   if (creative !== null && creative !== undefined)
@@ -120,15 +133,21 @@ export function isEligible({
 }
 
 export const canServe = (viewableTodayHouseTotal) =>
+  Number.isFinite(viewableTodayHouseTotal) &&
+  viewableTodayHouseTotal >= 0 &&
   viewableTodayHouseTotal < DAILY_VIEWABLE_CAP; // 6th allowed, 7th blocked
 
 export const recordViewable = (viewableTodayHouseTotal) =>
   canServe(viewableTodayHouseTotal) ? viewableTodayHouseTotal + 1 : null;
 
 export const isViewable = ({ focusedContinuousMs = 0, userAction = false,
-  focused_continuous_ms, user_action } = {}) =>
-  Boolean(user_action ?? userAction) ||
-  (focused_continuous_ms ?? focusedContinuousMs) >= VIEWABLE_FOCUS_MS;
+  focused_continuous_ms, user_action } = {}) => {
+  const ms = focused_continuous_ms ?? focusedContinuousMs;
+  // Strict types: "1000"/"false" from a hostile body must not coerce
+  // into a counted viewable.
+  return (user_action ?? userAction) === true ||
+    (Number.isFinite(ms) && ms >= VIEWABLE_FOCUS_MS);
+};
 
 // East Asian Wide/Fullwidth ranges (wcwidth-style), mirroring Python
 // unicodedata.east_asian_width(c) in "WF" -> 2 cells, else 1.
@@ -159,7 +178,7 @@ function truncateCells(text, cells) {
 export function renderSlot(input, { width, linkMode = "plain", link_mode } = {}) {
   const c = normalizeCreative(input);
   linkMode = link_mode ?? linkMode;
-  if (width < MIN_WIDTH || validateCreative(c).length) return null;
+  if (!Number.isFinite(width) || width < MIN_WIDTH || validateCreative(c).length) return null;
   if (linkMode !== "plain" && linkMode !== "osc8")
     throw new Error(`unknown link_mode: ${JSON.stringify(linkMode)}`);
   const prefix = `${LABEL} ${c.advertiser}: `;
@@ -201,7 +220,10 @@ function rotateOnce(s, boundary, now) {
 
 export function advance(s, { now, lastActivityAt, busy = false, last_activity_at } = {}) {
   lastActivityAt = last_activity_at ?? lastActivityAt;
-  if (!s.creativeIds.length || busy) return s;
+  if (!s || !Array.isArray(s.creativeIds) || !s.creativeIds.length || busy ||
+      !Number.isFinite(now) || !Number.isFinite(lastActivityAt) ||
+      !Number.isFinite(s.nextRotationAt) || !Number.isFinite(s.lastActivityAt))
+    return s;
   s = rotationState({ ...s, lastActivityAt: Math.max(s.lastActivityAt, lastActivityAt) });
 
   if (s.frozen) {
@@ -236,7 +258,10 @@ export const render_slot = renderSlot;
 export const start_rotation = startRotation;
 
 export function directBlockReason({ aggregateCap=null, aggregateToday=0, campaignToday=0 }={}) {
-  if (!Number.isInteger(aggregateCap) || aggregateCap <= 0) return "aggregate_cap_undecided";
+  if (!Number.isInteger(aggregateCap) || aggregateCap <= 0 ||
+      !Number.isFinite(aggregateToday) || aggregateToday < 0 ||
+      !Number.isFinite(campaignToday) || campaignToday < 0)
+    return "aggregate_cap_undecided";
   if (campaignToday >= DAILY_VIEWABLE_CAP) return "campaign_cap_reached";
   if (aggregateToday >= aggregateCap) return "aggregate_cap_reached";
   return null;
