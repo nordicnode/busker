@@ -99,3 +99,34 @@ test("sdk terms: missing fields, bad hash and expiry fail closed", () => {
   assert.ok(problems.some((p) => p.includes("expired")));
   assert.equal(validateRows("nope").length, 1);
 });
+
+import { DENY, validateInventory } from "../scripts/licence-validator.mjs";
+
+test("licence validator: denies UNKNOWN/GPL/NC/SEE LICENSE shipped rows", () => {
+  const { rows, bad } = validateInventory({
+    rows: [
+      { name: "ok", concludedSpdx: "MIT", disposition: "shipped" },
+      { name: "unknown", concludedSpdx: "UNKNOWN", disposition: "shipped" },
+      { name: "gpl", concludedSpdx: "GPL-3.0-only", disposition: "shipped" },
+      { name: "nc", concludedSpdx: "CC-BY-NC-4.0", disposition: "shipped" },
+      { name: "see", concludedSpdx: "SEE LICENSE IN LICENSE.md", disposition: "shipped" },
+      { name: "excluded-gpl", concludedSpdx: "GPL-3.0-only", disposition: "excluded" },
+    ],
+  });
+  assert.equal(rows, 6);
+  assert.deepEqual(
+    bad.map((b) => b.name),
+    ["unknown", "gpl", "nc", "see"],
+  );
+});
+
+test("licence validator: LGPL/MPL/CC-BY are flagged elsewhere, not denied as GPL", () => {
+  assert.ok(!DENY.test("LGPL-3.0-or-later"));
+  assert.ok(!DENY.test("MIT AND LGPL-2.1-or-later"));
+  assert.ok(!DENY.test("MPL-2.0"));
+  assert.ok(!DENY.test("CC-BY-4.0"));
+  const { bad } = validateInventory({
+    packages: [{ key: "x", name: "x", licence: "Apache-2.0 AND LGPL-3.0-or-later" }],
+  });
+  assert.equal(bad.length, 0);
+});

@@ -395,10 +395,15 @@ fetch off and strips `OPENCODE_API_KEY`.
 
 ## Legal code checks (2026-12-23)
 
-Three scripts adapted from nordicnode008@gmail.com's pastes
-(generate-notices, check-no-sentry, sdk-terms-check; the claimed
-paste SHA-256s did not match the pasted bytes, so these are
-corrected repo-native versions, not verbatim):
+Four scripts adapted from nordicnode008@gmail.com's pastes
+(generate-notices, check-no-sentry, sdk-terms-check,
+licence-validator). The validator paste SHA-256
+(bfd8b4f0...) verified exact; the other three claimed SHA-256s did
+not match the pasted bytes, so those are corrected repo-native
+versions, not verbatim. The peer's asset-census/egress-classify
+one-liners are not landed: asset census/gate and the egress
+allowlist above already cover them, and the one-liners wrote to
+/tmp and grepped the whole tree with false positives.
 
 - `cli/scripts/generate-notices.mjs` renders
   `cli/THIRD_PARTY_NOTICES.md` from `cli/SBOM-licences.json`:
@@ -419,6 +424,12 @@ corrected repo-native versions, not verbatim):
   registry is committed yet, so nothing reads as cleared while
   SEE LICENSE rows remain.
 
-Tests: `cli/test/legal-code-checks.test.mjs` (7 tests). No Busker
+- `cli/scripts/licence-validator.mjs` denies shipped rows whose
+  licence is UNKNOWN/UNLICENSED/LicenseRef, plain GPL/AGPL (LGPL
+  is flagged for review, not denied as GPL), SSPL, BUSL, -NC/-ND,
+  or SEE LICENSE. On the current SBOM: rows 921, bad 12, exit 1 —
+  honest NO-GO, so CI does not gate on it yet.
+
+Tests: `cli/test/legal-code-checks.test.mjs` (9 tests). No Busker
 licence is granted or assumed by any of this; licence/D1 remains
 Mikey's decision.
