@@ -12,6 +12,9 @@
 // PASS 255 selective hardening: unknown keys, unbounded/control
 // routes and throwing getters fail closed (kill-switch.ts agrees
 // on the same KV value); returned route lists are frozen.
+// PASS 260: fields are read exactly once into locals (a getter
+// that changes its answer cannot validate one value and ship
+// another); waitlistView requires strict booleans.
 //
 // code): exactly BETA_CONFIG_SEED below, daily_paid_pool absent
 // ($0), sponsors off, enabling vars unset.
@@ -99,25 +102,39 @@ function parseRuntimeConfigInner(value: unknown): RuntimeConfig {
     return BOOTSTRAP_RUNTIME_CONFIG;
   }
   if (typeof value !== "object" || Array.isArray(value)) return FAIL_CLOSED;
-  let bytes: number;
-  try {
-    bytes = new TextEncoder().encode(JSON.stringify(value)).length;
-  } catch {
-    return FAIL_CLOSED;
-  }
-  if (bytes === 0 || bytes > RUNTIME_CONFIG_MAX_BYTES) return FAIL_CLOSED;
   const raw = value as Record<string, unknown>;
   // Unknown key = typo'd flag or foreign writer: garbled, closed.
   for (const key of Object.keys(raw)) {
     if (!RUNTIME_CONFIG_KEYS.includes(key)) return FAIL_CLOSED;
   }
-  if (!isBool(raw.paused)) return FAIL_CLOSED;
-  for (const key of ["signups_enabled", "pool_enabled", "ads_enabled"]) {
-    if (key in raw && !isBool(raw[key])) return FAIL_CLOSED;
+  // Single-read snapshot: every field is read once, here.
+  const paused = raw.paused;
+  const signups = raw.signups_enabled;
+  const poolFlag = raw.pool_enabled;
+  const adsFlag = raw.ads_enabled;
+  const capValue = raw.global_daily_cap_micro_usd;
+  const disabledValue = raw.disabled_routes;
+  const legacyRoutesValue = raw.model_routes_disabled;
+  // Size bound from the snapshot, never re-reading the source.
+  let bytes: number;
+  try {
+    bytes = new TextEncoder().encode(
+      JSON.stringify({
+        paused, signups, poolFlag, adsFlag, capValue,
+        disabledValue, legacyRoutesValue,
+      }),
+    ).length;
+  } catch {
+    return FAIL_CLOSED;
+  }
+  if (bytes === 0 || bytes > RUNTIME_CONFIG_MAX_BYTES) return FAIL_CLOSED;
+  if (!isBool(paused)) return FAIL_CLOSED;
+  for (const flag of [signups, poolFlag, adsFlag]) {
+    if (flag !== undefined && !isBool(flag)) return FAIL_CLOSED;
   }
   let dailyCap = DAILY_CAP_HARD_USD_MICROS;
-  if ("global_daily_cap_micro_usd" in raw) {
-    const cap = raw.global_daily_cap_micro_usd;
+  if (capValue !== undefined) {
+    const cap = capValue;
     if (
       !Number.isInteger(cap) ||
       (cap as number) < 0 ||
@@ -132,37 +149,35 @@ function parseRuntimeConfigInner(value: unknown): RuntimeConfig {
   // and union them, so /v1/config never reports a route enabled that
   // routes.ts has disabled, or vice versa.
   let disabledRoutes: string[] = [];
-  const routeFields = ["disabled_routes", "model_routes_disabled"].filter(
-    (key) => key in raw,
+  const routeFields = [disabledValue, legacyRoutesValue].filter(
+    (v) => v !== undefined,
   );
   if (routeFields.length > 0) {
     const union = new Set<string>();
-    for (const key of routeFields) {
-      const routes = raw[key];
-      if (
-        !Array.isArray(routes) ||
-        routes.length > 128 ||
-        routes.some(
-          (r) =>
-            typeof r !== "string" ||
-            r.trim().length === 0 ||
-            r.trim().length > 128 ||
-            [...r.trim()].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127),
-        )
-      ) {
-        return FAIL_CLOSED;
+    for (const routes of routeFields) {
+      if (!Array.isArray(routes) || routes.length > 128) return FAIL_CLOSED;
+      for (const entry of routes) {
+        if (typeof entry !== "string") return FAIL_CLOSED;
+        const route = entry.trim();
+        if (
+          route.length === 0 ||
+          route.length > 128 ||
+          [...route].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127)
+        ) {
+          return FAIL_CLOSED;
+        }
+        union.add(route);
       }
-      for (const route of routes as string[]) union.add(route.trim());
     }
     disabledRoutes = [...union];
   }
   return Object.freeze({
     valid: true,
     seeded: true,
-    paused: raw.paused,
-    signupsEnabled: raw.signups_enabled === true,
-    poolEnabled: raw.pool_enabled === true,
-    adsEnabled: raw.ads_enabled === true,
+    paused,
+    signupsEnabled: signups === true,
+    poolEnabled: poolFlag === true,
+    adsEnabled: adsFlag === true,
     disabledRoutes: Object.freeze(disabledRoutes) as unknown as string[],
     dailyCapUsdMicros: dailyCap,
   });
@@ -193,22 +208,26 @@ export function waitlistView(config: RuntimeConfig): {
   collects: never[];
   join_route: null;
 } {
-  if (!config || typeof config !== "object") {
-    return {
-      state: "paused",
-      signups_available: false,
-      collects: [],
-      join_route: null,
-    };
+  const pausedView = {
+    state: "paused" as const,
+    signups_available: false,
+    collects: [] as never[],
+    join_route: null,
+  };
+  if (!config || typeof config !== "object") return pausedView;
+  let valid: unknown, signupsEnabled: unknown, paused: unknown;
+  try {
+    valid = config.valid;
+    signupsEnabled = config.signupsEnabled;
+    paused = config.paused;
+  } catch {
+    return pausedView;
   }
-  const signupsAvailable =
-    config.valid && config.signupsEnabled && !config.paused;
+  // Strict booleans only: truthy junk never opens signups.
+  if (valid !== true || paused !== false) return pausedView;
+  const signupsAvailable = signupsEnabled === true;
   return {
-    state: config.paused || !config.valid
-      ? "paused"
-      : signupsAvailable
-        ? "open"
-        : "waitlist",
+    state: signupsAvailable ? "open" : "waitlist",
     signups_available: signupsAvailable,
     collects: [],
     join_route: null,

@@ -22,6 +22,7 @@
 // results are validated before any settle/echo (a NaN cost must
 // never settle NaN), promo ids / pins / mock inputs are bounded
 // junk-safe. No real provider, promo still empty-allowlist off.
+// PASS 260: result fields read once, throwing getters are null.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -71,23 +72,35 @@ export function validateProviderResult(
     return null;
   }
   const r = value as Record<string, unknown>;
-  const ints = ["costUsdMicros", "cachedTokens", "inputTokens", "outputTokens"];
-  for (const k of ints) {
-    if (!Number.isSafeInteger(r[k]) || (r[k] as number) < 0) return null;
+  let text: unknown, model: unknown, provider: unknown;
+  let cost: unknown, cached: unknown, input: unknown, output: unknown;
+  try {
+    text = r.text;
+    model = r.model;
+    provider = r.provider;
+    cost = r.costUsdMicros;
+    cached = r.cachedTokens;
+    input = r.inputTokens;
+    output = r.outputTokens;
+  } catch {
+    return null;
   }
-  if ((r.cachedTokens as number) > (r.inputTokens as number)) return null;
-  if (typeof r.text !== "string" || r.text.length > 1_000_000) return null;
-  if (!isSaneProviderId(r.model) || !isSaneProviderId(r.provider, 128)) {
+  for (const n of [cost, cached, input, output]) {
+    if (!Number.isSafeInteger(n) || (n as number) < 0) return null;
+  }
+  if ((cached as number) > (input as number)) return null;
+  if (typeof text !== "string" || text.length > 1_000_000) return null;
+  if (!isSaneProviderId(model) || !isSaneProviderId(provider, 128)) {
     return null;
   }
   return {
-    text: r.text,
-    model: r.model,
-    provider: r.provider,
-    costUsdMicros: r.costUsdMicros as number,
-    cachedTokens: r.cachedTokens as number,
-    inputTokens: r.inputTokens as number,
-    outputTokens: r.outputTokens as number,
+    text,
+    model,
+    provider,
+    costUsdMicros: cost as number,
+    cachedTokens: cached as number,
+    inputTokens: input as number,
+    outputTokens: output as number,
   };
 }
 
@@ -165,12 +178,17 @@ export function parsePromoConfig(raw: string | undefined): PromoConfig {
 }
 
 export function isPromoModel(config: PromoConfig, model: string): boolean {
-  return (
-    !!config &&
-    Array.isArray(config.models) &&
-    isSaneProviderId(model) &&
-    config.models.includes(model)
-  );
+  try {
+    return (
+      !!config &&
+      Array.isArray(config.models) &&
+      config.models.length <= 64 &&
+      isSaneProviderId(model) &&
+      config.models.includes(model)
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
