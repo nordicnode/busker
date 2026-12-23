@@ -1,0 +1,7 @@
+# Copy to .dev.vars for local dev. Never commit real values.
+# GITHUB_OAUTH_CLIENT_SECRET=
+# SESSION_JWT_SECRET=
+# DEVICE_HMAC_SECRET=
+# DEEPSEEK_API_KEY=
+# FIREWORKS_API_KEY=
+# ALERT_WEBHOOK_URL=

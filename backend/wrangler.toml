@@ -1,0 +1,112 @@
+# Busker backend Worker. B-004 skeleton.
+# Binding IDs are REPLACE_ME_* placeholders: no Cloudflare resources exist
+# yet. Creating them (and any spend) needs Mikey. Secrets are set with
+# `wrangler secret put <NAME>`; names are documented in ../README.md.
+name = "busker-backend"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+# Kill-switch config stub (plan 9.5). Enforcement is not built yet.
+GLOBAL_DAILY_SPEND_LIMIT_USD = "15"
+SIGNUPS_ENABLED = "false"
+MODEL_ROUTES_DISABLED = ""
+MIN_CLI_VERSION = "0.0.0"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "busker"
+database_id = "REPLACE_ME_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[[kv_namespaces]]
+binding = "CONFIG"
+id = "REPLACE_ME_KV_NAMESPACE_ID"
+
+[durable_objects]
+bindings = [
+  { name = "USER_BUDGET", class_name = "UserBudget" },
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UserBudget"]
+
+[[queues.producers]]
+binding = "ANALYTICS_QUEUE"
+queue = "busker-analytics"
+
+[[queues.consumers]]
+queue = "busker-analytics"
+max_batch_size = 100
+max_batch_timeout = 30
+
+# --- dev environment -------------------------------------------------------
+[env.dev]
+name = "busker-backend-dev"
+
+[env.dev.vars]
+GLOBAL_DAILY_SPEND_LIMIT_USD = "15"
+SIGNUPS_ENABLED = "false"
+MODEL_ROUTES_DISABLED = ""
+MIN_CLI_VERSION = "0.0.0"
+
+[[env.dev.d1_databases]]
+binding = "DB"
+database_name = "busker-dev"
+database_id = "REPLACE_ME_D1_DATABASE_ID_DEV"
+migrations_dir = "migrations"
+
+[[env.dev.kv_namespaces]]
+binding = "CONFIG"
+id = "REPLACE_ME_KV_NAMESPACE_ID_DEV"
+
+[env.dev.durable_objects]
+bindings = [
+  { name = "USER_BUDGET", class_name = "UserBudget" },
+]
+
+[[env.dev.queues.producers]]
+binding = "ANALYTICS_QUEUE"
+queue = "busker-analytics-dev"
+
+[[env.dev.queues.consumers]]
+queue = "busker-analytics-dev"
+max_batch_size = 100
+max_batch_timeout = 30
+
+# --- prod environment ------------------------------------------------------
+[env.prod]
+name = "busker-backend"
+workers_dev = false
+
+[env.prod.vars]
+GLOBAL_DAILY_SPEND_LIMIT_USD = "15"
+SIGNUPS_ENABLED = "false"
+MODEL_ROUTES_DISABLED = ""
+MIN_CLI_VERSION = "0.0.0"
+
+[[env.prod.d1_databases]]
+binding = "DB"
+database_name = "busker"
+database_id = "REPLACE_ME_D1_DATABASE_ID_PROD"
+migrations_dir = "migrations"
+
+[[env.prod.kv_namespaces]]
+binding = "CONFIG"
+id = "REPLACE_ME_KV_NAMESPACE_ID_PROD"
+
+[env.prod.durable_objects]
+bindings = [
+  { name = "USER_BUDGET", class_name = "UserBudget" },
+]
+
+[[env.prod.queues.producers]]
+binding = "ANALYTICS_QUEUE"
+queue = "busker-analytics"
+
+[[env.prod.queues.consumers]]
+queue = "busker-analytics"
+max_batch_size = 100
+max_batch_timeout = 30

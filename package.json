@@ -1,0 +1,13 @@
+{
+  "name": "busker",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Busker: free, ad-funded AI coding CLI (Phase 0 skeleton)",
+  "workspaces": ["backend"],
+  "scripts": {
+    "lint": "npm run lint --workspace backend",
+    "typecheck": "npm run typecheck --workspace backend",
+    "test": "npm run test --workspace backend"
+  },
+  "engines": { "node": ">=22" }
+}
