@@ -1,0 +1,207 @@
+{
+    "$id": "busker/house-ad/v1",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+        "body": {
+            "maxLength": 140,
+            "type": [
+                "string",
+                "null"
+            ]
+        },
+        "delivery": {
+            "additionalProperties": false,
+            "properties": {
+                "ci_silent": {
+                    "const": true
+                },
+                "frequency_cap_per_day": {
+                    "maximum": 10,
+                    "minimum": 1,
+                    "type": "integer"
+                },
+                "label": {
+                    "enum": [
+                        "House",
+                        "Sponsored"
+                    ]
+                },
+                "non_tty_silent": {
+                    "const": true
+                },
+                "opt_in_required": {
+                    "const": true
+                }
+            },
+            "required": [
+                "label",
+                "opt_in_required",
+                "frequency_cap_per_day",
+                "ci_silent",
+                "non_tty_silent"
+            ],
+            "type": "object"
+        },
+        "enabled": {
+            "type": "boolean"
+        },
+        "headline": {
+            "maxLength": 60,
+            "minLength": 1,
+            "type": "string"
+        },
+        "id": {
+            "pattern": "^[a-z0-9][a-z0-9-]{2,63}$",
+            "type": "string"
+        },
+        "kind": {
+            "const": "house"
+        },
+        "placement": {
+            "enum": [
+                "status_line",
+                "wait_card"
+            ]
+        },
+        "pricing": {
+            "additionalProperties": false,
+            "properties": {
+                "amount_cents": {
+                    "const": null
+                },
+                "currency": {
+                    "const": "USD"
+                },
+                "model": {
+                    "const": "flat"
+                },
+                "price_status": {
+                    "const": "TBD"
+                }
+            },
+            "required": [
+                "model",
+                "price_status",
+                "amount_cents",
+                "currency"
+            ],
+            "type": "object"
+        },
+        "separation": {
+            "additionalProperties": false,
+            "properties": {
+                "copy_in_ai_answers": {
+                    "const": false
+                },
+                "copy_in_code": {
+                    "const": false
+                },
+                "copy_in_diff": {
+                    "const": false
+                },
+                "copy_in_output": {
+                    "const": false
+                }
+            },
+            "required": [
+                "copy_in_code",
+                "copy_in_output",
+                "copy_in_diff",
+                "copy_in_ai_answers"
+            ],
+            "type": "object"
+        },
+        "targeting": {
+            "additionalProperties": false,
+            "properties": {
+                "categories": {
+                    "items": {
+                        "enum": [
+                            "godot",
+                            "game-dev",
+                            "dev-tools",
+                            "cli",
+                            "open-source"
+                        ]
+                    },
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                },
+                "mode": {
+                    "const": "contextual"
+                }
+            },
+            "required": [
+                "mode",
+                "categories"
+            ],
+            "type": "object"
+        },
+        "url": {
+            "pattern": "^https://",
+            "type": [
+                "string",
+                "null"
+            ]
+        },
+        "zero_loss": {
+            "additionalProperties": false,
+            "properties": {
+                "clawback_reserve_cents": {
+                    "minimum": 0,
+                    "type": "integer"
+                },
+                "credits_received_cents": {
+                    "minimum": 0,
+                    "type": "integer"
+                },
+                "monthly_out_of_pocket_cap_cents": {
+                    "maximum": 1000,
+                    "minimum": 0,
+                    "type": "integer"
+                },
+                "paid_ads_enabled": {
+                    "const": false
+                },
+                "paid_pool_cents": {
+                    "minimum": 0,
+                    "type": "integer"
+                },
+                "revenue_received_cents": {
+                    "minimum": 0,
+                    "type": "integer"
+                },
+                "undelivered_liability_cents": {
+                    "minimum": 0,
+                    "type": "integer"
+                }
+            },
+            "required": [
+                "paid_ads_enabled",
+                "revenue_received_cents",
+                "credits_received_cents",
+                "clawback_reserve_cents",
+                "undelivered_liability_cents",
+                "paid_pool_cents",
+                "monthly_out_of_pocket_cap_cents"
+            ],
+            "type": "object"
+        }
+    },
+    "required": [
+        "id",
+        "kind",
+        "enabled",
+        "headline",
+        "placement",
+        "pricing",
+        "targeting",
+        "delivery",
+        "zero_loss",
+        "separation"
+    ],
+    "title": "Busker house ad (sponsor paid ads disabled, flat price TBD)",
+    "type": "object"
+}

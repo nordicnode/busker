@@ -20,6 +20,10 @@ jobs:
         run: node cli/scripts/asset-gate.mjs --check
       - name: Removed proprietary/telemetry components stay removed
         run: node cli/scripts/check-removed-proprietary.mjs --check
+      - name: Third-party notices freshness (inventory, not clearance)
+        run: node cli/scripts/generate-notices.mjs --check
+      - name: Telemetry SDK absence (own code)
+        run: node cli/scripts/check-no-sentry.mjs
       - name: D1 migration SQL syntax (sqlite3)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq sqlite3
