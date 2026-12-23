@@ -8,6 +8,7 @@ import {
 } from "./budget/pool-budget.ts";
 import {
   authorizeGuestPoolRequest,
+  GUEST_DAILY_MAX,
   type GuestQuotaPort,
 } from "./guest-quota.ts";
 import {
@@ -17,6 +18,7 @@ import {
 } from "./alerts.ts";
 import type { SessionTracker } from "./session.ts";
 import {
+  hasUnsafeControls,
   isPromoModel,
   isSaneProviderId,
   SessionRoutePins,
@@ -78,6 +80,13 @@ import {
 //   request's hold), a paid provider cost above the reservation
 //   is refused and settled $0 instead of clamped into validity,
 //   and a promo badge must carry the log/train + opt-in warning.
+// - PASS 281 selective hardening (Space PASS 281 tar 85917fc9 vs
+//   a3fc477, repo-native): future-dated session claims (iat
+//   beyond clock skew) never admit spend; a paid max-cost above
+//   today's whole pool is refused before any reserve/guest-quota
+//   burn; promo cache stats record only after the $0 cost check;
+//   guest remaining above the daily max is junk, never echoed;
+//   echoed badge/reserve text rejects C1/bidi controls too.
 // - PASS 284 selective hardening (Space PASS 284 tar 855bd30a vs
 //   34ff94d, repo-native): a declared completions body over
 //   8 MiB is refused 413 before JSON parsing.
@@ -348,10 +357,12 @@ function validClaims(value: unknown): SessionClaims | null {
         !Number.isSafeInteger(iat) || !Number.isSafeInteger(exp) ||
         (iat as number) < 0 || (exp as number) <= (iat as number) ||
         (exp as number) <= now ||
+        // Not yet issued (beyond 60s clock skew) is not a live
+        // session, however sane its expiry looks.
+        (iat as number) > now + 60 ||
         // Session JWTs live 15 minutes (auth SESSION_TTL_SECONDS);
         // a long-lived "session" claim is not one the auth dep
-        // issued, however it arrived here. (Future-iat is the
-        // auth dep's own bound; its clock may be injected.)
+        // issued, however it arrived here.
         (exp as number) - (iat as number) > 15 * 60 + 60
       ) {
         return null;
@@ -513,9 +524,7 @@ function validReserveDecision(
         typeof messageValue === "string" &&
         messageValue.length >= 1 &&
         messageValue.length <= 512 &&
-        ![...messageValue].some(
-          (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
-        )
+        !hasUnsafeControls(messageValue)
           ? messageValue
           : POOL_FALLBACK_MESSAGE;
       return { allowed: false, reason, message };
@@ -710,9 +719,7 @@ export async function handleCompletions(
       promoModels.length === 0 ||
       promoBadge.length === 0 ||
       promoBadge.length > 512 ||
-      [...promoBadge].some(
-        (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
-      ) ||
+      hasUnsafeControls(promoBadge) ||
       !/log\/train/i.test(promoBadge) ||
       !/opt-in/i.test(promoBadge) ||
       !promoComplete
@@ -764,12 +771,12 @@ export async function handleCompletions(
     if (!result || result.model !== model) {
       return json({ error: "provider_error", fallback: ["byok"] }, 502);
     }
-    await recordCacheTurn(result.inputTokens, result.cachedTokens);
     if (result.costUsdMicros !== 0) {
       // A promo route that reports cost is a bug/config error: refuse
       // rather than spend outside the pool.
       return json({ error: "promo_cost_nonzero", fallback: ["byok"] }, 502);
     }
+    await recordCacheTurn(result.inputTokens, result.cachedTokens);
     return json({
       status: "ok",
       mode: "promo",
@@ -877,6 +884,20 @@ export async function handleCompletions(
         fallback: ["promo", "byok"],
       },
       503,
+    );
+  }
+  if (parsed.maxCostUsdMicros > pool.poolUsdMicros) {
+    // A hold larger than today's whole pool can never be
+    // admitted: refuse before burning a reserve or guest quota.
+    return json(
+      {
+        error: pool.poolUsdMicros <= 0
+          ? "paid_pool_empty" : "paid_pool_exhausted",
+        message: POOL_FALLBACK_MESSAGE,
+        daily_paid_pool_usd_micros: pool.poolUsdMicros,
+        fallback: ["promo", "byok"],
+      },
+      402,
     );
   }
   // Unacked critical alert blocks paid Free/Guest (never BYOK/Plus/
@@ -1082,7 +1103,8 @@ export async function handleCompletions(
     }
     guestRemaining =
       Number.isSafeInteger(authzRemaining) &&
-      (authzRemaining as number) >= 0
+      (authzRemaining as number) >= 0 &&
+      (authzRemaining as number) <= GUEST_DAILY_MAX
         ? (authzRemaining as number)
         : null;
   } else {
