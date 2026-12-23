@@ -22,7 +22,9 @@ import { handleCompletions, handleUsage, type RouteDeps } from "../src/routes.ts
 // Mock GitHub only: no real signup, keys, or network. The secret below
 // is a test fixture, not a credential.
 const SECRET = "test-fixture-secret-not-a-credential";
-const NOW = Math.floor(Date.parse("2026-12-24T00:00:00Z") / 1000);
+// Real now: routes refuse future-dated claims (PASS 281), so a
+// fixed future fixture clock no longer admits spend.
+const NOW = Math.floor(Date.now() / 1000);
 const OLD_ACCOUNT = "2020-01-01T00:00:00Z";
 
 interface Json {
