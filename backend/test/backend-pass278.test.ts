@@ -67,7 +67,12 @@ test("reserve decision naming another id never reaches provider", async () => {
   assert.equal(calls.provider, 0);
 });
 
-test("paid cost above reservation refused, settled $0, not clamped", async () => {
+// POLICY CHANGE (zero-loss settle): the completion is still refused,
+// never clamped into a paid-for answer (PASS278), but the provider
+// demonstrably spent at least the reservation, so the pool is
+// charged the FULL reservation (cost_source=provider_over_cap), not
+// $0. Spend still never exceeds the reservation (ADR-0008).
+test("paid cost above reservation refused, settles full reservation, not clamped", async () => {
   const { deps, calls } = makeDeps({
     provider: {
       complete: async () => ({
@@ -79,7 +84,11 @@ test("paid cost above reservation refused, settled $0, not clamped", async () =>
   });
   const res = await handleCompletions(req(), deps);
   assert.equal(res.status, 502);
-  assert.deepEqual(calls.settle, [["res1", 0]]);
+  assert.deepEqual(calls.settle, [["res1", 10_000]]);
+  const body = await res.json() as Record<string, unknown>;
+  assert.equal(body.cost_source, "provider_over_cap");
+  assert.equal(body.cost_usd_micros, 10_000);
+  assert.equal("completion" in body, false);
 });
 
 test("promo badge without log/train + opt-in warning is not configured", async () => {
