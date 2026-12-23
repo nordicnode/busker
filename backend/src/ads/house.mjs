@@ -65,18 +65,33 @@ export function normalizeCreative(c = {}) {
   };
 }
 
+// Accessibility (Space134 selective): invisible format characters that
+// reorder/hide text (bidi overrides/isolates/marks, zero-width space,
+// word joiner, BOM, soft hyphen, C1 controls incl. CSI) are controls.
+// Legitimate ZWJ/ZWNJ, RTL and combining text remains allowed.
+const FORMAT_CONTROLS = new Set([
+  0x00ad, 0x061c, 0x200b, 0x200e, 0x200f, 0x2060, 0xfeff,
+]);
 const hasControls = (text) =>
-  [...String(text)].some((ch) => ch.codePointAt(0) < 32 || ch.codePointAt(0) === 127);
+  [...String(text)].some((ch) => {
+    const cp = ch.codePointAt(0);
+    return cp < 32 || (cp >= 127 && cp <= 159) ||
+      FORMAT_CONTROLS.has(cp) ||
+      (cp >= 0x202a && cp <= 0x202e) ||
+      (cp >= 0x2066 && cp <= 0x2069);
+  });
 const codePointLength = (text) => [...String(text)].length;
 
 export function validateCreative(input) {
   const c = normalizeCreative(input);
   const errors = [];
   if (typeof c.id !== "string" || !c.id || hasControls(c.id)) errors.push("id_missing_or_control");
-  if (typeof c.advertiser !== "string" || !c.advertiser || hasControls(c.advertiser)) errors.push("advertiser_missing_or_control");
+  if (typeof c.advertiser !== "string" || !c.advertiser.trim() || hasControls(c.advertiser)) errors.push("advertiser_missing_or_control");
   if (!(codePointLength(c.headline) >= 1 && codePointLength(c.headline) <= MAX_HEADLINE))
     errors.push("headline_length");
   if (hasControls(c.headline)) errors.push("headline_control_chars");
+  if (typeof c.headline === "string" && !c.headline.trim())
+    errors.push("headline_blank");
   if (typeof c.headline !== "string" ||
       MIMICRY_PREFIXES.some((p) => c.headline.trim().toLowerCase().startsWith(p)))
     errors.push("headline_mimicry");

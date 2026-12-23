@@ -142,8 +142,32 @@ export function houseAdEligibility({
   return { eligible: true, reason: null };
 }
 
+// Accessibility (Space134 selective): NO_COLOR presence (any value)
+// or CLICOLOR=0 forces the plain row; FORCE_COLOR cannot override.
+// Meaning is textual ([Ad] label first), never colour-only.
+export function noColorRequested(env) {
+  if (!env || typeof env !== "object") return false;
+  try {
+    if ("NO_COLOR" in env) return true;
+    return String(env.CLICOLOR) === "0";
+  } catch {
+    return true; // throwing getter fails safe to plain
+  }
+}
+
+const FORMAT_CONTROLS = new Set([
+  0x00ad, 0x061c, 0x200b, 0x200e, 0x200f, 0x2060, 0xfeff,
+]);
+const hasFormatControls = (v) =>
+  [...v].some((ch) => {
+    const cp = ch.codePointAt(0);
+    return (cp >= 127 && cp <= 159) || FORMAT_CONTROLS.has(cp) ||
+      (cp >= 0x202a && cp <= 0x202e) ||
+      (cp >= 0x2066 && cp <= 0x2069);
+  });
+
 const cleanText = (v, max) =>
-  typeof v === "string"
+  typeof v === "string" && !hasFormatControls(v)
     ? v.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max)
     : "";
 
@@ -167,11 +191,11 @@ export function renderableHouseAd(ad) {
 
 // Labelled Sponsored line with an OSC8 hyperlink (plain fallback
 // shows the domain). This is CLI chrome, never model output.
-export function renderHouseAd(ad, { link = true } = {}) {
+export function renderHouseAd(ad, { link = true, env } = {}) {
   const c = renderableHouseAd(ad);
   if (!c) return null;
   const prefix = `[Ad] ${HOUSE_AD_LABEL} — ${c.advertiser}: `;
-  if (!link) return `${prefix}${c.headline} (${c.displayDomain})`;
+  if (!link || noColorRequested(env)) return `${prefix}${c.headline} (${c.displayDomain})`;
   return `${prefix}\x1b]8;;${c.destinationUrl}\x1b\\${c.headline}\x1b]8;;\x1b\\ (${c.displayDomain})`;
 }
 
@@ -204,5 +228,5 @@ export async function fetchHouseAdLine({
   });
   const { body, error } = await getJson(`/v1/ads/next?${q}`, { env, fetchFn, readFile });
   if (error || !body?.ad) return null;
-  return renderHouseAd(body.ad, { link });
+  return renderHouseAd(body.ad, { link, env });
 }
