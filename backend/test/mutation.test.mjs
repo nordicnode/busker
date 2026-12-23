@@ -14,7 +14,6 @@
 // appearing from non-settled sources. Placeholder-only throughout:
 // nothing here serves a real ad, moves money, or touches a network.
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
 import { describe, test } from "node:test";
 
 import {
