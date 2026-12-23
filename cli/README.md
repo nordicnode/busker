@@ -42,6 +42,14 @@ licence, so it must not ship in the Busker artefact; and the
 upstream's hosted inference, which Busker does not offer or ship.
 Re-sync must re-apply both removals.
 
+Also removed after import (2026-12-23): the whole
+`packages/plugins/figma/` plugin. With its skills gone, the plugin's
+`index.ts` still loaded `./skills/` at runtime via
+`skills-source.json` if enabled, so it was dead weight and
+Figma-terms adjacent; Busker does not offer Figma integration. The
+row was also dropped from `packages/plugins/README.md`. Re-sync must
+re-apply this removal too.
+
 Rebrand is overlay-only (`cli/src/busker/fork.mjs`): binary name
 `busker`, fork commands (`run`, `mini`, `models`, `auth`, ...) delegate
 via `cli/src/busker/fork-entry.mjs` (preloads the Solid JSX runtime,
