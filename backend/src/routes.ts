@@ -87,6 +87,9 @@ import {
 //   burn; promo cache stats record only after the $0 cost check;
 //   guest remaining above the daily max is junk, never echoed;
 //   echoed badge/reserve text rejects C1/bidi controls too.
+// - PASS 284 selective hardening (Space PASS 284 tar 855bd30a vs
+//   34ff94d, repo-native): a declared completions body over
+//   8 MiB is refused 413 before JSON parsing.
 
 export interface BudgetPort {
   reserve(input: {
@@ -553,6 +556,18 @@ export async function handleCompletions(
   const auth = await authenticateSafe(request, deps);
   if (auth instanceof Response) return auth;
   const claims: SessionClaims | null = auth;
+  // Declared body over the cap is refused before parsing: the
+  // schema admits at most 1M chars of content, so 8 MiB of JSON
+  // is already garbled/abusive, never a bigger prompt to admit.
+  try {
+    const declared = request.headers.get("content-length");
+    if (declared !== null && /^\d+$/.test(declared.trim()) &&
+        Number(declared) > 8 * 1024 * 1024) {
+      return json({ error: "request_too_large" }, 413);
+    }
+  } catch {
+    return json({ error: "invalid_request" }, 400);
+  }
   let body: unknown;
   try {
     body = await request.json();
