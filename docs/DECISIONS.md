@@ -51,3 +51,35 @@ he would rather leave that in HAL's hands. Supersedes plan.md's
 push `main` directly; HAL reviews, checks CI is green, merges, and
 reports what landed. Spending, signups, deletions, new computer
 access, and outreach still need Mikey separately.
+
+## ADR-0007: Zero-loss funding model (2026-12-23)
+
+Mikey: Busker must never lose money. The plan's $300-500 beta
+inference budget and $15/day global spend limit are cancelled.
+Out-of-pocket cap is $10/month total (Workers Paid $5 + domain);
+nothing may be provisioned that can exceed it without Mikey's
+written approval, and no auto-recharge/auto-scaling/pay-as-you-go
+service may be enabled.
+
+Launch is zero-cost: BYOK direct from CLI to the user's provider
+(uncapped by us), $0 promo models only (visible logging/training
+badge + opt-in), house ads only. Paid Free/Guest inference is funded
+solely by a revenue-pegged daily pool:
+`daily_paid_pool = yesterday's confirmed revenue + unspent credits
+allotted today + rollover (<= 7 days) - fixed infra/day`, never
+negative, no debt carry-forward, split across active Free users.
+Sponsor-first: the pool stays $0 until a direct sponsor or ad network
+has actually paid. Fail closed: missing/unreadable revenue, credits,
+or pool record means $0 that day; empty pool falls back to promo
+models or BYOK with a clear message, never a bare hard stop.
+
+Implementation: `backend/src/pool.ts` (computation + KV read, key
+`daily-paid-pool`, written nightly from `revenue_ledger`/`credits`,
+migration 0002), reserve-based enforcement in
+`backend/src/budget/pool-budget.ts` + `GlobalBudget` Durable Object
+(concurrency overshoot bounded by one request's max cost), runtime KV
+kill-switch kept for the emergency pause. Radical transparency:
+`/usage` and a public Open Books page (docs/TRANSPARENCY.md). LLC
+formation is deferred until revenue covers it. Provider-side prepaid
+balances/spend limits at the current pool, never auto-recharge
+(infra/README.md).

@@ -19,4 +19,4 @@ jobs:
       - name: D1 migration SQL syntax (sqlite3)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq sqlite3
-          sqlite3 :memory: < backend/migrations/0001_init.sql
+          cat backend/migrations/*.sql | sqlite3 :memory:

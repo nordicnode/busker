@@ -11,8 +11,10 @@ workers_dev = true
 # Bootstrap defaults ONLY (plan 9.5). The live kill-switch is the KV key
 # "kill-switch" in CONFIG, read per request, flippable with no redeploy:
 #   wrangler kv key put --binding CONFIG kill-switch '{"paused":true}' --env prod
-# Vars apply only until that key is seeded. Enforcement is not built yet.
-GLOBAL_DAILY_SPEND_LIMIT_USD = "15"
+# Vars apply only until that key is seeded. There is deliberately no
+# spend-limit var: paid Free/Guest inference is bounded by the
+# revenue-pegged daily paid pool in KV key "daily-paid-pool", written
+# nightly from the revenue ledger, default/fallback $0 (ADR-0007).
 SIGNUPS_ENABLED = "false"
 MODEL_ROUTES_DISABLED = ""
 MIN_CLI_VERSION = "0.0.0"
@@ -30,11 +32,16 @@ id = "REPLACE_ME_KV_NAMESPACE_ID"
 [durable_objects]
 bindings = [
   { name = "USER_BUDGET", class_name = "UserBudget" },
+  { name = "GLOBAL_BUDGET", class_name = "GlobalBudget" },
 ]
 
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["UserBudget"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["GlobalBudget"]
 
 [[queues.producers]]
 binding = "ANALYTICS_QUEUE"
@@ -50,7 +57,6 @@ max_batch_timeout = 30
 name = "busker-backend-dev"
 
 [env.dev.vars]
-GLOBAL_DAILY_SPEND_LIMIT_USD = "15"
 SIGNUPS_ENABLED = "false"
 MODEL_ROUTES_DISABLED = ""
 MIN_CLI_VERSION = "0.0.0"
@@ -68,6 +74,7 @@ id = "REPLACE_ME_KV_NAMESPACE_ID_DEV"
 [env.dev.durable_objects]
 bindings = [
   { name = "USER_BUDGET", class_name = "UserBudget" },
+  { name = "GLOBAL_BUDGET", class_name = "GlobalBudget" },
 ]
 
 [[env.dev.queues.producers]]
@@ -85,7 +92,6 @@ name = "busker-backend"
 workers_dev = false
 
 [env.prod.vars]
-GLOBAL_DAILY_SPEND_LIMIT_USD = "15"
 SIGNUPS_ENABLED = "false"
 MODEL_ROUTES_DISABLED = ""
 MIN_CLI_VERSION = "0.0.0"
@@ -103,6 +109,7 @@ id = "REPLACE_ME_KV_NAMESPACE_ID_PROD"
 [env.prod.durable_objects]
 bindings = [
   { name = "USER_BUDGET", class_name = "UserBudget" },
+  { name = "GLOBAL_BUDGET", class_name = "GlobalBudget" },
 ]
 
 [[env.prod.queues.producers]]

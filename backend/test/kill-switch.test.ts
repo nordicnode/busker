@@ -7,35 +7,56 @@ import {
   parseKillSwitchOverride,
 } from "../src/kill-switch.ts";
 
-test("defaults: $15 cap, signups off, no disabled routes", () => {
+test("defaults: not paused, signups off, no disabled routes", () => {
   const config = parseKillSwitchConfig({});
-  assert.equal(config.globalDailySpendLimitUsd, 15);
+  assert.equal(config.paused, false);
   assert.equal(config.signupsEnabled, false);
   assert.equal(config.disabledRoutes.size, 0);
 });
 
-test("unparseable spend limit fails closed to $0", () => {
-  const config = parseKillSwitchConfig({
-    GLOBAL_DAILY_SPEND_LIMIT_USD: "banana",
-  });
-  assert.equal(config.globalDailySpendLimitUsd, 0);
+test("pool = 0 blocks paid free/guest, plus and BYOK bypass the pool", () => {
+  const config = parseKillSwitchConfig({});
+  for (const tier of ["free", "guest"]) {
+    assert.deepEqual(
+      evaluateCapacity(config, {
+        tier,
+        route: "deepseek-direct",
+        poolUsdMicros: 0,
+        committedTodayUsdMicros: 0,
+      }),
+      { allowed: false, reason: "paid_pool_empty" },
+    );
+  }
+  for (const tier of ["plus", "byok"]) {
+    assert.deepEqual(
+      evaluateCapacity(config, {
+        tier,
+        route: "deepseek-direct",
+        poolUsdMicros: 0,
+        committedTodayUsdMicros: 0,
+      }),
+      { allowed: true },
+    );
+  }
 });
 
-test("free tier blocked at the global cap, plus bypasses it", () => {
+test("free tier blocked once committed spend reaches the pool", () => {
   const config = parseKillSwitchConfig({});
   assert.deepEqual(
     evaluateCapacity(config, {
       tier: "free",
       route: "deepseek-direct",
-      spentTodayUsd: 15,
+      poolUsdMicros: 100_000,
+      committedTodayUsdMicros: 100_000,
     }),
-    { allowed: false, reason: "global_daily_spend_limit" },
+    { allowed: false, reason: "paid_pool_exhausted" },
   );
   assert.deepEqual(
     evaluateCapacity(config, {
-      tier: "plus",
+      tier: "free",
       route: "deepseek-direct",
-      spentTodayUsd: 15,
+      poolUsdMicros: 100_000,
+      committedTodayUsdMicros: 99_999,
     }),
     { allowed: true },
   );
@@ -49,7 +70,8 @@ test("disabled route blocked for every tier", () => {
     evaluateCapacity(config, {
       tier: "plus",
       route: "fireworks-flex",
-      spentTodayUsd: 0,
+      poolUsdMicros: 0,
+      committedTodayUsdMicros: 0,
     }),
     { allowed: false, reason: "route_disabled" },
   );
@@ -63,11 +85,9 @@ function fakeKv(stored: unknown): KVNamespace {
 
 test("KV override wins over deploy-time vars, no redeploy needed", async () => {
   const config = await loadKillSwitchConfig({
-    CONFIG: fakeKv({ global_daily_spend_limit_usd: 0, signups_enabled: false }),
-    GLOBAL_DAILY_SPEND_LIMIT_USD: "15",
+    CONFIG: fakeKv({ signups_enabled: false }),
     SIGNUPS_ENABLED: "true",
   });
-  assert.equal(config.globalDailySpendLimitUsd, 0);
   assert.equal(config.signupsEnabled, false);
 });
 
@@ -76,7 +96,12 @@ test("paused stops every tier, including plus", async () => {
     CONFIG: fakeKv({ paused: true }),
   });
   assert.deepEqual(
-    evaluateCapacity(config, { tier: "plus", route: "any", spentTodayUsd: 0 }),
+    evaluateCapacity(config, {
+      tier: "plus",
+      route: "any",
+      poolUsdMicros: 0,
+      committedTodayUsdMicros: 0,
+    }),
     { allowed: false, reason: "kill_switch_paused" },
   );
 });
@@ -84,17 +109,16 @@ test("paused stops every tier, including plus", async () => {
 test("absent KV key falls back to bootstrap vars", async () => {
   const config = await loadKillSwitchConfig({
     CONFIG: fakeKv(null),
-    GLOBAL_DAILY_SPEND_LIMIT_USD: "15",
+    SIGNUPS_ENABLED: "true",
   });
   assert.equal(config.paused, false);
-  assert.equal(config.globalDailySpendLimitUsd, 15);
+  assert.equal(config.signupsEnabled, true);
 });
 
 test("garbled KV value fails closed, never open", async () => {
   for (const stored of ["banana", 42, ["paused"]]) {
     const config = await loadKillSwitchConfig({ CONFIG: fakeKv(stored) });
     assert.equal(config.paused, true);
-    assert.equal(config.globalDailySpendLimitUsd, 0);
     assert.equal(config.signupsEnabled, false);
   }
 });
@@ -112,11 +136,7 @@ test("KV read error fails closed", async () => {
 
 test("invalid override fields fail closed per field, missing fields fall back", () => {
   const fallback = parseKillSwitchConfig({});
-  const config = parseKillSwitchOverride(
-    { global_daily_spend_limit_usd: "lots", paused: "yes" },
-    fallback,
-  );
-  assert.equal(config.globalDailySpendLimitUsd, 0);
+  const config = parseKillSwitchOverride({ paused: "yes" }, fallback);
   assert.equal(config.paused, true);
   assert.equal(config.signupsEnabled, false);
 });
