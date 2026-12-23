@@ -95,6 +95,14 @@ import {
 //   turn before they can reserve/spend, and a missing budget
 //   settle port refuses before reserve/provider (unrecordable
 //   spend is never incurred).
+// - PASS 293 selective hardening (Space PASS 293 tar a030b982 vs
+//   2268295, config 459ad37e / provider 1b81f483 / completions
+//   6015d915, repo-native): the runtime daily cap binds the
+//   effective pool completions reserve against (and usage
+//   reports), not just the /v1/config display and alert ceiling;
+//   a junk cap fails closed. Session route pins are bound to
+//   the authenticated subject, so one user cannot pin another
+//   user's session id to a route or pollute its cache stats.
 
 export interface BudgetPort {
   reserve(input: {
@@ -492,6 +500,35 @@ function poolDay(pool: DailyPaidPool, deps: RouteDeps): string | null {
   return pool.day === "" || pool.day === today ? today : null;
 }
 
+/** The runtime daily cap (KV global_daily_cap_micro_usd, wired
+ * from runtime-config) binds spend, not just display: the
+ * effective pool is min(pool, cap). Absent cap = $1 hard cap
+ * (unit tests); a present junk cap (NaN/negative/fractional/
+ * above hard cap/throwing getter) is garbled config and fails
+ * closed, never ignored into a bigger pool. */
+function effectivePool(
+  deps: RouteDeps,
+  pool: DailyPaidPool,
+): DailyPaidPool | null {
+  let cap: unknown;
+  try {
+    cap = deps.dailyCapUsdMicros;
+  } catch {
+    return null;
+  }
+  if (cap === undefined) return pool;
+  if (
+    !Number.isSafeInteger(cap) ||
+    (cap as number) < 0 ||
+    (cap as number) > 1_000_000
+  ) {
+    return null;
+  }
+  return pool.poolUsdMicros <= (cap as number)
+    ? pool
+    : { ...pool, poolUsdMicros: cap as number };
+}
+
 function todaySafe(deps: RouteDeps): string | null {
   try {
     const today = deps.today;
@@ -664,10 +701,14 @@ export async function handleCompletions(
     });
   }
 
+  // Pins are bound to the authenticated subject: session_id is
+  // client-chosen, so an unbound pin lets one user pin another
+  // user's session to a route / pollute its cache stats.
+  const pinOwner = claims?.sub;
   let pinnedRoute = parsed.route;
   try {
     const pins = deps.routePins ?? new SessionRoutePins();
-    const pinned = pins.pin(parsed.sessionId, parsed.route);
+    const pinned = pins.pin(parsed.sessionId, parsed.route, pinOwner);
     if (isSaneProviderId(pinned, 128)) pinnedRoute = pinned;
   } catch {
     pinnedRoute = parsed.route;
@@ -680,6 +721,7 @@ export async function handleCompletions(
         session_id: parsed.sessionId,
         route: pinnedRoute,
         now: Date.now(),
+        ...(pinOwner !== undefined ? { owner: pinOwner } : {}),
       });
       if (pinned?.ok && isSaneProviderId(pinned.pin?.route, 128)) {
         pinnedRoute = pinned.pin.route;
@@ -699,7 +741,7 @@ export async function handleCompletions(
     if (!sessionTracker || !alertsDep) return;
     try {
       const rec = sessionTracker.recordUsage(
-        parsed.sessionId, inputTokens, cachedTokens,
+        parsed.sessionId, inputTokens, cachedTokens, pinOwner,
       );
       if (rec.ok) {
         await observeCacheAlerts({ alerts: alertsDep, stats: rec.stats });
@@ -883,8 +925,12 @@ export async function handleCompletions(
       503,
     );
   }
-  const pool = await loadPoolSafe(deps);
-  const day = pool ? poolDay(pool, deps) : null;
+  const loadedPool = await loadPoolSafe(deps);
+  const day = loadedPool ? poolDay(loadedPool, deps) : null;
+  // Daily cap binds the reserve below: an operator lowering
+  // global_daily_cap_micro_usd in KV shrinks today's spendable
+  // pool immediately, whatever the pool record says.
+  const pool = loadedPool ? effectivePool(deps, loadedPool) : null;
   if (!pool || !day) {
     return json(
       {
@@ -1248,8 +1294,11 @@ export async function handleUsage(
   const auth = await authenticateSafe(request, deps);
   if (auth instanceof Response) return auth;
   const claims: SessionClaims | null = auth;
-  const pool = await loadPoolSafe(deps);
-  const day = pool ? poolDay(pool, deps) : null;
+  const loadedPool = await loadPoolSafe(deps);
+  const day = loadedPool ? poolDay(loadedPool, deps) : null;
+  // Usage agrees with completions and /v1/config: the reported
+  // pool/share are capped at the runtime daily cap.
+  const pool = loadedPool ? effectivePool(deps, loadedPool) : null;
   if (!pool || !day) {
     return json({ error: "usage_unavailable" }, 503);
   }
