@@ -1,0 +1,116 @@
+import { addDays, type NightlyDb } from "./nightly.ts";
+import {
+  recognisedRevenueUsdMicros,
+  type DailyPaidPool,
+  type RevenueEntry,
+} from "./pool.ts";
+
+// Public transparency surface (ADR-0007, docs/TRANSPARENCY.md):
+// aggregates only — yesterday's recognised revenue by source,
+// inference spend by route, infra, net, today's pool and providers.
+// Never prompts, code, per-user data, or payment references. Any
+// unreadable ledger figure is null, never invented; the pool figure
+// itself comes from the fail-closed KV record.
+
+export interface TransparencyDeps {
+  loadPool(): Promise<DailyPaidPool>;
+  db: NightlyDb;
+  today(): string;
+}
+
+interface RevenueRow {
+  source: string;
+  amount_usd_micros: number;
+  refunded_usd_micros: number | null;
+  received_at: string;
+  period_start: string | null;
+  period_end: string | null;
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+export async function handleTransparency(
+  deps: TransparencyDeps,
+): Promise<Response> {
+  const today = deps.today();
+  const yesterday = addDays(today, -1);
+  const pool = await deps.loadPool();
+
+  let revenueBySource: Record<string, number> | null = null;
+  let recognisedTotal: number | null = null;
+  let spendByRoute: Record<string, number> | null = null;
+  let spendTotal: number | null = null;
+  try {
+    const revenue = await deps.db
+      .prepare(
+        "SELECT source, amount_usd_micros, refunded_usd_micros, received_at," +
+          " period_start, period_end FROM revenue_ledger" +
+          " WHERE substr(received_at, 1, 10) <= ?",
+      )
+      .bind(yesterday)
+      .all<RevenueRow>();
+    revenueBySource = {};
+    recognisedTotal = 0;
+    const sources = new Set(revenue.results.map((r) => r.source));
+    for (const source of sources) {
+      const entries: RevenueEntry[] = revenue.results
+        .filter((r) => r.source === source)
+        .map((r) => ({
+          amountUsdMicros: r.amount_usd_micros,
+          refundedUsdMicros: r.refunded_usd_micros ?? 0,
+          receivedDay: String(r.received_at).slice(0, 10),
+          periodStartDay: r.period_start,
+          periodEndDay: r.period_end,
+        }));
+      const recognised = recognisedRevenueUsdMicros(entries, yesterday);
+      revenueBySource[source] = recognised;
+      recognisedTotal += recognised;
+    }
+
+    const spend = await deps.db
+      .prepare(
+        "SELECT route, COALESCE(SUM(cost_usd_micros), 0) AS cost" +
+          " FROM usage_ledger WHERE substr(ts, 1, 10) = ? GROUP BY route",
+      )
+      .bind(yesterday)
+      .all<{ route: string; cost: number }>();
+    spendByRoute = {};
+    spendTotal = 0;
+    for (const row of spend.results) {
+      const cost = Math.max(0, Math.floor(row.cost) || 0);
+      spendByRoute[row.route] = cost;
+      spendTotal += cost;
+    }
+  } catch {
+    revenueBySource = null;
+    recognisedTotal = null;
+    spendByRoute = null;
+    spendTotal = null;
+  }
+
+  const infra = pool.fixedInfraUsdMicros;
+  const net =
+    recognisedTotal === null || spendTotal === null || infra === null
+      ? null
+      : recognisedTotal - spendTotal - infra;
+
+  return json({
+    day: today,
+    yesterday,
+    daily_paid_pool_usd_micros: pool.poolUsdMicros,
+    yesterday_revenue_usd_micros: recognisedTotal,
+    revenue_by_source_usd_micros: revenueBySource,
+    credits_allotted_usd_micros: pool.creditsAllottedUsdMicros,
+    inference_spend_usd_micros: spendTotal,
+    spend_by_route_usd_micros: spendByRoute,
+    fixed_infra_usd_micros: infra,
+    net_usd_micros: net,
+    paid_providers: pool.providers,
+    out_of_pocket_cap_usd_micros_per_month: 10_000_000,
+  });
+}

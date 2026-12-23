@@ -8,11 +8,16 @@ import {
   type RouteDeps,
 } from "./routes.ts";
 import { createAdsNextHandler } from "./ads/next.mjs";
+import { consumeAnalyticsBatch } from "./analytics.ts";
+import { runNightlyPool } from "./nightly.ts";
+import { handleTransparency } from "./transparency.ts";
 
 export { UserBudget } from "./budget/user-budget.ts";
 export { GlobalBudget } from "./budget/global-budget.ts";
 
 // Backend Worker. Wired: /health, /v1/config, /v1/usage,
+// /v1/transparency (public aggregates), nightly pool cron,
+// validated analytics queue consumer,
 // /v1/ads/next (house-only, disabled, placeholder serves nothing),
 // and POST /v1/agent/completions
 // enforcing the runtime kill-switch + daily paid pool reserve/settle
@@ -71,6 +76,13 @@ export default {
     if (request.method === "GET" && url.pathname === "/v1/usage") {
       return handleUsage(request, routeDeps(env));
     }
+    if (request.method === "GET" && url.pathname === "/v1/transparency") {
+      return handleTransparency({
+        loadPool: () => loadDailyPaidPool(env),
+        db: env.DB,
+        today: () => new Date().toISOString().slice(0, 10),
+      });
+    }
     if (url.pathname === "/v1/ads/next") {
       // House-only ads (plan 8, B-021): disabled until HAL flips the
       // flag on approved destinations/approver; placeholder creatives
@@ -95,9 +107,19 @@ export default {
     return json({ error: "not_implemented", stub: true }, 501);
   },
 
-  // Stub queue consumer: acknowledges without processing. Analytics
-  // ingestion (plan 7.4) is not implemented.
-  async queue(batch: MessageBatch): Promise<void> {
-    for (const message of batch.messages) message.ack();
+  // Nightly pool job (cron in wrangler.toml): recognised revenue,
+  // 20% holdback, one-shot credits, capped rollover, fail-closed $0.
+  async scheduled(
+    _controller: ScheduledController,
+    env: Env,
+  ): Promise<void> {
+    await runNightlyPool(env);
+  },
+
+  // Validated analytics ingestion: aggregate counters only.
+  // Malformed/prompt-bearing messages are ack-dropped; database
+  // failures retry (src/analytics.ts).
+  async queue(batch: MessageBatch, env: Env): Promise<void> {
+    await consumeAnalyticsBatch(batch.messages, env.DB);
   },
 } satisfies ExportedHandler<Env>;
