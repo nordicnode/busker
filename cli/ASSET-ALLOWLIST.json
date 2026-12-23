@@ -1,0 +1,1918 @@
+{
+  "source": "cli/upstream",
+  "policy": "shipped-cleared only: non-flagged category (image) with a licence file in its own package; fonts/audio/pdf/video are flagged uncleared and excluded. Census, not legal clearance: provenance is unknown for every asset, ship stays NO-GO until legal review.",
+  "counts": {
+    "total": 1345,
+    "shipped": 1237,
+    "excluded": 108,
+    "flagged": 106,
+    "unclearedInShipped": 0
+  },
+  "notices": [
+    "LICENSE",
+    "packages/ui/LICENSE"
+  ],
+  "shipped": [
+    ".github/assets/logo-ornate-dark.svg",
+    ".github/assets/logo-ornate-light.svg",
+    "packages/ui/src/assets/favicon/apple-touch-icon-v3.png",
+    "packages/ui/src/assets/favicon/apple-touch-icon.png",
+    "packages/ui/src/assets/favicon/favicon-96x96-v3.png",
+    "packages/ui/src/assets/favicon/favicon-96x96.png",
+    "packages/ui/src/assets/favicon/favicon-v3.ico",
+    "packages/ui/src/assets/favicon/favicon-v3.svg",
+    "packages/ui/src/assets/favicon/favicon.ico",
+    "packages/ui/src/assets/favicon/favicon.svg",
+    "packages/ui/src/assets/favicon/web-app-manifest-192x192.png",
+    "packages/ui/src/assets/favicon/web-app-manifest-512x512.png",
+    "packages/ui/src/assets/icons/app/android-studio.svg",
+    "packages/ui/src/assets/icons/app/antigravity.svg",
+    "packages/ui/src/assets/icons/app/cursor.svg",
+    "packages/ui/src/assets/icons/app/file-explorer.svg",
+    "packages/ui/src/assets/icons/app/finder.png",
+    "packages/ui/src/assets/icons/app/ghostty.svg",
+    "packages/ui/src/assets/icons/app/iterm2.svg",
+    "packages/ui/src/assets/icons/app/powershell.svg",
+    "packages/ui/src/assets/icons/app/sublimetext.svg",
+    "packages/ui/src/assets/icons/app/terminal.png",
+    "packages/ui/src/assets/icons/app/textmate.png",
+    "packages/ui/src/assets/icons/app/vscode.svg",
+    "packages/ui/src/assets/icons/app/warp.png",
+    "packages/ui/src/assets/icons/app/windows-terminal.svg",
+    "packages/ui/src/assets/icons/app/xcode.png",
+    "packages/ui/src/assets/icons/app/zed-dark.svg",
+    "packages/ui/src/assets/icons/app/zed.svg",
+    "packages/ui/src/assets/icons/file-types/3d.svg",
+    "packages/ui/src/assets/icons/file-types/abap.svg",
+    "packages/ui/src/assets/icons/file-types/abc.svg",
+    "packages/ui/src/assets/icons/file-types/actionscript.svg",
+    "packages/ui/src/assets/icons/file-types/ada.svg",
+    "packages/ui/src/assets/icons/file-types/adobe-illustrator.svg",
+    "packages/ui/src/assets/icons/file-types/adobe-illustrator_light.svg",
+    "packages/ui/src/assets/icons/file-types/adobe-photoshop.svg",
+    "packages/ui/src/assets/icons/file-types/adobe-photoshop_light.svg",
+    "packages/ui/src/assets/icons/file-types/adobe-swc.svg",
+    "packages/ui/src/assets/icons/file-types/adonis.svg",
+    "packages/ui/src/assets/icons/file-types/advpl.svg",
+    "packages/ui/src/assets/icons/file-types/amplify.svg",
+    "packages/ui/src/assets/icons/file-types/android.svg",
+    "packages/ui/src/assets/icons/file-types/angular.svg",
+    "packages/ui/src/assets/icons/file-types/antlr.svg",
+    "packages/ui/src/assets/icons/file-types/apiblueprint.svg",
+    "packages/ui/src/assets/icons/file-types/apollo.svg",
+    "packages/ui/src/assets/icons/file-types/applescript.svg",
+    "packages/ui/src/assets/icons/file-types/apps-script.svg",
+    "packages/ui/src/assets/icons/file-types/appveyor.svg",
+    "packages/ui/src/assets/icons/file-types/architecture.svg",
+    "packages/ui/src/assets/icons/file-types/arduino.svg",
+    "packages/ui/src/assets/icons/file-types/asciidoc.svg",
+    "packages/ui/src/assets/icons/file-types/assembly.svg",
+    "packages/ui/src/assets/icons/file-types/astro-config.svg",
+    "packages/ui/src/assets/icons/file-types/astro.svg",
+    "packages/ui/src/assets/icons/file-types/astyle.svg",
+    "packages/ui/src/assets/icons/file-types/audio.svg",
+    "packages/ui/src/assets/icons/file-types/aurelia.svg",
+    "packages/ui/src/assets/icons/file-types/authors.svg",
+    "packages/ui/src/assets/icons/file-types/auto.svg",
+    "packages/ui/src/assets/icons/file-types/auto_light.svg",
+    "packages/ui/src/assets/icons/file-types/autohotkey.svg",
+    "packages/ui/src/assets/icons/file-types/autoit.svg",
+    "packages/ui/src/assets/icons/file-types/azure-pipelines.svg",
+    "packages/ui/src/assets/icons/file-types/azure.svg",
+    "packages/ui/src/assets/icons/file-types/babel.svg",
+    "packages/ui/src/assets/icons/file-types/ballerina.svg",
+    "packages/ui/src/assets/icons/file-types/bazel.svg",
+    "packages/ui/src/assets/icons/file-types/bbx.svg",
+    "packages/ui/src/assets/icons/file-types/beancount.svg",
+    "packages/ui/src/assets/icons/file-types/bench-js.svg",
+    "packages/ui/src/assets/icons/file-types/bench-jsx.svg",
+    "packages/ui/src/assets/icons/file-types/bench-ts.svg",
+    "packages/ui/src/assets/icons/file-types/bibliography.svg",
+    "packages/ui/src/assets/icons/file-types/bibtex-style.svg",
+    "packages/ui/src/assets/icons/file-types/bicep.svg",
+    "packages/ui/src/assets/icons/file-types/biome.svg",
+    "packages/ui/src/assets/icons/file-types/bitbucket.svg",
+    "packages/ui/src/assets/icons/file-types/bithound.svg",
+    "packages/ui/src/assets/icons/file-types/blender.svg",
+    "packages/ui/src/assets/icons/file-types/blink.svg",
+    "packages/ui/src/assets/icons/file-types/blink_light.svg",
+    "packages/ui/src/assets/icons/file-types/blitz.svg",
+    "packages/ui/src/assets/icons/file-types/bower.svg",
+    "packages/ui/src/assets/icons/file-types/brainfuck.svg",
+    "packages/ui/src/assets/icons/file-types/browserlist.svg",
+    "packages/ui/src/assets/icons/file-types/browserlist_light.svg",
+    "packages/ui/src/assets/icons/file-types/bruno.svg",
+    "packages/ui/src/assets/icons/file-types/buck.svg",
+    "packages/ui/src/assets/icons/file-types/bucklescript.svg",
+    "packages/ui/src/assets/icons/file-types/buildkite.svg",
+    "packages/ui/src/assets/icons/file-types/bun.svg",
+    "packages/ui/src/assets/icons/file-types/bun_light.svg",
+    "packages/ui/src/assets/icons/file-types/c.svg",
+    "packages/ui/src/assets/icons/file-types/c3.svg",
+    "packages/ui/src/assets/icons/file-types/cabal.svg",
+    "packages/ui/src/assets/icons/file-types/caddy.svg",
+    "packages/ui/src/assets/icons/file-types/cadence.svg",
+    "packages/ui/src/assets/icons/file-types/cairo.svg",
+    "packages/ui/src/assets/icons/file-types/cake.svg",
+    "packages/ui/src/assets/icons/file-types/capacitor.svg",
+    "packages/ui/src/assets/icons/file-types/capnp.svg",
+    "packages/ui/src/assets/icons/file-types/cbx.svg",
+    "packages/ui/src/assets/icons/file-types/cds.svg",
+    "packages/ui/src/assets/icons/file-types/certificate.svg",
+    "packages/ui/src/assets/icons/file-types/changelog.svg",
+    "packages/ui/src/assets/icons/file-types/chess.svg",
+    "packages/ui/src/assets/icons/file-types/chess_light.svg",
+    "packages/ui/src/assets/icons/file-types/chrome.svg",
+    "packages/ui/src/assets/icons/file-types/circleci.svg",
+    "packages/ui/src/assets/icons/file-types/circleci_light.svg",
+    "packages/ui/src/assets/icons/file-types/citation.svg",
+    "packages/ui/src/assets/icons/file-types/clangd.svg",
+    "packages/ui/src/assets/icons/file-types/claude.svg",
+    "packages/ui/src/assets/icons/file-types/cline.svg",
+    "packages/ui/src/assets/icons/file-types/clojure.svg",
+    "packages/ui/src/assets/icons/file-types/cloudfoundry.svg",
+    "packages/ui/src/assets/icons/file-types/cmake.svg",
+    "packages/ui/src/assets/icons/file-types/coala.svg",
+    "packages/ui/src/assets/icons/file-types/cobol.svg",
+    "packages/ui/src/assets/icons/file-types/coconut.svg",
+    "packages/ui/src/assets/icons/file-types/code-climate.svg",
+    "packages/ui/src/assets/icons/file-types/code-climate_light.svg",
+    "packages/ui/src/assets/icons/file-types/codecov.svg",
+    "packages/ui/src/assets/icons/file-types/codeowners.svg",
+    "packages/ui/src/assets/icons/file-types/coderabbit-ai.svg",
+    "packages/ui/src/assets/icons/file-types/coffee.svg",
+    "packages/ui/src/assets/icons/file-types/coldfusion.svg",
+    "packages/ui/src/assets/icons/file-types/coloredpetrinets.svg",
+    "packages/ui/src/assets/icons/file-types/command.svg",
+    "packages/ui/src/assets/icons/file-types/commitizen.svg",
+    "packages/ui/src/assets/icons/file-types/commitlint.svg",
+    "packages/ui/src/assets/icons/file-types/concourse.svg",
+    "packages/ui/src/assets/icons/file-types/conduct.svg",
+    "packages/ui/src/assets/icons/file-types/console.svg",
+    "packages/ui/src/assets/icons/file-types/contentlayer.svg",
+    "packages/ui/src/assets/icons/file-types/context.svg",
+    "packages/ui/src/assets/icons/file-types/contributing.svg",
+    "packages/ui/src/assets/icons/file-types/controller.svg",
+    "packages/ui/src/assets/icons/file-types/copilot.svg",
+    "packages/ui/src/assets/icons/file-types/copilot_light.svg",
+    "packages/ui/src/assets/icons/file-types/cpp.svg",
+    "packages/ui/src/assets/icons/file-types/craco.svg",
+    "packages/ui/src/assets/icons/file-types/credits.svg",
+    "packages/ui/src/assets/icons/file-types/crystal.svg",
+    "packages/ui/src/assets/icons/file-types/crystal_light.svg",
+    "packages/ui/src/assets/icons/file-types/csharp.svg",
+    "packages/ui/src/assets/icons/file-types/css-map.svg",
+    "packages/ui/src/assets/icons/file-types/css.svg",
+    "packages/ui/src/assets/icons/file-types/cucumber.svg",
+    "packages/ui/src/assets/icons/file-types/cuda.svg",
+    "packages/ui/src/assets/icons/file-types/cursor.svg",
+    "packages/ui/src/assets/icons/file-types/cursor_light.svg",
+    "packages/ui/src/assets/icons/file-types/cypress.svg",
+    "packages/ui/src/assets/icons/file-types/d.svg",
+    "packages/ui/src/assets/icons/file-types/dart.svg",
+    "packages/ui/src/assets/icons/file-types/dart_generated.svg",
+    "packages/ui/src/assets/icons/file-types/database.svg",
+    "packages/ui/src/assets/icons/file-types/deepsource.svg",
+    "packages/ui/src/assets/icons/file-types/denizenscript.svg",
+    "packages/ui/src/assets/icons/file-types/deno.svg",
+    "packages/ui/src/assets/icons/file-types/deno_light.svg",
+    "packages/ui/src/assets/icons/file-types/dependabot.svg",
+    "packages/ui/src/assets/icons/file-types/dependencies-update.svg",
+    "packages/ui/src/assets/icons/file-types/dhall.svg",
+    "packages/ui/src/assets/icons/file-types/diff.svg",
+    "packages/ui/src/assets/icons/file-types/dinophp.svg",
+    "packages/ui/src/assets/icons/file-types/disc.svg",
+    "packages/ui/src/assets/icons/file-types/django.svg",
+    "packages/ui/src/assets/icons/file-types/dll.svg",
+    "packages/ui/src/assets/icons/file-types/docker.svg",
+    "packages/ui/src/assets/icons/file-types/doctex-installer.svg",
+    "packages/ui/src/assets/icons/file-types/document.svg",
+    "packages/ui/src/assets/icons/file-types/dotjs.svg",
+    "packages/ui/src/assets/icons/file-types/drawio.svg",
+    "packages/ui/src/assets/icons/file-types/drizzle.svg",
+    "packages/ui/src/assets/icons/file-types/drone.svg",
+    "packages/ui/src/assets/icons/file-types/drone_light.svg",
+    "packages/ui/src/assets/icons/file-types/duc.svg",
+    "packages/ui/src/assets/icons/file-types/dune.svg",
+    "packages/ui/src/assets/icons/file-types/edge.svg",
+    "packages/ui/src/assets/icons/file-types/editorconfig.svg",
+    "packages/ui/src/assets/icons/file-types/ejs.svg",
+    "packages/ui/src/assets/icons/file-types/elixir.svg",
+    "packages/ui/src/assets/icons/file-types/elm.svg",
+    "packages/ui/src/assets/icons/file-types/email.svg",
+    "packages/ui/src/assets/icons/file-types/ember.svg",
+    "packages/ui/src/assets/icons/file-types/epub.svg",
+    "packages/ui/src/assets/icons/file-types/erlang.svg",
+    "packages/ui/src/assets/icons/file-types/esbuild.svg",
+    "packages/ui/src/assets/icons/file-types/eslint.svg",
+    "packages/ui/src/assets/icons/file-types/excalidraw.svg",
+    "packages/ui/src/assets/icons/file-types/exe.svg",
+    "packages/ui/src/assets/icons/file-types/fastlane.svg",
+    "packages/ui/src/assets/icons/file-types/favicon.svg",
+    "packages/ui/src/assets/icons/file-types/figma.svg",
+    "packages/ui/src/assets/icons/file-types/firebase.svg",
+    "packages/ui/src/assets/icons/file-types/flash.svg",
+    "packages/ui/src/assets/icons/file-types/flow.svg",
+    "packages/ui/src/assets/icons/file-types/folder-admin-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-admin.svg",
+    "packages/ui/src/assets/icons/file-types/folder-android-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-android.svg",
+    "packages/ui/src/assets/icons/file-types/folder-angular-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-angular.svg",
+    "packages/ui/src/assets/icons/file-types/folder-animation-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-animation.svg",
+    "packages/ui/src/assets/icons/file-types/folder-ansible-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-ansible.svg",
+    "packages/ui/src/assets/icons/file-types/folder-api-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-api.svg",
+    "packages/ui/src/assets/icons/file-types/folder-apollo-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-apollo.svg",
+    "packages/ui/src/assets/icons/file-types/folder-app-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-app.svg",
+    "packages/ui/src/assets/icons/file-types/folder-archive-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-archive.svg",
+    "packages/ui/src/assets/icons/file-types/folder-astro-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-astro.svg",
+    "packages/ui/src/assets/icons/file-types/folder-atom-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-atom.svg",
+    "packages/ui/src/assets/icons/file-types/folder-attachment-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-attachment.svg",
+    "packages/ui/src/assets/icons/file-types/folder-audio-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-audio.svg",
+    "packages/ui/src/assets/icons/file-types/folder-aurelia-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-aurelia.svg",
+    "packages/ui/src/assets/icons/file-types/folder-aws-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-aws.svg",
+    "packages/ui/src/assets/icons/file-types/folder-azure-pipelines-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-azure-pipelines.svg",
+    "packages/ui/src/assets/icons/file-types/folder-backup-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-backup.svg",
+    "packages/ui/src/assets/icons/file-types/folder-base-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-base.svg",
+    "packages/ui/src/assets/icons/file-types/folder-batch-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-batch.svg",
+    "packages/ui/src/assets/icons/file-types/folder-benchmark-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-benchmark.svg",
+    "packages/ui/src/assets/icons/file-types/folder-bibliography-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-bibliography.svg",
+    "packages/ui/src/assets/icons/file-types/folder-bicep-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-bicep.svg",
+    "packages/ui/src/assets/icons/file-types/folder-blender-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-blender.svg",
+    "packages/ui/src/assets/icons/file-types/folder-bloc-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-bloc.svg",
+    "packages/ui/src/assets/icons/file-types/folder-bower-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-bower.svg",
+    "packages/ui/src/assets/icons/file-types/folder-buildkite-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-buildkite.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cart-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cart.svg",
+    "packages/ui/src/assets/icons/file-types/folder-changesets-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-changesets.svg",
+    "packages/ui/src/assets/icons/file-types/folder-ci-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-ci.svg",
+    "packages/ui/src/assets/icons/file-types/folder-circleci-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-circleci.svg",
+    "packages/ui/src/assets/icons/file-types/folder-class-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-class.svg",
+    "packages/ui/src/assets/icons/file-types/folder-claude-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-claude.svg",
+    "packages/ui/src/assets/icons/file-types/folder-client-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-client.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cline-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cline.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cloud-functions-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cloud-functions.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cloudflare-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cloudflare.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cluster-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cluster.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cobol-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cobol.svg",
+    "packages/ui/src/assets/icons/file-types/folder-command-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-command.svg",
+    "packages/ui/src/assets/icons/file-types/folder-components-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-components.svg",
+    "packages/ui/src/assets/icons/file-types/folder-config-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-config.svg",
+    "packages/ui/src/assets/icons/file-types/folder-connection-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-connection.svg",
+    "packages/ui/src/assets/icons/file-types/folder-console-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-console.svg",
+    "packages/ui/src/assets/icons/file-types/folder-constant-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-constant.svg",
+    "packages/ui/src/assets/icons/file-types/folder-container-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-container.svg",
+    "packages/ui/src/assets/icons/file-types/folder-content-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-content.svg",
+    "packages/ui/src/assets/icons/file-types/folder-context-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-context.svg",
+    "packages/ui/src/assets/icons/file-types/folder-contract-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-contract.svg",
+    "packages/ui/src/assets/icons/file-types/folder-controller-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-controller.svg",
+    "packages/ui/src/assets/icons/file-types/folder-core-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-core.svg",
+    "packages/ui/src/assets/icons/file-types/folder-coverage-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-coverage.svg",
+    "packages/ui/src/assets/icons/file-types/folder-css-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-css.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cursor-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cursor-open_light.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cursor.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cursor_light.svg",
+    "packages/ui/src/assets/icons/file-types/folder-custom-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-custom.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cypress-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-cypress.svg",
+    "packages/ui/src/assets/icons/file-types/folder-dart-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-dart.svg",
+    "packages/ui/src/assets/icons/file-types/folder-database-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-database.svg",
+    "packages/ui/src/assets/icons/file-types/folder-debug-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-debug.svg",
+    "packages/ui/src/assets/icons/file-types/folder-decorators-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-decorators.svg",
+    "packages/ui/src/assets/icons/file-types/folder-delta-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-delta.svg",
+    "packages/ui/src/assets/icons/file-types/folder-desktop-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-desktop.svg",
+    "packages/ui/src/assets/icons/file-types/folder-directive-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-directive.svg",
+    "packages/ui/src/assets/icons/file-types/folder-dist-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-dist.svg",
+    "packages/ui/src/assets/icons/file-types/folder-docker-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-docker.svg",
+    "packages/ui/src/assets/icons/file-types/folder-docs-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-docs.svg",
+    "packages/ui/src/assets/icons/file-types/folder-download-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-download.svg",
+    "packages/ui/src/assets/icons/file-types/folder-drizzle-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-drizzle.svg",
+    "packages/ui/src/assets/icons/file-types/folder-dump-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-dump.svg",
+    "packages/ui/src/assets/icons/file-types/folder-element-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-element.svg",
+    "packages/ui/src/assets/icons/file-types/folder-enum-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-enum.svg",
+    "packages/ui/src/assets/icons/file-types/folder-environment-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-environment.svg",
+    "packages/ui/src/assets/icons/file-types/folder-error-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-error.svg",
+    "packages/ui/src/assets/icons/file-types/folder-event-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-event.svg",
+    "packages/ui/src/assets/icons/file-types/folder-examples-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-examples.svg",
+    "packages/ui/src/assets/icons/file-types/folder-expo-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-expo.svg",
+    "packages/ui/src/assets/icons/file-types/folder-export-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-export.svg",
+    "packages/ui/src/assets/icons/file-types/folder-fastlane-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-fastlane.svg",
+    "packages/ui/src/assets/icons/file-types/folder-favicon-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-favicon.svg",
+    "packages/ui/src/assets/icons/file-types/folder-firebase-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-firebase.svg",
+    "packages/ui/src/assets/icons/file-types/folder-firestore-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-firestore.svg",
+    "packages/ui/src/assets/icons/file-types/folder-flow-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-flow.svg",
+    "packages/ui/src/assets/icons/file-types/folder-flutter-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-flutter.svg",
+    "packages/ui/src/assets/icons/file-types/folder-font-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-font.svg",
+    "packages/ui/src/assets/icons/file-types/folder-forgejo-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-forgejo.svg",
+    "packages/ui/src/assets/icons/file-types/folder-functions-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-functions.svg",
+    "packages/ui/src/assets/icons/file-types/folder-gamemaker-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-gamemaker.svg",
+    "packages/ui/src/assets/icons/file-types/folder-generator-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-generator.svg",
+    "packages/ui/src/assets/icons/file-types/folder-gh-workflows-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-gh-workflows.svg",
+    "packages/ui/src/assets/icons/file-types/folder-git-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-git.svg",
+    "packages/ui/src/assets/icons/file-types/folder-gitea-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-gitea.svg",
+    "packages/ui/src/assets/icons/file-types/folder-github-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-github.svg",
+    "packages/ui/src/assets/icons/file-types/folder-gitlab-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-gitlab.svg",
+    "packages/ui/src/assets/icons/file-types/folder-global-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-global.svg",
+    "packages/ui/src/assets/icons/file-types/folder-godot-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-godot.svg",
+    "packages/ui/src/assets/icons/file-types/folder-gradle-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-gradle.svg",
+    "packages/ui/src/assets/icons/file-types/folder-graphql-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-graphql.svg",
+    "packages/ui/src/assets/icons/file-types/folder-guard-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-guard.svg",
+    "packages/ui/src/assets/icons/file-types/folder-gulp-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-gulp.svg",
+    "packages/ui/src/assets/icons/file-types/folder-helm-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-helm.svg",
+    "packages/ui/src/assets/icons/file-types/folder-helper-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-helper.svg",
+    "packages/ui/src/assets/icons/file-types/folder-home-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-home.svg",
+    "packages/ui/src/assets/icons/file-types/folder-hook-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-hook.svg",
+    "packages/ui/src/assets/icons/file-types/folder-husky-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-husky.svg",
+    "packages/ui/src/assets/icons/file-types/folder-i18n-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-i18n.svg",
+    "packages/ui/src/assets/icons/file-types/folder-images-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-images.svg",
+    "packages/ui/src/assets/icons/file-types/folder-import-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-import.svg",
+    "packages/ui/src/assets/icons/file-types/folder-include-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-include.svg",
+    "packages/ui/src/assets/icons/file-types/folder-intellij-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-intellij-open_light.svg",
+    "packages/ui/src/assets/icons/file-types/folder-intellij.svg",
+    "packages/ui/src/assets/icons/file-types/folder-intellij_light.svg",
+    "packages/ui/src/assets/icons/file-types/folder-interceptor-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-interceptor.svg",
+    "packages/ui/src/assets/icons/file-types/folder-interface-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-interface.svg",
+    "packages/ui/src/assets/icons/file-types/folder-ios-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-ios.svg",
+    "packages/ui/src/assets/icons/file-types/folder-java-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-java.svg",
+    "packages/ui/src/assets/icons/file-types/folder-javascript-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-javascript.svg",
+    "packages/ui/src/assets/icons/file-types/folder-jinja-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-jinja-open_light.svg",
+    "packages/ui/src/assets/icons/file-types/folder-jinja.svg",
+    "packages/ui/src/assets/icons/file-types/folder-jinja_light.svg",
+    "packages/ui/src/assets/icons/file-types/folder-job-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-job.svg",
+    "packages/ui/src/assets/icons/file-types/folder-json-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-json.svg",
+    "packages/ui/src/assets/icons/file-types/folder-jupyter-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-jupyter.svg",
+    "packages/ui/src/assets/icons/file-types/folder-keys-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-keys.svg",
+    "packages/ui/src/assets/icons/file-types/folder-kubernetes-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-kubernetes.svg",
+    "packages/ui/src/assets/icons/file-types/folder-kusto-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-kusto.svg",
+    "packages/ui/src/assets/icons/file-types/folder-layout-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-layout.svg",
+    "packages/ui/src/assets/icons/file-types/folder-lefthook-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-lefthook.svg",
+    "packages/ui/src/assets/icons/file-types/folder-less-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-less.svg",
+    "packages/ui/src/assets/icons/file-types/folder-lib-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-lib.svg",
+    "packages/ui/src/assets/icons/file-types/folder-link-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-link.svg",
+    "packages/ui/src/assets/icons/file-types/folder-linux-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-linux.svg",
+    "packages/ui/src/assets/icons/file-types/folder-liquibase-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-liquibase.svg",
+    "packages/ui/src/assets/icons/file-types/folder-log-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-log.svg",
+    "packages/ui/src/assets/icons/file-types/folder-lottie-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-lottie.svg",
+    "packages/ui/src/assets/icons/file-types/folder-lua-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-lua.svg",
+    "packages/ui/src/assets/icons/file-types/folder-luau-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-luau.svg",
+    "packages/ui/src/assets/icons/file-types/folder-macos-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-macos.svg",
+    "packages/ui/src/assets/icons/file-types/folder-mail-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-mail.svg",
+    "packages/ui/src/assets/icons/file-types/folder-mappings-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-mappings.svg",
+    "packages/ui/src/assets/icons/file-types/folder-markdown-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-markdown.svg",
+    "packages/ui/src/assets/icons/file-types/folder-mercurial-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-mercurial.svg",
+    "packages/ui/src/assets/icons/file-types/folder-messages-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-messages.svg",
+    "packages/ui/src/assets/icons/file-types/folder-meta-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-meta.svg",
+    "packages/ui/src/assets/icons/file-types/folder-middleware-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-middleware.svg",
+    "packages/ui/src/assets/icons/file-types/folder-mjml-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-mjml.svg",
+    "packages/ui/src/assets/icons/file-types/folder-mobile-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-mobile.svg",
+    "packages/ui/src/assets/icons/file-types/folder-mock-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-mock.svg",
+    "packages/ui/src/assets/icons/file-types/folder-mojo-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-mojo.svg",
+    "packages/ui/src/assets/icons/file-types/folder-molecule-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-molecule.svg",
+    "packages/ui/src/assets/icons/file-types/folder-moon-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-moon.svg",
+    "packages/ui/src/assets/icons/file-types/folder-netlify-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-netlify.svg",
+    "packages/ui/src/assets/icons/file-types/folder-next-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-next.svg",
+    "packages/ui/src/assets/icons/file-types/folder-ngrx-store-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-ngrx-store.svg",
+    "packages/ui/src/assets/icons/file-types/folder-node-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-node.svg",
+    "packages/ui/src/assets/icons/file-types/folder-nuxt-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-nuxt.svg",
+    "packages/ui/src/assets/icons/file-types/folder-obsidian-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-obsidian.svg",
+    "packages/ui/src/assets/icons/file-types/folder-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-organism-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-organism.svg",
+    "packages/ui/src/assets/icons/file-types/folder-other-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-other.svg",
+    "packages/ui/src/assets/icons/file-types/folder-packages-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-packages.svg",
+    "packages/ui/src/assets/icons/file-types/folder-pdf-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-pdf.svg",
+    "packages/ui/src/assets/icons/file-types/folder-pdm-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-pdm.svg",
+    "packages/ui/src/assets/icons/file-types/folder-php-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-php.svg",
+    "packages/ui/src/assets/icons/file-types/folder-phpmailer-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-phpmailer.svg",
+    "packages/ui/src/assets/icons/file-types/folder-pipe-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-pipe.svg",
+    "packages/ui/src/assets/icons/file-types/folder-plastic-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-plastic.svg",
+    "packages/ui/src/assets/icons/file-types/folder-plugin-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-plugin.svg",
+    "packages/ui/src/assets/icons/file-types/folder-policy-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-policy.svg",
+    "packages/ui/src/assets/icons/file-types/folder-powershell-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-powershell.svg",
+    "packages/ui/src/assets/icons/file-types/folder-prisma-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-prisma.svg",
+    "packages/ui/src/assets/icons/file-types/folder-private-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-private.svg",
+    "packages/ui/src/assets/icons/file-types/folder-project-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-project.svg",
+    "packages/ui/src/assets/icons/file-types/folder-prompts-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-prompts.svg",
+    "packages/ui/src/assets/icons/file-types/folder-proto-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-proto.svg",
+    "packages/ui/src/assets/icons/file-types/folder-public-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-public.svg",
+    "packages/ui/src/assets/icons/file-types/folder-python-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-python.svg",
+    "packages/ui/src/assets/icons/file-types/folder-pytorch-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-pytorch.svg",
+    "packages/ui/src/assets/icons/file-types/folder-quasar-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-quasar.svg",
+    "packages/ui/src/assets/icons/file-types/folder-queue-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-queue.svg",
+    "packages/ui/src/assets/icons/file-types/folder-react-components-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-react-components.svg",
+    "packages/ui/src/assets/icons/file-types/folder-redux-reducer-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-redux-reducer.svg",
+    "packages/ui/src/assets/icons/file-types/folder-repository-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-repository.svg",
+    "packages/ui/src/assets/icons/file-types/folder-resolver-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-resolver.svg",
+    "packages/ui/src/assets/icons/file-types/folder-resource-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-resource.svg",
+    "packages/ui/src/assets/icons/file-types/folder-review-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-review.svg",
+    "packages/ui/src/assets/icons/file-types/folder-robot-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-robot.svg",
+    "packages/ui/src/assets/icons/file-types/folder-routes-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-routes.svg",
+    "packages/ui/src/assets/icons/file-types/folder-rules-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-rules.svg",
+    "packages/ui/src/assets/icons/file-types/folder-rust-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-rust.svg",
+    "packages/ui/src/assets/icons/file-types/folder-sandbox-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-sandbox.svg",
+    "packages/ui/src/assets/icons/file-types/folder-sass-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-sass.svg",
+    "packages/ui/src/assets/icons/file-types/folder-scala-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-scala.svg",
+    "packages/ui/src/assets/icons/file-types/folder-scons-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-scons.svg",
+    "packages/ui/src/assets/icons/file-types/folder-scripts-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-scripts.svg",
+    "packages/ui/src/assets/icons/file-types/folder-secure-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-secure.svg",
+    "packages/ui/src/assets/icons/file-types/folder-seeders-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-seeders.svg",
+    "packages/ui/src/assets/icons/file-types/folder-server-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-server.svg",
+    "packages/ui/src/assets/icons/file-types/folder-serverless-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-serverless.svg",
+    "packages/ui/src/assets/icons/file-types/folder-shader-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-shader.svg",
+    "packages/ui/src/assets/icons/file-types/folder-shared-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-shared.svg",
+    "packages/ui/src/assets/icons/file-types/folder-snapcraft-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-snapcraft.svg",
+    "packages/ui/src/assets/icons/file-types/folder-snippet-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-snippet.svg",
+    "packages/ui/src/assets/icons/file-types/folder-src-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-src-tauri-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-src-tauri.svg",
+    "packages/ui/src/assets/icons/file-types/folder-src.svg",
+    "packages/ui/src/assets/icons/file-types/folder-stack-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-stack.svg",
+    "packages/ui/src/assets/icons/file-types/folder-stencil-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-stencil.svg",
+    "packages/ui/src/assets/icons/file-types/folder-store-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-store.svg",
+    "packages/ui/src/assets/icons/file-types/folder-storybook-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-storybook.svg",
+    "packages/ui/src/assets/icons/file-types/folder-stylus-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-stylus.svg",
+    "packages/ui/src/assets/icons/file-types/folder-sublime-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-sublime.svg",
+    "packages/ui/src/assets/icons/file-types/folder-supabase-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-supabase.svg",
+    "packages/ui/src/assets/icons/file-types/folder-svelte-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-svelte.svg",
+    "packages/ui/src/assets/icons/file-types/folder-svg-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-svg.svg",
+    "packages/ui/src/assets/icons/file-types/folder-syntax-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-syntax.svg",
+    "packages/ui/src/assets/icons/file-types/folder-target-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-target.svg",
+    "packages/ui/src/assets/icons/file-types/folder-taskfile-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-taskfile.svg",
+    "packages/ui/src/assets/icons/file-types/folder-tasks-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-tasks.svg",
+    "packages/ui/src/assets/icons/file-types/folder-television-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-television.svg",
+    "packages/ui/src/assets/icons/file-types/folder-temp-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-temp.svg",
+    "packages/ui/src/assets/icons/file-types/folder-template-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-template.svg",
+    "packages/ui/src/assets/icons/file-types/folder-terraform-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-terraform.svg",
+    "packages/ui/src/assets/icons/file-types/folder-test-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-test.svg",
+    "packages/ui/src/assets/icons/file-types/folder-theme-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-theme.svg",
+    "packages/ui/src/assets/icons/file-types/folder-tools-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-tools.svg",
+    "packages/ui/src/assets/icons/file-types/folder-trash-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-trash.svg",
+    "packages/ui/src/assets/icons/file-types/folder-trigger-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-trigger.svg",
+    "packages/ui/src/assets/icons/file-types/folder-turborepo-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-turborepo.svg",
+    "packages/ui/src/assets/icons/file-types/folder-typescript-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-typescript.svg",
+    "packages/ui/src/assets/icons/file-types/folder-ui-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-ui.svg",
+    "packages/ui/src/assets/icons/file-types/folder-unity-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-unity.svg",
+    "packages/ui/src/assets/icons/file-types/folder-update-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-update.svg",
+    "packages/ui/src/assets/icons/file-types/folder-upload-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-upload.svg",
+    "packages/ui/src/assets/icons/file-types/folder-utils-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-utils.svg",
+    "packages/ui/src/assets/icons/file-types/folder-vercel-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-vercel.svg",
+    "packages/ui/src/assets/icons/file-types/folder-verdaccio-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-verdaccio.svg",
+    "packages/ui/src/assets/icons/file-types/folder-video-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-video.svg",
+    "packages/ui/src/assets/icons/file-types/folder-views-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-views.svg",
+    "packages/ui/src/assets/icons/file-types/folder-vm-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-vm.svg",
+    "packages/ui/src/assets/icons/file-types/folder-vscode-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-vscode.svg",
+    "packages/ui/src/assets/icons/file-types/folder-vue-directives-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-vue-directives.svg",
+    "packages/ui/src/assets/icons/file-types/folder-vue-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-vue.svg",
+    "packages/ui/src/assets/icons/file-types/folder-vuepress-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-vuepress.svg",
+    "packages/ui/src/assets/icons/file-types/folder-vuex-store-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-vuex-store.svg",
+    "packages/ui/src/assets/icons/file-types/folder-wakatime-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-wakatime.svg",
+    "packages/ui/src/assets/icons/file-types/folder-webpack-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-webpack.svg",
+    "packages/ui/src/assets/icons/file-types/folder-windows-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-windows.svg",
+    "packages/ui/src/assets/icons/file-types/folder-wordpress-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-wordpress.svg",
+    "packages/ui/src/assets/icons/file-types/folder-yarn-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-yarn.svg",
+    "packages/ui/src/assets/icons/file-types/folder-zeabur-open.svg",
+    "packages/ui/src/assets/icons/file-types/folder-zeabur.svg",
+    "packages/ui/src/assets/icons/file-types/folder.svg",
+    "packages/ui/src/assets/icons/file-types/font.svg",
+    "packages/ui/src/assets/icons/file-types/forth.svg",
+    "packages/ui/src/assets/icons/file-types/fortran.svg",
+    "packages/ui/src/assets/icons/file-types/foxpro.svg",
+    "packages/ui/src/assets/icons/file-types/freemarker.svg",
+    "packages/ui/src/assets/icons/file-types/fsharp.svg",
+    "packages/ui/src/assets/icons/file-types/fusebox.svg",
+    "packages/ui/src/assets/icons/file-types/gamemaker.svg",
+    "packages/ui/src/assets/icons/file-types/garden.svg",
+    "packages/ui/src/assets/icons/file-types/gatsby.svg",
+    "packages/ui/src/assets/icons/file-types/gcp.svg",
+    "packages/ui/src/assets/icons/file-types/gemfile.svg",
+    "packages/ui/src/assets/icons/file-types/gemini-ai.svg",
+    "packages/ui/src/assets/icons/file-types/gemini.svg",
+    "packages/ui/src/assets/icons/file-types/git.svg",
+    "packages/ui/src/assets/icons/file-types/github-actions-workflow.svg",
+    "packages/ui/src/assets/icons/file-types/github-sponsors.svg",
+    "packages/ui/src/assets/icons/file-types/gitlab.svg",
+    "packages/ui/src/assets/icons/file-types/gitpod.svg",
+    "packages/ui/src/assets/icons/file-types/gleam.svg",
+    "packages/ui/src/assets/icons/file-types/gnuplot.svg",
+    "packages/ui/src/assets/icons/file-types/go-mod.svg",
+    "packages/ui/src/assets/icons/file-types/go.svg",
+    "packages/ui/src/assets/icons/file-types/go_gopher.svg",
+    "packages/ui/src/assets/icons/file-types/godot-assets.svg",
+    "packages/ui/src/assets/icons/file-types/godot.svg",
+    "packages/ui/src/assets/icons/file-types/gradle.svg",
+    "packages/ui/src/assets/icons/file-types/grafana-alloy.svg",
+    "packages/ui/src/assets/icons/file-types/grain.svg",
+    "packages/ui/src/assets/icons/file-types/graphcool.svg",
+    "packages/ui/src/assets/icons/file-types/graphql.svg",
+    "packages/ui/src/assets/icons/file-types/gridsome.svg",
+    "packages/ui/src/assets/icons/file-types/groovy.svg",
+    "packages/ui/src/assets/icons/file-types/grunt.svg",
+    "packages/ui/src/assets/icons/file-types/gulp.svg",
+    "packages/ui/src/assets/icons/file-types/h.svg",
+    "packages/ui/src/assets/icons/file-types/hack.svg",
+    "packages/ui/src/assets/icons/file-types/hadolint.svg",
+    "packages/ui/src/assets/icons/file-types/haml.svg",
+    "packages/ui/src/assets/icons/file-types/handlebars.svg",
+    "packages/ui/src/assets/icons/file-types/hardhat.svg",
+    "packages/ui/src/assets/icons/file-types/harmonix.svg",
+    "packages/ui/src/assets/icons/file-types/haskell.svg",
+    "packages/ui/src/assets/icons/file-types/haxe.svg",
+    "packages/ui/src/assets/icons/file-types/hcl.svg",
+    "packages/ui/src/assets/icons/file-types/hcl_light.svg",
+    "packages/ui/src/assets/icons/file-types/helm.svg",
+    "packages/ui/src/assets/icons/file-types/heroku.svg",
+    "packages/ui/src/assets/icons/file-types/hex.svg",
+    "packages/ui/src/assets/icons/file-types/histoire.svg",
+    "packages/ui/src/assets/icons/file-types/hjson.svg",
+    "packages/ui/src/assets/icons/file-types/horusec.svg",
+    "packages/ui/src/assets/icons/file-types/hosts.svg",
+    "packages/ui/src/assets/icons/file-types/hosts_light.svg",
+    "packages/ui/src/assets/icons/file-types/hpp.svg",
+    "packages/ui/src/assets/icons/file-types/html.svg",
+    "packages/ui/src/assets/icons/file-types/http.svg",
+    "packages/ui/src/assets/icons/file-types/huff.svg",
+    "packages/ui/src/assets/icons/file-types/huff_light.svg",
+    "packages/ui/src/assets/icons/file-types/hurl.svg",
+    "packages/ui/src/assets/icons/file-types/husky.svg",
+    "packages/ui/src/assets/icons/file-types/i18n.svg",
+    "packages/ui/src/assets/icons/file-types/idris.svg",
+    "packages/ui/src/assets/icons/file-types/ifanr-cloud.svg",
+    "packages/ui/src/assets/icons/file-types/image.svg",
+    "packages/ui/src/assets/icons/file-types/imba.svg",
+    "packages/ui/src/assets/icons/file-types/installation.svg",
+    "packages/ui/src/assets/icons/file-types/ionic.svg",
+    "packages/ui/src/assets/icons/file-types/istanbul.svg",
+    "packages/ui/src/assets/icons/file-types/jar.svg",
+    "packages/ui/src/assets/icons/file-types/java.svg",
+    "packages/ui/src/assets/icons/file-types/javaclass.svg",
+    "packages/ui/src/assets/icons/file-types/javascript-map.svg",
+    "packages/ui/src/assets/icons/file-types/javascript.svg",
+    "packages/ui/src/assets/icons/file-types/jenkins.svg",
+    "packages/ui/src/assets/icons/file-types/jest.svg",
+    "packages/ui/src/assets/icons/file-types/jinja.svg",
+    "packages/ui/src/assets/icons/file-types/jinja_light.svg",
+    "packages/ui/src/assets/icons/file-types/jsconfig.svg",
+    "packages/ui/src/assets/icons/file-types/json.svg",
+    "packages/ui/src/assets/icons/file-types/jsr.svg",
+    "packages/ui/src/assets/icons/file-types/jsr_light.svg",
+    "packages/ui/src/assets/icons/file-types/julia.svg",
+    "packages/ui/src/assets/icons/file-types/jupyter.svg",
+    "packages/ui/src/assets/icons/file-types/just.svg",
+    "packages/ui/src/assets/icons/file-types/karma.svg",
+    "packages/ui/src/assets/icons/file-types/kcl.svg",
+    "packages/ui/src/assets/icons/file-types/key.svg",
+    "packages/ui/src/assets/icons/file-types/keystatic.svg",
+    "packages/ui/src/assets/icons/file-types/kivy.svg",
+    "packages/ui/src/assets/icons/file-types/kl.svg",
+    "packages/ui/src/assets/icons/file-types/knip.svg",
+    "packages/ui/src/assets/icons/file-types/kotlin.svg",
+    "packages/ui/src/assets/icons/file-types/kubernetes.svg",
+    "packages/ui/src/assets/icons/file-types/kusto.svg",
+    "packages/ui/src/assets/icons/file-types/label.svg",
+    "packages/ui/src/assets/icons/file-types/laravel.svg",
+    "packages/ui/src/assets/icons/file-types/latexmk.svg",
+    "packages/ui/src/assets/icons/file-types/lbx.svg",
+    "packages/ui/src/assets/icons/file-types/lefthook.svg",
+    "packages/ui/src/assets/icons/file-types/lerna.svg",
+    "packages/ui/src/assets/icons/file-types/less.svg",
+    "packages/ui/src/assets/icons/file-types/liara.svg",
+    "packages/ui/src/assets/icons/file-types/lib.svg",
+    "packages/ui/src/assets/icons/file-types/lighthouse.svg",
+    "packages/ui/src/assets/icons/file-types/lilypond.svg",
+    "packages/ui/src/assets/icons/file-types/lintstaged.svg",
+    "packages/ui/src/assets/icons/file-types/liquid.svg",
+    "packages/ui/src/assets/icons/file-types/lisp.svg",
+    "packages/ui/src/assets/icons/file-types/livescript.svg",
+    "packages/ui/src/assets/icons/file-types/lock.svg",
+    "packages/ui/src/assets/icons/file-types/log.svg",
+    "packages/ui/src/assets/icons/file-types/lolcode.svg",
+    "packages/ui/src/assets/icons/file-types/lottie.svg",
+    "packages/ui/src/assets/icons/file-types/lua.svg",
+    "packages/ui/src/assets/icons/file-types/luau.svg",
+    "packages/ui/src/assets/icons/file-types/lyric.svg",
+    "packages/ui/src/assets/icons/file-types/makefile.svg",
+    "packages/ui/src/assets/icons/file-types/markdoc-config.svg",
+    "packages/ui/src/assets/icons/file-types/markdoc.svg",
+    "packages/ui/src/assets/icons/file-types/markdown.svg",
+    "packages/ui/src/assets/icons/file-types/markdownlint.svg",
+    "packages/ui/src/assets/icons/file-types/markojs.svg",
+    "packages/ui/src/assets/icons/file-types/mathematica.svg",
+    "packages/ui/src/assets/icons/file-types/matlab.svg",
+    "packages/ui/src/assets/icons/file-types/maven.svg",
+    "packages/ui/src/assets/icons/file-types/mdsvex.svg",
+    "packages/ui/src/assets/icons/file-types/mdx.svg",
+    "packages/ui/src/assets/icons/file-types/mercurial.svg",
+    "packages/ui/src/assets/icons/file-types/merlin.svg",
+    "packages/ui/src/assets/icons/file-types/mermaid.svg",
+    "packages/ui/src/assets/icons/file-types/meson.svg",
+    "packages/ui/src/assets/icons/file-types/minecraft-fabric.svg",
+    "packages/ui/src/assets/icons/file-types/minecraft.svg",
+    "packages/ui/src/assets/icons/file-types/mint.svg",
+    "packages/ui/src/assets/icons/file-types/mjml.svg",
+    "packages/ui/src/assets/icons/file-types/mocha.svg",
+    "packages/ui/src/assets/icons/file-types/modernizr.svg",
+    "packages/ui/src/assets/icons/file-types/mojo.svg",
+    "packages/ui/src/assets/icons/file-types/moon.svg",
+    "packages/ui/src/assets/icons/file-types/moonscript.svg",
+    "packages/ui/src/assets/icons/file-types/mxml.svg",
+    "packages/ui/src/assets/icons/file-types/nano-staged.svg",
+    "packages/ui/src/assets/icons/file-types/nano-staged_light.svg",
+    "packages/ui/src/assets/icons/file-types/ndst.svg",
+    "packages/ui/src/assets/icons/file-types/nest.svg",
+    "packages/ui/src/assets/icons/file-types/netlify.svg",
+    "packages/ui/src/assets/icons/file-types/netlify_light.svg",
+    "packages/ui/src/assets/icons/file-types/next.svg",
+    "packages/ui/src/assets/icons/file-types/next_light.svg",
+    "packages/ui/src/assets/icons/file-types/nginx.svg",
+    "packages/ui/src/assets/icons/file-types/ngrx-actions.svg",
+    "packages/ui/src/assets/icons/file-types/ngrx-effects.svg",
+    "packages/ui/src/assets/icons/file-types/ngrx-entity.svg",
+    "packages/ui/src/assets/icons/file-types/ngrx-reducer.svg",
+    "packages/ui/src/assets/icons/file-types/ngrx-selectors.svg",
+    "packages/ui/src/assets/icons/file-types/ngrx-state.svg",
+    "packages/ui/src/assets/icons/file-types/nim.svg",
+    "packages/ui/src/assets/icons/file-types/nix.svg",
+    "packages/ui/src/assets/icons/file-types/nodejs.svg",
+    "packages/ui/src/assets/icons/file-types/nodejs_alt.svg",
+    "packages/ui/src/assets/icons/file-types/nodemon.svg",
+    "packages/ui/src/assets/icons/file-types/npm.svg",
+    "packages/ui/src/assets/icons/file-types/nuget.svg",
+    "packages/ui/src/assets/icons/file-types/nunjucks.svg",
+    "packages/ui/src/assets/icons/file-types/nuxt.svg",
+    "packages/ui/src/assets/icons/file-types/nx.svg",
+    "packages/ui/src/assets/icons/file-types/objective-c.svg",
+    "packages/ui/src/assets/icons/file-types/objective-cpp.svg",
+    "packages/ui/src/assets/icons/file-types/ocaml.svg",
+    "packages/ui/src/assets/icons/file-types/odin.svg",
+    "packages/ui/src/assets/icons/file-types/opa.svg",
+    "packages/ui/src/assets/icons/file-types/opam.svg",
+    "packages/ui/src/assets/icons/file-types/openapi.svg",
+    "packages/ui/src/assets/icons/file-types/openapi_light.svg",
+    "packages/ui/src/assets/icons/file-types/otne.svg",
+    "packages/ui/src/assets/icons/file-types/oxlint.svg",
+    "packages/ui/src/assets/icons/file-types/packship.svg",
+    "packages/ui/src/assets/icons/file-types/palette.svg",
+    "packages/ui/src/assets/icons/file-types/panda.svg",
+    "packages/ui/src/assets/icons/file-types/parcel.svg",
+    "packages/ui/src/assets/icons/file-types/pascal.svg",
+    "packages/ui/src/assets/icons/file-types/pawn.svg",
+    "packages/ui/src/assets/icons/file-types/payload.svg",
+    "packages/ui/src/assets/icons/file-types/payload_light.svg",
+    "packages/ui/src/assets/icons/file-types/pdf.svg",
+    "packages/ui/src/assets/icons/file-types/pdm.svg",
+    "packages/ui/src/assets/icons/file-types/percy.svg",
+    "packages/ui/src/assets/icons/file-types/perl.svg",
+    "packages/ui/src/assets/icons/file-types/php-cs-fixer.svg",
+    "packages/ui/src/assets/icons/file-types/php.svg",
+    "packages/ui/src/assets/icons/file-types/php_elephant.svg",
+    "packages/ui/src/assets/icons/file-types/php_elephant_pink.svg",
+    "packages/ui/src/assets/icons/file-types/phpstan.svg",
+    "packages/ui/src/assets/icons/file-types/phpunit.svg",
+    "packages/ui/src/assets/icons/file-types/pinejs.svg",
+    "packages/ui/src/assets/icons/file-types/pipeline.svg",
+    "packages/ui/src/assets/icons/file-types/pkl.svg",
+    "packages/ui/src/assets/icons/file-types/plastic.svg",
+    "packages/ui/src/assets/icons/file-types/playwright.svg",
+    "packages/ui/src/assets/icons/file-types/plop.svg",
+    "packages/ui/src/assets/icons/file-types/pm2-ecosystem.svg",
+    "packages/ui/src/assets/icons/file-types/pnpm.svg",
+    "packages/ui/src/assets/icons/file-types/pnpm_light.svg",
+    "packages/ui/src/assets/icons/file-types/poetry.svg",
+    "packages/ui/src/assets/icons/file-types/postcss.svg",
+    "packages/ui/src/assets/icons/file-types/posthtml.svg",
+    "packages/ui/src/assets/icons/file-types/powerpoint.svg",
+    "packages/ui/src/assets/icons/file-types/powershell.svg",
+    "packages/ui/src/assets/icons/file-types/pre-commit.svg",
+    "packages/ui/src/assets/icons/file-types/prettier.svg",
+    "packages/ui/src/assets/icons/file-types/prisma.svg",
+    "packages/ui/src/assets/icons/file-types/processing.svg",
+    "packages/ui/src/assets/icons/file-types/prolog.svg",
+    "packages/ui/src/assets/icons/file-types/prompt.svg",
+    "packages/ui/src/assets/icons/file-types/proto.svg",
+    "packages/ui/src/assets/icons/file-types/protractor.svg",
+    "packages/ui/src/assets/icons/file-types/pug.svg",
+    "packages/ui/src/assets/icons/file-types/puppet.svg",
+    "packages/ui/src/assets/icons/file-types/puppeteer.svg",
+    "packages/ui/src/assets/icons/file-types/purescript.svg",
+    "packages/ui/src/assets/icons/file-types/python-misc.svg",
+    "packages/ui/src/assets/icons/file-types/python.svg",
+    "packages/ui/src/assets/icons/file-types/pytorch.svg",
+    "packages/ui/src/assets/icons/file-types/qsharp.svg",
+    "packages/ui/src/assets/icons/file-types/quarto.svg",
+    "packages/ui/src/assets/icons/file-types/quasar.svg",
+    "packages/ui/src/assets/icons/file-types/quokka.svg",
+    "packages/ui/src/assets/icons/file-types/qwik.svg",
+    "packages/ui/src/assets/icons/file-types/r.svg",
+    "packages/ui/src/assets/icons/file-types/racket.svg",
+    "packages/ui/src/assets/icons/file-types/raml.svg",
+    "packages/ui/src/assets/icons/file-types/razor.svg",
+    "packages/ui/src/assets/icons/file-types/rbxmk.svg",
+    "packages/ui/src/assets/icons/file-types/rc.svg",
+    "packages/ui/src/assets/icons/file-types/react.svg",
+    "packages/ui/src/assets/icons/file-types/react_ts.svg",
+    "packages/ui/src/assets/icons/file-types/readme.svg",
+    "packages/ui/src/assets/icons/file-types/reason.svg",
+    "packages/ui/src/assets/icons/file-types/red.svg",
+    "packages/ui/src/assets/icons/file-types/redux-action.svg",
+    "packages/ui/src/assets/icons/file-types/redux-reducer.svg",
+    "packages/ui/src/assets/icons/file-types/redux-selector.svg",
+    "packages/ui/src/assets/icons/file-types/redux-store.svg",
+    "packages/ui/src/assets/icons/file-types/regedit.svg",
+    "packages/ui/src/assets/icons/file-types/remark.svg",
+    "packages/ui/src/assets/icons/file-types/remix.svg",
+    "packages/ui/src/assets/icons/file-types/remix_light.svg",
+    "packages/ui/src/assets/icons/file-types/renovate.svg",
+    "packages/ui/src/assets/icons/file-types/replit.svg",
+    "packages/ui/src/assets/icons/file-types/rescript-interface.svg",
+    "packages/ui/src/assets/icons/file-types/rescript.svg",
+    "packages/ui/src/assets/icons/file-types/restql.svg",
+    "packages/ui/src/assets/icons/file-types/riot.svg",
+    "packages/ui/src/assets/icons/file-types/roadmap.svg",
+    "packages/ui/src/assets/icons/file-types/roblox.svg",
+    "packages/ui/src/assets/icons/file-types/robot.svg",
+    "packages/ui/src/assets/icons/file-types/robots.svg",
+    "packages/ui/src/assets/icons/file-types/rocket.svg",
+    "packages/ui/src/assets/icons/file-types/rojo.svg",
+    "packages/ui/src/assets/icons/file-types/rollup.svg",
+    "packages/ui/src/assets/icons/file-types/rome.svg",
+    "packages/ui/src/assets/icons/file-types/routing.svg",
+    "packages/ui/src/assets/icons/file-types/rspec.svg",
+    "packages/ui/src/assets/icons/file-types/rubocop.svg",
+    "packages/ui/src/assets/icons/file-types/rubocop_light.svg",
+    "packages/ui/src/assets/icons/file-types/ruby.svg",
+    "packages/ui/src/assets/icons/file-types/ruff.svg",
+    "packages/ui/src/assets/icons/file-types/rust.svg",
+    "packages/ui/src/assets/icons/file-types/salesforce.svg",
+    "packages/ui/src/assets/icons/file-types/san.svg",
+    "packages/ui/src/assets/icons/file-types/sas.svg",
+    "packages/ui/src/assets/icons/file-types/sass.svg",
+    "packages/ui/src/assets/icons/file-types/sbt.svg",
+    "packages/ui/src/assets/icons/file-types/scala.svg",
+    "packages/ui/src/assets/icons/file-types/scheme.svg",
+    "packages/ui/src/assets/icons/file-types/scons.svg",
+    "packages/ui/src/assets/icons/file-types/scons_light.svg",
+    "packages/ui/src/assets/icons/file-types/screwdriver.svg",
+    "packages/ui/src/assets/icons/file-types/search.svg",
+    "packages/ui/src/assets/icons/file-types/semantic-release.svg",
+    "packages/ui/src/assets/icons/file-types/semantic-release_light.svg",
+    "packages/ui/src/assets/icons/file-types/semgrep.svg",
+    "packages/ui/src/assets/icons/file-types/sentry.svg",
+    "packages/ui/src/assets/icons/file-types/sequelize.svg",
+    "packages/ui/src/assets/icons/file-types/serverless.svg",
+    "packages/ui/src/assets/icons/file-types/settings.svg",
+    "packages/ui/src/assets/icons/file-types/shader.svg",
+    "packages/ui/src/assets/icons/file-types/silverstripe.svg",
+    "packages/ui/src/assets/icons/file-types/simulink.svg",
+    "packages/ui/src/assets/icons/file-types/siyuan.svg",
+    "packages/ui/src/assets/icons/file-types/sketch.svg",
+    "packages/ui/src/assets/icons/file-types/slim.svg",
+    "packages/ui/src/assets/icons/file-types/slint.svg",
+    "packages/ui/src/assets/icons/file-types/slug.svg",
+    "packages/ui/src/assets/icons/file-types/smarty.svg",
+    "packages/ui/src/assets/icons/file-types/sml.svg",
+    "packages/ui/src/assets/icons/file-types/snakemake.svg",
+    "packages/ui/src/assets/icons/file-types/snapcraft.svg",
+    "packages/ui/src/assets/icons/file-types/snowpack.svg",
+    "packages/ui/src/assets/icons/file-types/snowpack_light.svg",
+    "packages/ui/src/assets/icons/file-types/snyk.svg",
+    "packages/ui/src/assets/icons/file-types/solidity.svg",
+    "packages/ui/src/assets/icons/file-types/sonarcloud.svg",
+    "packages/ui/src/assets/icons/file-types/spwn.svg",
+    "packages/ui/src/assets/icons/file-types/stackblitz.svg",
+    "packages/ui/src/assets/icons/file-types/stan.svg",
+    "packages/ui/src/assets/icons/file-types/steadybit.svg",
+    "packages/ui/src/assets/icons/file-types/stencil.svg",
+    "packages/ui/src/assets/icons/file-types/stitches.svg",
+    "packages/ui/src/assets/icons/file-types/stitches_light.svg",
+    "packages/ui/src/assets/icons/file-types/storybook.svg",
+    "packages/ui/src/assets/icons/file-types/stryker.svg",
+    "packages/ui/src/assets/icons/file-types/stylable.svg",
+    "packages/ui/src/assets/icons/file-types/stylelint.svg",
+    "packages/ui/src/assets/icons/file-types/stylelint_light.svg",
+    "packages/ui/src/assets/icons/file-types/stylus.svg",
+    "packages/ui/src/assets/icons/file-types/sublime.svg",
+    "packages/ui/src/assets/icons/file-types/subtitles.svg",
+    "packages/ui/src/assets/icons/file-types/supabase.svg",
+    "packages/ui/src/assets/icons/file-types/svelte.svg",
+    "packages/ui/src/assets/icons/file-types/svg.svg",
+    "packages/ui/src/assets/icons/file-types/svgo.svg",
+    "packages/ui/src/assets/icons/file-types/svgr.svg",
+    "packages/ui/src/assets/icons/file-types/swagger.svg",
+    "packages/ui/src/assets/icons/file-types/sway.svg",
+    "packages/ui/src/assets/icons/file-types/swc.svg",
+    "packages/ui/src/assets/icons/file-types/swift.svg",
+    "packages/ui/src/assets/icons/file-types/syncpack.svg",
+    "packages/ui/src/assets/icons/file-types/systemd.svg",
+    "packages/ui/src/assets/icons/file-types/systemd_light.svg",
+    "packages/ui/src/assets/icons/file-types/table.svg",
+    "packages/ui/src/assets/icons/file-types/tailwindcss.svg",
+    "packages/ui/src/assets/icons/file-types/taskfile.svg",
+    "packages/ui/src/assets/icons/file-types/tauri.svg",
+    "packages/ui/src/assets/icons/file-types/taze.svg",
+    "packages/ui/src/assets/icons/file-types/tcl.svg",
+    "packages/ui/src/assets/icons/file-types/teal.svg",
+    "packages/ui/src/assets/icons/file-types/templ.svg",
+    "packages/ui/src/assets/icons/file-types/template.svg",
+    "packages/ui/src/assets/icons/file-types/terraform.svg",
+    "packages/ui/src/assets/icons/file-types/test-js.svg",
+    "packages/ui/src/assets/icons/file-types/test-jsx.svg",
+    "packages/ui/src/assets/icons/file-types/test-ts.svg",
+    "packages/ui/src/assets/icons/file-types/tex.svg",
+    "packages/ui/src/assets/icons/file-types/textlint.svg",
+    "packages/ui/src/assets/icons/file-types/tilt.svg",
+    "packages/ui/src/assets/icons/file-types/tldraw.svg",
+    "packages/ui/src/assets/icons/file-types/tldraw_light.svg",
+    "packages/ui/src/assets/icons/file-types/tobi.svg",
+    "packages/ui/src/assets/icons/file-types/tobimake.svg",
+    "packages/ui/src/assets/icons/file-types/todo.svg",
+    "packages/ui/src/assets/icons/file-types/toml.svg",
+    "packages/ui/src/assets/icons/file-types/toml_light.svg",
+    "packages/ui/src/assets/icons/file-types/travis.svg",
+    "packages/ui/src/assets/icons/file-types/tree.svg",
+    "packages/ui/src/assets/icons/file-types/trigger.svg",
+    "packages/ui/src/assets/icons/file-types/tsconfig.svg",
+    "packages/ui/src/assets/icons/file-types/tsdoc.svg",
+    "packages/ui/src/assets/icons/file-types/tsil.svg",
+    "packages/ui/src/assets/icons/file-types/tune.svg",
+    "packages/ui/src/assets/icons/file-types/turborepo.svg",
+    "packages/ui/src/assets/icons/file-types/turborepo_light.svg",
+    "packages/ui/src/assets/icons/file-types/twig.svg",
+    "packages/ui/src/assets/icons/file-types/twine.svg",
+    "packages/ui/src/assets/icons/file-types/typescript-def.svg",
+    "packages/ui/src/assets/icons/file-types/typescript.svg",
+    "packages/ui/src/assets/icons/file-types/typst.svg",
+    "packages/ui/src/assets/icons/file-types/umi.svg",
+    "packages/ui/src/assets/icons/file-types/uml.svg",
+    "packages/ui/src/assets/icons/file-types/uml_light.svg",
+    "packages/ui/src/assets/icons/file-types/unity.svg",
+    "packages/ui/src/assets/icons/file-types/unocss.svg",
+    "packages/ui/src/assets/icons/file-types/url.svg",
+    "packages/ui/src/assets/icons/file-types/uv.svg",
+    "packages/ui/src/assets/icons/file-types/vagrant.svg",
+    "packages/ui/src/assets/icons/file-types/vala.svg",
+    "packages/ui/src/assets/icons/file-types/vanilla-extract.svg",
+    "packages/ui/src/assets/icons/file-types/varnish.svg",
+    "packages/ui/src/assets/icons/file-types/vedic.svg",
+    "packages/ui/src/assets/icons/file-types/velite.svg",
+    "packages/ui/src/assets/icons/file-types/velocity.svg",
+    "packages/ui/src/assets/icons/file-types/vercel.svg",
+    "packages/ui/src/assets/icons/file-types/vercel_light.svg",
+    "packages/ui/src/assets/icons/file-types/verdaccio.svg",
+    "packages/ui/src/assets/icons/file-types/verified.svg",
+    "packages/ui/src/assets/icons/file-types/verilog.svg",
+    "packages/ui/src/assets/icons/file-types/vfl.svg",
+    "packages/ui/src/assets/icons/file-types/video.svg",
+    "packages/ui/src/assets/icons/file-types/vim.svg",
+    "packages/ui/src/assets/icons/file-types/virtual.svg",
+    "packages/ui/src/assets/icons/file-types/visualstudio.svg",
+    "packages/ui/src/assets/icons/file-types/vite.svg",
+    "packages/ui/src/assets/icons/file-types/vitest.svg",
+    "packages/ui/src/assets/icons/file-types/vlang.svg",
+    "packages/ui/src/assets/icons/file-types/vscode.svg",
+    "packages/ui/src/assets/icons/file-types/vue-config.svg",
+    "packages/ui/src/assets/icons/file-types/vue.svg",
+    "packages/ui/src/assets/icons/file-types/vuex-store.svg",
+    "packages/ui/src/assets/icons/file-types/wakatime.svg",
+    "packages/ui/src/assets/icons/file-types/wakatime_light.svg",
+    "packages/ui/src/assets/icons/file-types/wallaby.svg",
+    "packages/ui/src/assets/icons/file-types/wally.svg",
+    "packages/ui/src/assets/icons/file-types/watchman.svg",
+    "packages/ui/src/assets/icons/file-types/webassembly.svg",
+    "packages/ui/src/assets/icons/file-types/webhint.svg",
+    "packages/ui/src/assets/icons/file-types/webpack.svg",
+    "packages/ui/src/assets/icons/file-types/wepy.svg",
+    "packages/ui/src/assets/icons/file-types/werf.svg",
+    "packages/ui/src/assets/icons/file-types/windicss.svg",
+    "packages/ui/src/assets/icons/file-types/wolframlanguage.svg",
+    "packages/ui/src/assets/icons/file-types/word.svg",
+    "packages/ui/src/assets/icons/file-types/wrangler.svg",
+    "packages/ui/src/assets/icons/file-types/wxt.svg",
+    "packages/ui/src/assets/icons/file-types/xaml.svg",
+    "packages/ui/src/assets/icons/file-types/xmake.svg",
+    "packages/ui/src/assets/icons/file-types/xml.svg",
+    "packages/ui/src/assets/icons/file-types/yaml.svg",
+    "packages/ui/src/assets/icons/file-types/yang.svg",
+    "packages/ui/src/assets/icons/file-types/yarn.svg",
+    "packages/ui/src/assets/icons/file-types/zeabur.svg",
+    "packages/ui/src/assets/icons/file-types/zeabur_light.svg",
+    "packages/ui/src/assets/icons/file-types/zig.svg",
+    "packages/ui/src/assets/icons/file-types/zip.svg",
+    "packages/ui/src/assets/icons/provider/302ai.svg",
+    "packages/ui/src/assets/icons/provider/abacus.svg",
+    "packages/ui/src/assets/icons/provider/aihubmix.svg",
+    "packages/ui/src/assets/icons/provider/alibaba-cn.svg",
+    "packages/ui/src/assets/icons/provider/alibaba-coding-plan-cn.svg",
+    "packages/ui/src/assets/icons/provider/alibaba-coding-plan.svg",
+    "packages/ui/src/assets/icons/provider/alibaba.svg",
+    "packages/ui/src/assets/icons/provider/amazon-bedrock.svg",
+    "packages/ui/src/assets/icons/provider/anthropic.svg",
+    "packages/ui/src/assets/icons/provider/azure-cognitive-services.svg",
+    "packages/ui/src/assets/icons/provider/azure.svg",
+    "packages/ui/src/assets/icons/provider/bailing.svg",
+    "packages/ui/src/assets/icons/provider/baseten.svg",
+    "packages/ui/src/assets/icons/provider/berget.svg",
+    "packages/ui/src/assets/icons/provider/cerebras.svg",
+    "packages/ui/src/assets/icons/provider/chutes.svg",
+    "packages/ui/src/assets/icons/provider/clarifai.svg",
+    "packages/ui/src/assets/icons/provider/claude-agent.svg",
+    "packages/ui/src/assets/icons/provider/cloudferro-sherlock.svg",
+    "packages/ui/src/assets/icons/provider/cloudflare-ai-gateway.svg",
+    "packages/ui/src/assets/icons/provider/cloudflare-workers-ai.svg",
+    "packages/ui/src/assets/icons/provider/cohere.svg",
+    "packages/ui/src/assets/icons/provider/cortecs.svg",
+    "packages/ui/src/assets/icons/provider/deepinfra.svg",
+    "packages/ui/src/assets/icons/provider/deepseek.svg",
+    "packages/ui/src/assets/icons/provider/digitalocean.svg",
+    "packages/ui/src/assets/icons/provider/dinference.svg",
+    "packages/ui/src/assets/icons/provider/drun.svg",
+    "packages/ui/src/assets/icons/provider/evroc.svg",
+    "packages/ui/src/assets/icons/provider/fastrouter.svg",
+    "packages/ui/src/assets/icons/provider/fireworks-ai.svg",
+    "packages/ui/src/assets/icons/provider/firmware.svg",
+    "packages/ui/src/assets/icons/provider/friendli.svg",
+    "packages/ui/src/assets/icons/provider/github-copilot.svg",
+    "packages/ui/src/assets/icons/provider/github-models.svg",
+    "packages/ui/src/assets/icons/provider/gitlab.svg",
+    "packages/ui/src/assets/icons/provider/google-ai-plan.svg",
+    "packages/ui/src/assets/icons/provider/google-vertex-anthropic.svg",
+    "packages/ui/src/assets/icons/provider/google-vertex.svg",
+    "packages/ui/src/assets/icons/provider/google.svg",
+    "packages/ui/src/assets/icons/provider/groq.svg",
+    "packages/ui/src/assets/icons/provider/helicone.svg",
+    "packages/ui/src/assets/icons/provider/huggingface.svg",
+    "packages/ui/src/assets/icons/provider/iflowcn.svg",
+    "packages/ui/src/assets/icons/provider/inception.svg",
+    "packages/ui/src/assets/icons/provider/inference.svg",
+    "packages/ui/src/assets/icons/provider/io-net.svg",
+    "packages/ui/src/assets/icons/provider/jiekou.svg",
+    "packages/ui/src/assets/icons/provider/kilo.svg",
+    "packages/ui/src/assets/icons/provider/kimi-for-coding.svg",
+    "packages/ui/src/assets/icons/provider/kuae-cloud-coding-plan.svg",
+    "packages/ui/src/assets/icons/provider/llama.svg",
+    "packages/ui/src/assets/icons/provider/lmstudio.svg",
+    "packages/ui/src/assets/icons/provider/lucidquery.svg",
+    "packages/ui/src/assets/icons/provider/meganova.svg",
+    "packages/ui/src/assets/icons/provider/meituan.svg",
+    "packages/ui/src/assets/icons/provider/meta.svg",
+    "packages/ui/src/assets/icons/provider/minimax-cn-coding-plan.svg",
+    "packages/ui/src/assets/icons/provider/minimax-cn.svg",
+    "packages/ui/src/assets/icons/provider/minimax-coding-plan.svg",
+    "packages/ui/src/assets/icons/provider/minimax.svg",
+    "packages/ui/src/assets/icons/provider/mistral.svg",
+    "packages/ui/src/assets/icons/provider/moark.svg",
+    "packages/ui/src/assets/icons/provider/modelscope.svg",
+    "packages/ui/src/assets/icons/provider/moonshotai-cn.svg",
+    "packages/ui/src/assets/icons/provider/moonshotai.svg",
+    "packages/ui/src/assets/icons/provider/morph.svg",
+    "packages/ui/src/assets/icons/provider/nano-gpt.svg",
+    "packages/ui/src/assets/icons/provider/nebius.svg",
+    "packages/ui/src/assets/icons/provider/nova.svg",
+    "packages/ui/src/assets/icons/provider/novita-ai.svg",
+    "packages/ui/src/assets/icons/provider/nvidia.svg",
+    "packages/ui/src/assets/icons/provider/ollama-cloud.svg",
+    "packages/ui/src/assets/icons/provider/openai.svg",
+    "packages/ui/src/assets/icons/provider/opencode-go.svg",
+    "packages/ui/src/assets/icons/provider/opencode.svg",
+    "packages/ui/src/assets/icons/provider/openrouter.svg",
+    "packages/ui/src/assets/icons/provider/ovhcloud.svg",
+    "packages/ui/src/assets/icons/provider/perplexity-agent.svg",
+    "packages/ui/src/assets/icons/provider/perplexity.svg",
+    "packages/ui/src/assets/icons/provider/poe.svg",
+    "packages/ui/src/assets/icons/provider/privatemode-ai.svg",
+    "packages/ui/src/assets/icons/provider/qihang-ai.svg",
+    "packages/ui/src/assets/icons/provider/qiniu-ai.svg",
+    "packages/ui/src/assets/icons/provider/reflection.svg",
+    "packages/ui/src/assets/icons/provider/requesty.svg",
+    "packages/ui/src/assets/icons/provider/sap-ai-core.svg",
+    "packages/ui/src/assets/icons/provider/scaleway.svg",
+    "packages/ui/src/assets/icons/provider/siliconflow-cn.svg",
+    "packages/ui/src/assets/icons/provider/siliconflow.svg",
+    "packages/ui/src/assets/icons/provider/stackit.svg",
+    "packages/ui/src/assets/icons/provider/stepfun.svg",
+    "packages/ui/src/assets/icons/provider/submodel.svg",
+    "packages/ui/src/assets/icons/provider/synthetic.svg",
+    "packages/ui/src/assets/icons/provider/tencent-coding-plan.svg",
+    "packages/ui/src/assets/icons/provider/tencent.svg",
+    "packages/ui/src/assets/icons/provider/thinkingmachines.svg",
+    "packages/ui/src/assets/icons/provider/togetherai.svg",
+    "packages/ui/src/assets/icons/provider/upstage.svg",
+    "packages/ui/src/assets/icons/provider/v0.svg",
+    "packages/ui/src/assets/icons/provider/venice.svg",
+    "packages/ui/src/assets/icons/provider/vercel.svg",
+    "packages/ui/src/assets/icons/provider/vivgrid.svg",
+    "packages/ui/src/assets/icons/provider/vultr.svg",
+    "packages/ui/src/assets/icons/provider/wandb.svg",
+    "packages/ui/src/assets/icons/provider/xai.svg",
+    "packages/ui/src/assets/icons/provider/xiaomi.svg",
+    "packages/ui/src/assets/icons/provider/zai-coding-plan.svg",
+    "packages/ui/src/assets/icons/provider/zai.svg",
+    "packages/ui/src/assets/icons/provider/zenmux.svg",
+    "packages/ui/src/assets/icons/provider/zhipuai-coding-plan.svg",
+    "packages/ui/src/assets/icons/provider/zhipuai.svg",
+    "packages/ui/src/assets/images/social-share-black.png",
+    "packages/ui/src/assets/images/social-share-zen.png",
+    "packages/ui/src/assets/images/social-share.png",
+    "packages/ui/src/components/app-icons/sprite.svg",
+    "packages/ui/src/components/file-icons/sprite.svg",
+    "packages/ui/src/components/provider-icons/sprite.svg",
+    "packages/ui/src/data-display/line-comment/quote-check.svg"
+  ],
+  "excluded": [
+    {
+      "path": "packages/ai/examples/assets/hello.mp3",
+      "reasons": [
+        "flagged-category:audio",
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/ai/examples/assets/photo.jpg",
+      "reasons": [
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/core/test/fixtures/pdf/owner-aes128.pdf",
+      "reasons": [
+        "flagged-category:pdf",
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/core/test/fixtures/pdf/owner-aes256-r5.pdf",
+      "reasons": [
+        "flagged-category:pdf",
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/core/test/fixtures/pdf/owner-aes256.pdf",
+      "reasons": [
+        "flagged-category:pdf",
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/core/test/fixtures/pdf/owner-rc4.pdf",
+      "reasons": [
+        "flagged-category:pdf",
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/core/test/fixtures/pdf/owner-rc40.pdf",
+      "reasons": [
+        "flagged-category:pdf",
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/core/test/fixtures/pdf/plain.pdf",
+      "reasons": [
+        "flagged-category:pdf",
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/core/test/fixtures/pdf/user-aes128.pdf",
+      "reasons": [
+        "flagged-category:pdf",
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/core/test/fixtures/pdf/user-aes256-r5.pdf",
+      "reasons": [
+        "flagged-category:pdf",
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/core/test/fixtures/pdf/user-aes256.pdf",
+      "reasons": [
+        "flagged-category:pdf",
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/core/test/fixtures/pdf/user-rc4.pdf",
+      "reasons": [
+        "flagged-category:pdf",
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/core/test/fixtures/pdf/user-rc40.pdf",
+      "reasons": [
+        "flagged-category:pdf",
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/tui/test/fixture/media/image.png",
+      "reasons": [
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/tui/test/fixture/media/video-long.mp4",
+      "reasons": [
+        "flagged-category:video",
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/tui/test/fixture/media/video-only.mp4",
+      "reasons": [
+        "flagged-category:video",
+        "no-licence-in-package"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-01.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-01.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-02.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-02.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-03.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-03.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-04.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-04.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-05.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-05.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-06.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-06.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-07.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-07.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-08.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-08.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-09.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-09.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-10.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/alert-10.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-01.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-01.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-02.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-02.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-03.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-03.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-04.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-04.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-05.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-05.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-06.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-06.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-07.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-07.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-08.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-08.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-09.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-09.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-10.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/bip-bop-10.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-01.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-01.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-02.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-02.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-03.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-03.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-04.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-04.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-05.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-05.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-06.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-06.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-07.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-07.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-08.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-08.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-09.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-09.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-10.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-10.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-11.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-11.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-12.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/nope-12.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/staplebops-01.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/staplebops-01.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/staplebops-02.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/staplebops-02.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/staplebops-03.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/staplebops-03.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/staplebops-04.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/staplebops-04.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/staplebops-05.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/staplebops-05.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/staplebops-06.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/staplebops-06.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/staplebops-07.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/staplebops-07.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/yup-01.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/yup-01.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/yup-02.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/yup-02.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/yup-03.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/yup-03.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/yup-04.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/yup-04.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/yup-05.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/yup-05.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/yup-06.aac",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/audio/yup-06.mp3",
+      "reasons": [
+        "flagged-category:audio"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/fonts/Inter.ttf",
+      "reasons": [
+        "flagged-category:font"
+      ]
+    },
+    {
+      "path": "packages/ui/src/assets/fonts/JetBrainsMonoNerdFontMono-Regular.woff2",
+      "reasons": [
+        "flagged-category:font"
+      ]
+    }
+  ]
+}

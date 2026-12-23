@@ -303,6 +303,31 @@ sets, mp3+aac pairs) plus `packages/ai/examples/assets/hello.mp3`,
 same caveat. This inventory is a census, not a clearance: ship stays
 NO-GO until legal clears font/audio provenance.
 
+## Asset build allowlist gate (2026-12-23)
+
+`node cli/scripts/asset-gate.mjs --check` is the build-side enforcement
+of the inventory above; CI runs it as its own step plus
+`cli/test/asset-gate.test.mjs` (6 tests). Shipped-cleared means
+non-flagged category (image only) with a licence file inside its own
+package. Fonts, audio, PDF and video are flagged uncleared and always
+excluded — even with a licence in package, since an adjacent MIT licence
+does not establish font/audio provenance — as are images carrying only
+the upstream root licence.
+
+Exact gate result on the current tree: census 1,345 assets matching
+`cli/ASSETS.json` (paths and SHA-256), shipped-cleared 1,237, excluded
+108 (106 flagged + `packages/ai/examples/assets/photo.jpg` and
+`packages/tui/test/fixture/media/image.png`), uncleared artefacts in
+the shipped set 0, notices carried with the shipped set: `LICENSE` and
+`packages/ui/LICENSE` (both verified present in the tree). The derived
+allowlist is committed as `cli/ASSET-ALLOWLIST.json`
+(`asset-gate.mjs --write` regenerates it; `--check` fails if stale, if
+the census drifts from the expected 1,345/106/1,237/108, if any
+exclusion is missing or unreasoned, or if a notice file disappears).
+This is enforcement of current policy, not legal clearance: provenance
+is still unknown for every asset and ship stays NO-GO until legal
+review.
+
 ## Packaging prototype: compiled binary (2026-12-23)
 
 `node cli/scripts/package-prototype.mjs` builds the fork with
