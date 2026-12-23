@@ -148,6 +148,13 @@ export function egressDecision(url, { explicit = false } = {}) {
   if (loopback) {
     return { allow: true, category: "loopback", reason: "local fork serve/mock", host };
   }
+  // Non-loopback egress is 443 only (core bugfix nordicnode008,
+  // 2026-12-23: egress any-port). A BYOK/explicit host on :22/:8443
+  // is not the provider API/MCP endpoint the user configured, and
+  // must not inherit the allowance (port-scanning/SSRF pivot).
+  if (parsed.port && parsed.port !== "443") {
+    return { allow: false, category: "port", reason: "non-443 egress port denied", host };
+  }
   if (isNonPublicIp(host)) {
     return {
       allow: false,
@@ -180,6 +187,37 @@ export function egressDecision(url, { explicit = false } = {}) {
   return explicit
     ? { allow: true, category: "explicit", reason: "user-configured destination (e.g. MCP)", host }
     : { allow: false, category: "unknown", reason: "unknown host denied by default", host };
+}
+
+/**
+ * Redirect policy (core bugfix nordicnode008, 2026-12-23: anthropic
+ * redirect key leak). A redirect must never carry the user's BYOK
+ * credential to a different host: cross-host redirects with
+ * credentials attached are denied outright, and cross-host redirects
+ * without credentials are re-evaluated as unconfigured (explicit
+ * does not transfer — the user configured the original host, not
+ * wherever it points). Same-host redirects re-evaluate normally.
+ */
+export function egressRedirectDecision(fromUrl, toUrl, { explicit = false, credentials = false } = {}) {
+  let from;
+  let to;
+  try {
+    from = new URL(fromUrl);
+    to = new URL(toUrl, from);
+  } catch {
+    return { allow: false, category: "invalid", reason: "unparseable redirect URL", host: null };
+  }
+  const fromHost = from.hostname.toLowerCase().replace(/\.$/, "");
+  const toHost = to.hostname.toLowerCase().replace(/\.$/, "");
+  if (fromHost !== toHost && credentials) {
+    return {
+      allow: false,
+      category: "redirect-credential-leak",
+      reason: "cross-host redirect must not carry credentials",
+      host: toHost,
+    };
+  }
+  return egressDecision(to.href, { explicit: fromHost === toHost ? explicit : false });
 }
 
 export function assertEgressAllowed(url, options) {
