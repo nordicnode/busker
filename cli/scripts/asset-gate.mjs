@@ -259,6 +259,12 @@ export function runGate({
 
   errors.push(...verifyAllowlist(inventory, allowlist, exists));
 
+  // Busker's own NOTICE (fork attribution, PR #29) must ship with any
+  // build carrying the allowlisted assets.
+  if (!existsSync(join(cliDir, "NOTICE"))) {
+    errors.push("cli/NOTICE missing; shipped set must carry Busker NOTICE");
+  }
+
   if (committedAllowlistText !== null) {
     if (committedAllowlistText !== renderAllowlist(allowlist)) {
       errors.push(

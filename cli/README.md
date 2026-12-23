@@ -319,7 +319,8 @@ Exact gate result on the current tree: census 1,345 assets matching
 108 (106 flagged + `packages/ai/examples/assets/photo.jpg` and
 `packages/tui/test/fixture/media/image.png`), uncleared artefacts in
 the shipped set 0, notices carried with the shipped set: `LICENSE` and
-`packages/ui/LICENSE` (both verified present in the tree). The derived
+`packages/ui/LICENSE` (both verified present in the tree), plus
+Busker's own `cli/NOTICE`, whose presence the gate also requires. The derived
 allowlist is committed as `cli/ASSET-ALLOWLIST.json`
 (`asset-gate.mjs --write` regenerates it; `--check` fails if stale, if
 the census drifts from the expected 1,345/106/1,237/108, if any
@@ -369,3 +370,25 @@ wrapper spawns it or they are baked in, and its version string is
 branch-derived (`v0.0.0-feat-...`). Default build output is
 `cli/dist/package-prototype/` (gitignored), not tmpdir: the binary
 filled a 512 MB tmpfs `/tmp` mid-build (ENOSPC).
+
+## NOTICE + egress allowlist (2026-12-23)
+
+`cli/NOTICE` lands the legal peer's (nordicnode008@gmail.com)
+attribution text: independent fork of OpenCode, non-affiliation
+adjacent, upstream MIT text verbatim, fork base
+`1b18877181a7c61336769ab1ee4e189403096872`, third-party rows via
+THIRD_PARTY_NOTICES/in-CLI licences, unknown = exclude, SBOM flags
+recorded (918/921 known, UNKNOWN 3, LGPL/MPL/proprietary-SDK/CC-BY
+flags above). No Busker licence is granted by the notice and no
+licence file is added by assumption: licence/D1 remains Mikey's
+decision. Census, not clearance; ship stays NO-GO.
+
+Egress is default-deny (`docs/egress-allowlist.md`,
+`cli/src/busker/egress.mjs`): Zen/auth/Console/inference/share,
+auto-update, models catalog, app proxy, tunnel, Figma, Exa-by-default
+and telemetry hosts are denied, as are unknown hosts. Only
+explicitly user-configured destinations are allowed: direct BYOK
+providers (Anthropic/DeepSeek/OpenAI/Google/OpenRouter, user's own
+key, device → provider, never via Busker), user-configured MCP
+servers, and loopback. `forkEnv` already defaults autoupdate/models
+fetch off and strips `OPENCODE_API_KEY`.

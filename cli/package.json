@@ -9,9 +9,9 @@
   "name": "@busker/cli",
   "private": true,
   "scripts": {
-    "lint": "node --check bin/busker.js && node --check src/cli.mjs && node --check src/busker/fork.mjs && node --check src/busker/fork-entry.mjs && node --check scripts/sbom.mjs && node --check scripts/sbom-licences.mjs && node --check scripts/cache-harness.mjs && node --check scripts/asset-inventory.mjs && node --check scripts/package-prototype.mjs && node --check scripts/asset-gate.mjs",
-    "test": "node --test test/cli.test.mjs test/sbom.test.mjs test/sbom-licences.test.mjs test/cache-harness.test.mjs test/asset-inventory.test.mjs test/asset-gate.test.mjs test/package-prototype.test.mjs && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s godot/loader/tests && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s godot/installer/tests",
-    "typecheck": "node --check bin/busker.js && node --check src/cli.mjs && node --check src/busker/fork.mjs && node --check src/busker/fork-entry.mjs && node --check scripts/sbom.mjs && node --check scripts/sbom-licences.mjs && node --check scripts/cache-harness.mjs && node --check scripts/asset-inventory.mjs && node --check scripts/package-prototype.mjs && node --check scripts/asset-gate.mjs"
+    "lint": "node --check bin/busker.js && node --check src/cli.mjs && node --check src/busker/fork.mjs && node --check src/busker/fork-entry.mjs && node --check src/busker/egress.mjs && node --check scripts/sbom.mjs && node --check scripts/sbom-licences.mjs && node --check scripts/cache-harness.mjs && node --check scripts/asset-inventory.mjs && node --check scripts/package-prototype.mjs && node --check scripts/asset-gate.mjs",
+    "test": "node --test test/cli.test.mjs test/sbom.test.mjs test/sbom-licences.test.mjs test/cache-harness.test.mjs test/asset-inventory.test.mjs test/asset-gate.test.mjs test/package-prototype.test.mjs test/egress.test.mjs && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s godot/loader/tests && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s godot/installer/tests",
+    "typecheck": "node --check bin/busker.js && node --check src/cli.mjs && node --check src/busker/fork.mjs && node --check src/busker/fork-entry.mjs && node --check src/busker/egress.mjs && node --check scripts/sbom.mjs && node --check scripts/sbom-licences.mjs && node --check scripts/cache-harness.mjs && node --check scripts/asset-inventory.mjs && node --check scripts/package-prototype.mjs && node --check scripts/asset-gate.mjs"
   },
   "type": "module",
   "version": "0.1.0"
