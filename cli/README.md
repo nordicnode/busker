@@ -42,7 +42,11 @@ config (env-var key references only, Anthropic + DeepSeek direct
 included, legal re-check pending). No prompt mutation
 (docs/CACHING.md). Delegation preserves the caller's cwd: the fork
 resolves the session location and project `opencode.json` from
-`process.cwd()`.
+`process.cwd()`. The overlay defaults `OPENCODE_DISABLE_AUTOUPDATE=1`
+and `OPENCODE_DISABLE_MODELS_FETCH=1` for the fork child so Busker
+does not phone home to upstream (opencode.ai updater, models catalog
+fetch); an explicit user value for either var always wins, including
+`0`/`false` to re-enable.
 
 Verified 2026-12-23: `bun install --filter @opencode/cli` in
 `cli/upstream` (665 packages, Bun 1.4.4), fork
