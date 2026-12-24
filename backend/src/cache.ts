@@ -1,4 +1,7 @@
 // Prompt-cache discipline helpers (docs/CACHING.md).
+// PASS 309 selective core hardening (Space 57 tar 9da0f42f vs
+// 829ad4e, repo-native): usage single-read snapshotted (a
+// flipping getter returned hit rate 9), per-turn/gate bounds.
 //
 // Provider prefix caches only reuse a request that starts with the
 // exact same tokens as a stored prefix, so caching is won or lost in
@@ -13,25 +16,35 @@ export interface CacheUsage {
   missTokens: number;
 }
 
-// Snapshot once: token counts are non-negative safe integers.
-// Anything else (NaN, Infinity, negative, fractional, throwing or
-// flipping getters) is garbled provider data: fail closed rather
-// than letting NaN comparisons pass a gate or a getter change the
-// numbers between validation and summation.
+// Per-turn token bound agreeing with session.ts/provider.ts: a
+// turn beyond any request this backend admits is garbled, and
+// bounding it keeps gate sums exact safe integers.
+const MAX_TURN_TOKENS = 10_000_000;
+// The B-018 gate is a scripted 20-turn session; an unbounded
+// turns list is garbled/abusive input, never a bigger sample.
+const MAX_GATE_TURNS = 10_000;
+
+/** Single-read snapshot: a flipping getter cannot validate one
+ * figure and rate another (hit rate must stay within [0, 1]). */
 function snapshotUsage(usage: CacheUsage): CacheUsage | null {
   try {
     if (usage === null || typeof usage !== "object") return null;
-    const hitTokens = usage.hitTokens;
-    const missTokens = usage.missTokens;
+    const hitTokens: unknown = usage.hitTokens;
+    const missTokens: unknown = usage.missTokens;
     if (
       !Number.isSafeInteger(hitTokens) ||
       !Number.isSafeInteger(missTokens) ||
-      hitTokens < 0 ||
-      missTokens < 0
+      (hitTokens as number) < 0 ||
+      (missTokens as number) < 0 ||
+      (hitTokens as number) > MAX_TURN_TOKENS ||
+      (missTokens as number) > MAX_TURN_TOKENS
     ) {
       return null;
     }
-    return { hitTokens, missTokens };
+    return {
+      hitTokens: hitTokens as number,
+      missTokens: missTokens as number,
+    };
   } catch {
     return null;
   }
@@ -61,8 +74,10 @@ export function evaluateCacheGate(turns: CacheUsage[]): CacheGateResult {
     hitTokens: list.reduce((n, t) => n + t.hitTokens, 0),
     missTokens: list.reduce((n, t) => n + t.missTokens, 0),
   });
-  const snaps = Array.isArray(turns) ? turns.map(snapshotUsage) : [];
-  if (!Array.isArray(turns) || snaps.some((t) => t === null)) {
+  const snapped = Array.isArray(turns) && turns.length <= MAX_GATE_TURNS
+    ? turns.map((t) => snapshotUsage(t))
+    : null;
+  if (!snapped || snapped.some((t) => t === null)) {
     return {
       pass: false,
       cumulativeRate: null,
@@ -70,15 +85,19 @@ export function evaluateCacheGate(turns: CacheUsage[]): CacheGateResult {
       reasons: ["invalid cache usage: token counts must be non-negative integers"],
     };
   }
-  const valid = snaps as CacheUsage[];
-  // Scripted window is 20 turns: cumulative is over turns 1-20
-  // (cold turn included) and steady state turns 5-20. Later turns
-  // must neither rescue the steady window nor dilute the cold
-  // turn out of the cumulative rate.
-  const cumulativeRate = cacheHitRate(sum(valid.slice(0, 20)));
-  const steadyStateRate = cacheHitRate(sum(valid.slice(4, 20)));
-  if (turns.length < 20) {
-    reasons.push(`scripted session too short: ${turns.length} turns, need 20`);
+  const rateOf = (list: CacheUsage[]): number | null => {
+    const s = sum(list);
+    const total = s.hitTokens + s.missTokens;
+    return total > 0 ? s.hitTokens / total : null;
+  };
+  // Scripted window is 20 turns: cumulative over turns 1-20 (cold
+  // turn included), steady state turns 5-20. Later turns must
+  // neither rescue the steady window nor dilute the cold turn out
+  // of the cumulative rate.
+  const cumulativeRate = rateOf((snapped as CacheUsage[]).slice(0, 20));
+  const steadyStateRate = rateOf((snapped as CacheUsage[]).slice(4, 20));
+  if ((snapped as CacheUsage[]).length < 20) {
+    reasons.push(`scripted session too short: ${(snapped as CacheUsage[]).length} turns, need 20`);
   }
   if (cumulativeRate === null || cumulativeRate < 0.9) {
     reasons.push("cumulative hit rate below 90%");
