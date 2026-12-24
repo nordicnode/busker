@@ -30,6 +30,11 @@
 
 export const DAILY_PAID_POOL_KV_KEY = "daily-paid-pool";
 export const MAX_ROLLOVER_DAYS = 7;
+/** $1/day interim hard cap: the KV reader, runtime config and
+ * per-user share all refuse a pool above this, so the nightly
+ * writer must cap at it too (an uncapped record read back as
+ * $0, so a real sponsor week funded nothing). */
+export const DAILY_POOL_HARD_CAP_USD_MICROS = 1_000_000;
 /**
  * Share of recognised revenue held back from the pool (basis points).
  * Covers refunds, chargebacks and ad-network clawbacks that can arrive
@@ -279,7 +284,8 @@ export function parseDailyPaidPool(
     const providersRaw = raw.providers;
     if (!Number.isFinite(strictDayMs(today))) return EMPTY_POOL;
     if (day !== today) return EMPTY_POOL;
-    if (!isSafeMicros(pool, 1_000_000)) return EMPTY_POOL;
+    if (!isSafeMicros(pool, DAILY_POOL_HARD_CAP_USD_MICROS))
+      return EMPTY_POOL;
     for (const v of [yesterday, credits, infra]) {
       if (v !== undefined && v !== null && !isSafeMicros(v, 1_000_000_000)) {
         return EMPTY_POOL;

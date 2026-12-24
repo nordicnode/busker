@@ -1,6 +1,7 @@
 import {
   computeDailyPaidPoolUsdMicros,
   DAILY_PAID_POOL_KV_KEY,
+  DAILY_POOL_HARD_CAP_USD_MICROS,
   recognisedRevenueUsdMicros,
   type RevenueEntry,
 } from "./pool.ts";
@@ -81,7 +82,13 @@ interface PoolDayRow {
 
 export interface NightlyResult {
   day: string;
+  /** Capped at the $1/day hard cap the KV reader enforces. */
   poolUsdMicros: number;
+  /** Computed pool before the hard cap; over-cap is reported,
+   * never written to KV (the reader would refuse it as $0)
+   * and never spendable until the cap itself is raised. */
+  uncappedPoolUsdMicros: number;
+  overCapUsdMicros: number;
   yesterdayRevenueUsdMicros: number | null;
   creditsAllottedUsdMicros: number | null;
   fixedInfraUsdMicros: number | null;
@@ -160,6 +167,8 @@ function zeroResult(day: string, error: string | null): NightlyResult {
   return {
     day,
     poolUsdMicros: 0,
+    uncappedPoolUsdMicros: 0,
+    overCapUsdMicros: 0,
     yesterdayRevenueUsdMicros: null,
     creditsAllottedUsdMicros: null,
     fixedInfraUsdMicros: null,
@@ -304,24 +313,35 @@ export async function runNightlyPool(
       rollover = 0;
     }
 
-    const pool = computeDailyPaidPoolUsdMicros({
+    const uncappedPool = computeDailyPaidPoolUsdMicros({
       yesterdayRevenueUsdMicros: recognised,
       creditsAllottedUsdMicros: creditsAllotted,
       fixedInfraUsdMicros: fixedInfra,
       rolloverUsdMicros: rollover,
       sponsorGateOpen,
     });
-    const basePool = computeDailyPaidPoolUsdMicros({
+    const uncappedBase = computeDailyPaidPoolUsdMicros({
       yesterdayRevenueUsdMicros: recognised,
       creditsAllottedUsdMicros: creditsAllotted,
       fixedInfraUsdMicros: fixedInfra,
       rolloverUsdMicros: 0,
       sponsorGateOpen,
     });
+    // Cap at the $1/day hard cap every reader enforces. Before
+    // this, a sponsor week computed a multi-dollar pool, wrote
+    // it to KV, and parseDailyPaidPool refused the record, so
+    // usage/config/completions all saw $0: received sponsor
+    // money funded nothing. Over-cap stays visible in the
+    // result, unspendable until the cap itself is raised.
+    const pool = Math.min(uncappedPool, DAILY_POOL_HARD_CAP_USD_MICROS);
+    const basePool = Math.min(
+      uncappedBase, DAILY_POOL_HARD_CAP_USD_MICROS);
 
     result = {
       day: today,
       poolUsdMicros: pool,
+      uncappedPoolUsdMicros: uncappedPool,
+      overCapUsdMicros: uncappedPool - pool,
       yesterdayRevenueUsdMicros: recognised,
       creditsAllottedUsdMicros: creditsAllotted,
       fixedInfraUsdMicros: fixedInfra,

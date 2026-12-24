@@ -55,6 +55,7 @@ import { createD1AlertStore, createWebhookAlertSink } from "./alerts.ts";
 import { createKvPaidPauseWriter, OverCapGuard } from "./over-cap-guard.ts";
 import { SessionTracker } from "./session.ts";
 import { createD1UsageLedger } from "./usage-ledger.ts";
+import { sponsorPoolConfigView } from "./sponsor-pool-usage.ts";
 
 // House ads stay disabled until HAL flips this on approved
 // destinations/approver (Mikey's call). Placeholder creatives are
@@ -289,6 +290,10 @@ export default {
           tool_loop: toolLoopConfigView(),
           edit_approval: editApprovalConfigView(),
           usage_accounting: usageAccountingConfigView(),
+          // Sponsor -> pool -> usage terms: received-and-
+          // cleared only, house never revenue, $1/day hard
+          // cap, over-cap unspendable. No sponsor claimed.
+          sponsor_pool: sponsorPoolConfigView(),
           models: [],
         }),
         {
