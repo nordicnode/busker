@@ -59,10 +59,16 @@ export function forkEnv(env = process.env, { cwd = process.cwd() } = {}) {
   const allow = [...config.allowEnv];
   if (config.allowOpenCodeKey) allow.push("OPENCODE_API_KEY");
   const { env: scrubbed } = scrubEnv(env, { allow });
+  // Empty/whitespace is not an explicit re-enable: upstream honours
+  // only "1"/"true", so passing "" through would silently turn the
+  // updater / models fetch back on. Only a non-empty explicit value
+  // (including "0"/"false") wins over the Busker default.
+  const disableFlag = (value) =>
+    typeof value === "string" && value.trim().length > 0 ? value : "1";
   const out = {
     ...scrubbed,
-    OPENCODE_DISABLE_AUTOUPDATE: scrubbed.OPENCODE_DISABLE_AUTOUPDATE ?? "1",
-    OPENCODE_DISABLE_MODELS_FETCH: scrubbed.OPENCODE_DISABLE_MODELS_FETCH ?? "1",
+    OPENCODE_DISABLE_AUTOUPDATE: disableFlag(scrubbed.OPENCODE_DISABLE_AUTOUPDATE),
+    OPENCODE_DISABLE_MODELS_FETCH: disableFlag(scrubbed.OPENCODE_DISABLE_MODELS_FETCH),
   };
   const content = buskerConfigContent(env, cwd);
   if (content !== undefined) out.OPENCODE_CONFIG_CONTENT = content;
