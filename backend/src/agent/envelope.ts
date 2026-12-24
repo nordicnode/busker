@@ -151,6 +151,7 @@ export function agentCompactionConfigView() {
     no_gain_refused_before_spend: true,
     prefix_reused_exactly: true,
     new_epoch_signed: true,
+    cache_turn_epoch_labelled: true,
     executes: true,
   };
 }
@@ -418,8 +419,13 @@ export function compactionMarker(epoch: number, compactedItems: number): string 
 /** Epoch of an already-compacted transcript, from its signed
  * marker item; 0 for a transcript that was never compacted. The
  * MAC covers the marker, so the epoch cannot be forged or rewound
- * without invalidating the transcript. */
-function compactionEpochOf(history: HistoryItem[]): number {
+ * without invalidating the transcript. Cache-turn recording labels
+ * each turn with this epoch (routes.ts -> session.ts), so the
+ * mostly-cold first turn of a new epoch is measured separately
+ * instead of averaged into the pre-compaction rate
+ * (docs/CACHING.md rule 4). A compaction turn itself runs against
+ * the old epoch's prefix and is labelled with that epoch. */
+export function transcriptCompactionEpoch(history: HistoryItem[]): number {
   const first = history[0];
   if (!first || first.role !== "user" || first.attachments.length > 0) {
     return 0;
@@ -473,7 +479,7 @@ export function planCompaction(
   if (retainStart <= 0) return { ok: false, reason: "compaction_no_gain" };
   const retainedChars = chars.slice(retainStart)
     .reduce((sum, n) => sum + n, 0);
-  const epoch = compactionEpochOf(history) + 1;
+  const epoch = transcriptCompactionEpoch(history) + 1;
   const marker = compactionMarker(epoch, retainStart);
   const droppedChars = beforeChars - retainedChars;
   const summaryMaxChars = Math.min(
