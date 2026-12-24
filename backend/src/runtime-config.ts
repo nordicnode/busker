@@ -32,7 +32,7 @@
 // code): exactly BETA_CONFIG_SEED below, daily_paid_pool absent
 // ($0), sponsors off, enabling vars unset.
 
-import { KILL_SWITCH_KV_KEY } from "./kill-switch.ts";
+import { isValidPaidPauseReason, KILL_SWITCH_KV_KEY } from "./kill-switch.ts";
 import { isSaneProviderId } from "./provider.ts";
 
 export const RUNTIME_CONFIG_MAX_BYTES = 16_384;
@@ -55,6 +55,10 @@ export interface RuntimeConfig {
   paused: boolean;
   signupsEnabled: boolean;
   poolEnabled: boolean;
+  /** KV paid_enabled (absent = true). False stops every paid
+   * provider route for every tier, Plus included (over-cap pause);
+   * BYOK and $0 promo are unaffected. Garbled config = false. */
+  paidEnabled: boolean;
   adsEnabled: boolean;
   disabledRoutes: string[];
   dailyCapUsdMicros: number;
@@ -66,6 +70,7 @@ const FAIL_CLOSED: RuntimeConfig = Object.freeze({
   paused: true,
   signupsEnabled: false,
   poolEnabled: false,
+  paidEnabled: false,
   adsEnabled: false,
   disabledRoutes: Object.freeze([]) as unknown as string[],
   dailyCapUsdMicros: 0,
@@ -78,6 +83,7 @@ export const BOOTSTRAP_RUNTIME_CONFIG: RuntimeConfig = Object.freeze({
   paused: false,
   signupsEnabled: false,
   poolEnabled: false,
+  paidEnabled: true,
   adsEnabled: false,
   disabledRoutes: Object.freeze([]) as unknown as string[],
   dailyCapUsdMicros: DAILY_CAP_HARD_USD_MICROS,
@@ -91,6 +97,8 @@ export const RUNTIME_CONFIG_KEYS = Object.freeze([
   "global_daily_cap_micro_usd",
   "disabled_routes",
   "model_routes_disabled",
+  "paid_pause_reason",
+  "paid_enabled",
 ]);
 
 function isBool(v: unknown): v is boolean {
@@ -129,6 +137,8 @@ function parseRuntimeConfigInner(value: unknown): RuntimeConfig {
   const capValue = raw.global_daily_cap_micro_usd;
   const disabledRaw = raw.disabled_routes;
   const legacyRaw = raw.model_routes_disabled;
+  const pauseReason = raw.paid_pause_reason;
+  const paidFlag = raw.paid_enabled;
   // Snapshot entries once: sizing and validation see the same list.
   const disabledValue = Array.isArray(disabledRaw)
     ? [...disabledRaw] : disabledRaw;
@@ -140,15 +150,19 @@ function parseRuntimeConfigInner(value: unknown): RuntimeConfig {
     bytes = new TextEncoder().encode(
       JSON.stringify({
         paused, signups, poolFlag, adsFlag, capValue,
-        disabledValue, legacyRoutesValue,
+        disabledValue, legacyRoutesValue, pauseReason, paidFlag,
       }),
     ).length;
   } catch {
     return FAIL_CLOSED;
   }
   if (bytes === 0 || bytes > RUNTIME_CONFIG_MAX_BYTES) return FAIL_CLOSED;
+  // Same rule as kill-switch.ts: a junk reason garbles the value.
+  if (pauseReason !== undefined && !isValidPaidPauseReason(pauseReason)) {
+    return FAIL_CLOSED;
+  }
   if (!isBool(paused)) return FAIL_CLOSED;
-  for (const flag of [signups, poolFlag, adsFlag]) {
+  for (const flag of [signups, poolFlag, adsFlag, paidFlag]) {
     if (flag !== undefined && !isBool(flag)) return FAIL_CLOSED;
   }
   let dailyCap = DAILY_CAP_HARD_USD_MICROS;
@@ -192,6 +206,9 @@ function parseRuntimeConfigInner(value: unknown): RuntimeConfig {
     paused,
     signupsEnabled: signups === true,
     poolEnabled: poolFlag === true,
+    // Only an explicit false pauses paid; absent keeps pre-flag KV
+    // valid. Junk was refused above (whole value closed).
+    paidEnabled: paidFlag !== false,
     adsEnabled: adsFlag === true,
     disabledRoutes: Object.freeze(disabledRoutes) as unknown as string[],
     dailyCapUsdMicros: dailyCap,

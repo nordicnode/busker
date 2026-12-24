@@ -39,6 +39,19 @@ Static page in `site/`, regenerated daily from the dashboard/ledger:
 - model providers in use,
 - every cap/pool change with its reason.
 
+**Estimated spend is its own line (format v2, 2026-12-23).** When a
+paid request's real cost is unknown after dispatch, or the provider
+reported more than the reservation, Busker charges the full
+reservation as a worst case (ADR-0009). Open Books publishes that as
+a separate *estimated* paid-inference line next to the
+*provider-reported* line. The paid-inference total is unchanged and
+still includes the estimates (the conservative direction). Daily
+record `schema_version` 2 (`paid_inference_reported_micros` /
+`paid_inference_estimated_micros`), ledger CSV kind
+`pool_spend_estimated`, snapshot field `pool_spend_estimated_cents`.
+Version 1 records, CSVs and snapshots still read; their split shows
+as unknown, never as $0.
+
 Source data: `revenue_ledger`, `credits`, `usage_ledger`,
 `daily_rollup` (migrations 0001/0002). The page publishes aggregates
 only — never user prompts, code, or per-user data.
