@@ -8,7 +8,11 @@
 // POST /v1/auth/refresh rotates the pair.
 //
 // Rules enforced here:
-// - kill-switch paused stops auth too (hard stop, every tier);
+// - kill-switch paused stops auth too (hard stop, every tier) EXCEPT
+//   a BYOK-tier account (ADR-0004 amendment 2026-12-23): BYOK costs
+//   Busker $0, so a paused BYOK user can still sign in (device flow,
+//   refresh) and authenticate for /v1/usage and byok_direct. Every
+//   other tier stays paused; banned is never admitted;
 // - signups_enabled=false blocks NEW users, existing users still log in;
 // - banned tier never gets a session;
 // - missing GITHUB_OAUTH_CLIENT_ID / SESSION_JWT_SECRET fails closed
@@ -330,25 +334,47 @@ function authConfigError(deps: AuthDeps): Response | null {
   return null;
 }
 
-async function killSwitchError(deps: AuthDeps): Promise<Response | null> {
+function killSwitchPausedResponse(): Response {
+  return json(
+    {
+      error: "kill_switch_paused",
+      message: "Busker is paused by the operator kill-switch. Try again later.",
+    },
+    503,
+  );
+}
+
+/** Kill-switch state for auth. `error` is a dep failure (503
+ * auth_unavailable, never exempt); `paused` is the operator pause,
+ * which only a BYOK-tier account is exempt from (ADR-0004
+ * amendment 2026-12-23). Anything other than an explicit boolean
+ * false is paused. */
+type PauseState =
+  | { kind: "running" }
+  | { kind: "paused"; response: Response }
+  | { kind: "error"; response: Response };
+
+async function pauseState(deps: AuthDeps): Promise<PauseState> {
   let killSwitch: KillSwitchConfig;
+  let paused: unknown;
   try {
     killSwitch = await deps.loadKillSwitch();
+    paused = killSwitch?.paused;
   } catch {
-    return json({ error: "auth_unavailable" }, 503);
+    return { kind: "error", response: json({ error: "auth_unavailable" }, 503) };
   }
-  // Anything other than an explicit boolean false is paused.
-  if (!killSwitch || killSwitch.paused !== false) {
-    return json(
-      {
-        error: "kill_switch_paused",
-        message: "Busker is paused by the operator kill-switch. Try again later.",
-      },
-      503,
-    );
+  if (paused !== false) {
+    return { kind: "paused", response: killSwitchPausedResponse() };
   }
-  return null;
+  return { kind: "running" };
 }
+
+/** Only the BYOK tier is exempt from the pause: it never spends
+ * Busker money (CLI -> provider directly, ADR-0007). */
+function pauseExemptTier(tier: unknown): boolean {
+  return tier === "byok";
+}
+
 
 export async function handleDeviceStart(
   _request: Request,
@@ -356,8 +382,12 @@ export async function handleDeviceStart(
 ): Promise<Response> {
   const configError = authConfigError(deps);
   if (configError) return configError;
-  const paused = await killSwitchError(deps);
-  if (paused) return paused;
+  // A pause still lets the device flow START: it costs nothing (one
+  // GitHub call, no D1 write, no session). The tier is not known
+  // until poll, which issues a session during a pause only to an
+  // existing BYOK-tier account (ADR-0004 amendment 2026-12-23).
+  const state = await pauseState(deps);
+  if (state.kind === "error") return state.response;
 
   const body = (await githubJson(deps, "https://github.com/login/device/code", {
     method: "POST",
@@ -443,13 +473,17 @@ export async function handleDevicePoll(
 ): Promise<Response> {
   const configError = authConfigError(deps);
   if (configError) return configError;
-  const paused = await killSwitchError(deps);
-  if (paused) return paused;
+  const state = await pauseState(deps);
+  if (state.kind === "error") return state.response;
+  // Paused: only an existing BYOK-tier account may get a session.
+  // Every other outcome answers with the pause, as before.
+  const pausedResponse = state.kind === "paused" ? state.response : null;
 
   let body: unknown;
   try {
     body = await request.json();
   } catch {
+    if (pausedResponse) return pausedResponse;
     return json({ error: "invalid_request", detail: "body must be JSON" }, 400);
   }
   const deviceCode =
@@ -458,6 +492,7 @@ export async function handleDevicePoll(
       ? (body as Record<string, unknown>).device_code
       : null;
   if (!isBoundedPrintable(deviceCode, 512)) {
+    if (pausedResponse) return pausedResponse;
     return json(
       { error: "invalid_request", detail: "expected {device_code}" },
       400,
@@ -549,6 +584,13 @@ export async function handleDevicePoll(
   if (existing && (!isBoundedPrintable(existing.id, 128) || !TIERS.has(existing.tier))) {
     return json({ error: "auth_unavailable" }, 503);
   }
+  if (existing?.tier === "banned") {
+    return json({ error: "account_banned" }, 403);
+  }
+  // Paused: no signup, no upsert, no session for any non-BYOK tier.
+  if (pausedResponse && (!existing || !pauseExemptTier(existing.tier))) {
+    return pausedResponse;
+  }
   if (!existing) {
     let killSwitch: KillSwitchConfig;
     try {
@@ -581,6 +623,9 @@ export async function handleDevicePoll(
   if (user.tier === "banned") {
     return json({ error: "account_banned" }, 403);
   }
+  // Re-checked on the stored row: a tier changed between lookup and
+  // upsert never slips a non-BYOK session through a pause.
+  if (pausedResponse && !pauseExemptTier(user.tier)) return pausedResponse;
   return issueSession(deps, user);
 }
 
@@ -590,13 +635,17 @@ export async function handleRefresh(
 ): Promise<Response> {
   const configError = authConfigError(deps);
   if (configError) return configError;
-  const paused = await killSwitchError(deps);
-  if (paused) return paused;
+  const state = await pauseState(deps);
+  if (state.kind === "error") return state.response;
+  // Paused: only a valid BYOK-tier refresh token rotates; anything
+  // else answers with the pause, as before.
+  const pausedResponse = state.kind === "paused" ? state.response : null;
 
   let body: unknown;
   try {
     body = await request.json();
   } catch {
+    if (pausedResponse) return pausedResponse;
     return json({ error: "invalid_request", detail: "body must be JSON" }, 400);
   }
   const refreshToken =
@@ -605,6 +654,7 @@ export async function handleRefresh(
       ? (body as Record<string, unknown>).refresh_token
       : null;
   if (!isBoundedPrintable(refreshToken, MAX_TOKEN_LENGTH)) {
+    if (pausedResponse) return pausedResponse;
     return json(
       { error: "invalid_request", detail: "expected {refresh_token}" },
       400,
@@ -616,6 +666,9 @@ export async function handleRefresh(
     deps.nowSeconds(),
     "refresh",
   );
+  if (pausedResponse && (!claims || !pauseExemptTier(claims.tier))) {
+    return pausedResponse;
+  }
   if (!claims || claims.tier === "banned") {
     return json({ error: "invalid_refresh_token" }, 401);
   }
@@ -650,13 +703,19 @@ export async function authenticate(
 ): Promise<SessionClaims | Response> {
   const configError = authConfigError(deps);
   if (configError) return configError;
-  const paused = await killSwitchError(deps);
-  if (paused) return paused;
+  const state = await pauseState(deps);
+  if (state.kind === "error") return state.response;
+  // Paused: only a valid BYOK-tier session passes (usage and
+  // byok_direct; routes.ts still refuses every pool/provider path
+  // while paused). Missing/invalid tokens and every other tier get
+  // the pause, exactly as before.
+  const pausedResponse = state.kind === "paused" ? state.response : null;
   const header = request.headers.get("authorization") ?? "";
   const match = header.length <= MAX_TOKEN_LENGTH + 16
     ? /^Bearer\s+(\S+)$/i.exec(header)
     : null;
   if (!match) {
+    if (pausedResponse) return pausedResponse;
     return json(
       {
         error: "unauthorized",
@@ -671,6 +730,9 @@ export async function authenticate(
     deps.nowSeconds(),
     "session",
   );
+  if (pausedResponse && (!claims || !pauseExemptTier(claims.tier))) {
+    return pausedResponse;
+  }
   if (!claims) {
     return json({ error: "unauthorized", message: "Session expired or invalid; sign in again." }, 401);
   }

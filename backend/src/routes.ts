@@ -35,7 +35,11 @@ import {
 // real KV reads and the GlobalBudget Durable Object stub.
 //
 // Zero-loss rules enforced here (ADR-0007/0008):
-// - runtime kill-switch paused stops every mode, BYOK included;
+// - runtime kill-switch paused stops every pool/provider path for
+//   every tier; only a signed-in BYOK-tier account still gets its
+//   $0 byok_direct answers (mode byok 200, mode paid 409) while
+//   paused (ADR-0004 amendment 2026-12-23). Promo, Plus, Free and
+//   Guest stay paused; anonymous/unauthenticated stays paused;
 // - paid Free/Guest reserves max cost against today's revenue-pegged
 //   pool before any provider work, pool $0 => promo/BYOK fallback;
 // - BYOK never touches the pool (it goes CLI -> provider directly, so
@@ -885,7 +889,14 @@ export async function handleCompletions(
       503,
     );
   }
-  if (killPaused) {
+  // ADR-0004 amendment (2026-12-23): BYOK costs Busker $0, so a
+  // pause does not stop a signed-in BYOK-tier account's byok_direct
+  // answers. Only those two $0 branches below are exempt; promo and
+  // every pool path stay paused for every tier (re-checked below).
+  const byokPauseExempt =
+    claims?.tier === "byok" &&
+    (parsed.mode === "byok" || parsed.mode === "paid");
+  if (killPaused && !byokPauseExempt) {
     return json(
       {
         error: "kill_switch_paused",
@@ -932,6 +943,18 @@ export async function handleCompletions(
         fallback: ["byok"],
       },
       409,
+    );
+  }
+  // Belt and braces: nothing past this point (route pins, promo,
+  // pool, reservation, guest quota, provider) runs while paused,
+  // whatever the tier.
+  if (killPaused) {
+    return json(
+      {
+        error: "kill_switch_paused",
+        message: "Busker is paused by the operator kill-switch. Try again later.",
+      },
+      503,
     );
   }
 

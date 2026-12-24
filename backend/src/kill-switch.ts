@@ -263,7 +263,10 @@ export type CapacityDecision =
         | "capacity_unknown";
     };
 
-/** Plus/BYOK bypass the paid pool per plan 9.5, never the pause. */
+/** Plus/BYOK bypass the paid pool per plan 9.5, never the pause.
+ * (This gates spend through Busker. The $0 BYOK-direct answers and
+ * BYOK sign-in are exempt from the pause in auth/routes, ADR-0004
+ * amendment 2026-12-23; they never call this.) */
 export function evaluateCapacity(
   config: KillSwitchConfig,
   input: {
