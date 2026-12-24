@@ -52,7 +52,9 @@ directory, 6 I/O error.
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests
 ```
 
-14 tests: synthetic install, checksum/manifest/unmanifested/missing
+14 tests plus installer->first-Godot-task e2e smoke
+(`tests/test_first_task_e2e.py`, synthetic always, real tarball
+when present): synthetic install, checksum/manifest/unmanifested/missing
 manifest aborts, unsafe-path and symlink aborts, existing-target
 refusal + `--force` replace, dry-run, no-sudo/no-PATH source scan,
 CLI exit codes, stale-pin guard (installer/loader READMEs and code
@@ -66,3 +68,28 @@ No download/fetch, no signature verification (checksum + manifest
 only — signing scheme still open), no PATH/rc integration, no
 upgrade-in-place or rollback beyond `--force` swap, no Windows
 story, no uninstaller beyond deleting the directory.
+
+## First Godot task after install
+
+```sh
+cp -a ~/busker/cli/godot/sample-save ~/my-game
+cd ~/my-game
+python3 ~/busker/cli/busker.py init --project
+python3 ~/busker/cli/busker.py doctor
+python3 ~/busker/cli/busker.py context list player.gd
+python3 ~/busker/cli/busker.py ask "add delete_save" player.gd --dry-run
+godot --headless --path . --script tests/engine_test.gd
+```
+
+`doctor` exits 3 on a fresh machine until a BYOK key is set
+(`busker key set` or `BUSKER_PROVIDER_KEY`); that is fail-closed,
+not a broken install. `ask --dry-run` sends nothing.
+
+Known v6 gap (found by the e2e smoke, 2026-12-23): the pinned
+consolidated-v6 tarball's `sample-save/` lacks `save_system.gd` and
+`tests/test_save_system.gd`, which the repo template and
+`cli/godot/pack.md` document as the first task, so that exact
+command fails after a v6 install. `tests/engine_test.gd`
+(`SAMPLE_SAVE_PASS`) does pass installed. The e2e test asserts the
+documented files, so a v7 repack must include them to go green;
+the v6 pin is not silently changed here.
