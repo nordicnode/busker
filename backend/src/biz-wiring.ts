@@ -175,10 +175,10 @@ export function promoConfigView(config: PromoConfig) {
 }
 
 /** Godot wedge snapshot wired into /v1/config. Counts are the
- * verified consolidated v6 pack (59 templates, engine
- * 59/0/0, installer smoke ok); first-task e2e stays not-ok
- * until the v7 repack ships sample-save's save_system.gd,
- * and licence/assets/provider clearance are undecided, so
+ * verified consolidated v7 pack (59 templates, engine
+ * 59/0/0, installer smoke ok; v7 repack ships sample-save's
+ * save_system.gd + test, first-task e2e ok); licence/assets/
+ * provider clearance are undecided, so
  * ready_for_beta is false and nothing here ships. */
 export function godotConfigView() {
   const readiness = godotReadiness({
@@ -187,13 +187,13 @@ export function godotConfigView() {
     engine_fail: 0,
     engine_skip: 0,
     installer_smoke_ok: true,
-    first_task_e2e_ok: false,
+    first_task_e2e_ok: true,
     licence_decided: false,
     assets_cleared: false,
     provider_cleared: false,
   });
   return {
-    pack: "godot-consolidated-v6",
+    pack: "godot-consolidated-v7",
     ...readiness,
   };
 }

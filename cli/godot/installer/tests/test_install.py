@@ -13,8 +13,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 INSTALLER = HERE.parent / "install.py"
-REAL_TARBALL = HERE.parent.parent / "busker-consolidated-v6.tar.gz"
-PINNED = "d396ac050eb9d1da086bb64bff89815d410aff68a11484b1aa31ed31b3bd9daa"
+REAL_TARBALL = HERE.parent.parent / "busker-consolidated-v7.tar.gz"
+PINNED = "04da3de023392b2da99dc0cfe22f46d1bdc8ee6d6428f79d611c5e6fb381f3ef"
 sys.path.insert(0, str(HERE.parent))
 import install as installer  # noqa: E402
 
@@ -169,17 +169,18 @@ class InstallTest(unittest.TestCase):
             capture_output=True, text=True)
         self.assertEqual(again.returncode, 5)
 
-    def test_pinned_hash_is_v6_everywhere(self):
+    def test_pinned_hash_is_v7_everywhere(self):
         # Stale-pin guard: installer, its README, and the loader README
-        # must all name the same consolidated-v6 tarball and hash.
+        # must all name the same consolidated-v7 tarball and hash.
         self.assertEqual(installer.PINNED_SHA256, PINNED)
         godot = HERE.parent.parent
         for rel in ("installer/README.md", "loader/README.md",
                     "installer/install.py", "loader/loader.py"):
             text = (godot / rel).read_text()
-            self.assertIn("busker-consolidated-v6", text, rel)
+            self.assertIn("busker-consolidated-v7", text, rel)
             self.assertNotIn("busker-consolidated-v1", text, rel)
             self.assertNotIn("busker-consolidated-v5", text, rel)
+            self.assertNotIn("busker-consolidated-v6", text, rel)
         for rel in ("installer/README.md", "loader/README.md"):
             self.assertIn(PINNED, (godot / rel).read_text(), rel)
 
@@ -199,12 +200,12 @@ class InstallTest(unittest.TestCase):
         files, entries, digest = installer.install(
             REAL_TARBALL, self.target, PINNED)
         self.assertEqual(digest, PINNED)
-        self.assertEqual((files, entries), (532, 531))
+        self.assertEqual((files, entries), (534, 533))
         self.assertTrue((self.target / "INDEX.md").is_file())
         self.assertTrue((self.target / "cli/godot/headless-runner"
                          / "run_headless.py").is_file())
         count = sum(1 for p in self.target.rglob("*") if p.is_file())
-        self.assertEqual(count, 532)
+        self.assertEqual(count, 534)
 
 
 if __name__ == "__main__":

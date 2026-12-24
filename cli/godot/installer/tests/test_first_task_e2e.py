@@ -10,7 +10,7 @@ available (GODOT_BIN or `godot` on PATH), run both headless engine
 tests and require their PASS markers.
 
 Real path (skipped unless the tarball exists): install the pinned
-consolidated-v6 tarball (cli/godot/busker-consolidated-v6.tar.gz, or
+consolidated-v7 tarball (cli/godot/busker-consolidated-v7.tar.gz, or
 $BUSKER_E2E_TARBALL), then run the installed CLI's first-task flow in
 a copied sample-save project with a fresh HOME: init --project,
 doctor (exit 3 = no key yet, must name the project), context list,
@@ -34,7 +34,7 @@ GODOT_DIR = HERE.parent.parent
 SAMPLE_SAVE = GODOT_DIR / "sample-save"
 REAL_TARBALL = Path(os.environ.get(
     "BUSKER_E2E_TARBALL",
-    str(GODOT_DIR / "busker-consolidated-v6.tar.gz")))
+    str(GODOT_DIR / "busker-consolidated-v7.tar.gz")))
 FIRST_TASK_FILES = (
     "project.godot", "save_system.gd", "player.gd", "game.gd",
     "tests/test_save_system.gd", "tests/engine_test.gd",

@@ -8,28 +8,28 @@ no publish, licence and D1 remain open (no licence assumed).
 ## Usage
 
 ```sh
-python3 install.py ../busker-consolidated-v6.tar.gz ~/busker
-python3 install.py ../busker-consolidated-v6.tar.gz ~/busker --dry-run
-python3 install.py ../busker-consolidated-v6.tar.gz ~/busker --force
+python3 install.py ../busker-consolidated-v7.tar.gz ~/busker
+python3 install.py ../busker-consolidated-v7.tar.gz ~/busker --dry-run
+python3 install.py ../busker-consolidated-v7.tar.gz ~/busker --force
 ```
 
 The tarball's single root directory is stripped: the target ends up
-containing `INDEX.md`, `MANIFEST.sha256`, and `cli/` (532 files for
-consolidated v6). Nothing is added to PATH and no shell rc file is
+containing `INDEX.md`, `MANIFEST.sha256`, and `cli/` (534 files for
+consolidated v7). Nothing is added to PATH and no shell rc file is
 touched; run tools by explicit path, e.g.
 `python3 ~/busker/cli/busker.py …`.
 
 ## Verification (all before anything lands)
 
-1. Tarball SHA-256 must equal the pinned consolidated-v6 hash
-   `d396ac050eb9d1da086bb64bff89815d410aff68a11484b1aa31ed31b3bd9daa`
-   (625,347 bytes). `--expect-sha256` overrides for tests/future
+1. Tarball SHA-256 must equal the pinned consolidated-v7 hash
+   `04da3de023392b2da99dc0cfe22f46d1bdc8ee6d6428f79d611c5e6fb381f3ef`
+   (621,253 bytes). `--expect-sha256` overrides for tests/future
    versions; there is no way to skip the check.
 2. Strict member rules: exactly one root directory, relative paths
    only, no `..`, no absolute paths, no symlinks/hardlinks/devices/
    fifos, no duplicates, member/size caps.
 3. In-tarball `MANIFEST.sha256` must cover exactly every extracted
-   file except itself (531/531 for v6), each hash matching.
+   file except itself (533/533 for v7), each hash matching.
 
 ## Atomicity and existing targets
 
@@ -58,9 +58,9 @@ when present): synthetic install, checksum/manifest/unmanifested/missing
 manifest aborts, unsafe-path and symlink aborts, existing-target
 refusal + `--force` replace, dry-run, no-sudo/no-PATH source scan,
 CLI exit codes, stale-pin guard (installer/loader READMEs and code
-all name consolidated-v6 + the same hash; CLI default is the pin),
-and a real consolidated-v6 install into a temp dir
-(532 files, manifest 531/531; skipped when the tarball is absent).
+all name consolidated-v7 + the same hash; CLI default is the pin),
+and a real consolidated-v7 install into a temp dir
+(534 files, manifest 533/533; skipped when the tarball is absent).
 
 ## Not included (deliberately)
 
@@ -85,11 +85,11 @@ godot --headless --path . --script tests/engine_test.gd
 (`busker key set` or `BUSKER_PROVIDER_KEY`); that is fail-closed,
 not a broken install. `ask --dry-run` sends nothing.
 
-Known v6 gap (found by the e2e smoke, 2026-12-23): the pinned
-consolidated-v6 tarball's `sample-save/` lacks `save_system.gd` and
-`tests/test_save_system.gd`, which the repo template and
-`cli/godot/pack.md` document as the first task, so that exact
-command fails after a v6 install. `tests/engine_test.gd`
-(`SAMPLE_SAVE_PASS`) does pass installed. The e2e test asserts the
-documented files, so a v7 repack must include them to go green;
-the v6 pin is not silently changed here.
+v7 repack (2026-12-23) fixes the v6 gap the e2e smoke found:
+v6's `sample-save/` lacked `save_system.gd` and
+`tests/test_save_system.gd`, so the documented first task failed
+after install. v7 = pinned v6 payload byte-for-byte plus those 2
+repo files, INDEX header and root manifest regenerated,
+rebuilt deterministically by `repack.py` (input must hash to the
+v6 pin). The real-tarball e2e now asserts the first-task files
+and runs both engine tests on the installed copy.
