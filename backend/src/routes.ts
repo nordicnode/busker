@@ -1848,8 +1848,10 @@ export async function handleCompletions(
     );
   };
 
-  if (leaseCode !== null) {
-    // PASS 324 mid-attempt hold loss: the attempt was aborted
+  if (leaseCode !== null && !result) {
+    // PASS 324 mid-attempt hold loss: the attempt was aborted.
+    // A loss landing after generation (valid result already in
+    // hand) does not convert the actual settle to the ceiling.
     // because its lease/hold is definitively gone. Upstream may
     // have billed, so settle the full ceiling (never release,
     // never fall back to another attempt on a dead hold) and
