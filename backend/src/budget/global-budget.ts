@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { boundedOp } from "../bounded-body.ts";
 import type { Env } from "../env.ts";
 import {
   isCostSource,
@@ -18,9 +19,64 @@ export const RESERVATION_TTL_MS = 10 * 60 * 1000;
  * paid attempt cannot lock the pool forever (3 lease windows). */
 export const HOLD_MAX_LIFETIME_MS = 3 * RESERVATION_TTL_MS;
 
+/** PASS 353 selective (nordicnode0012@gmail.com Space59 PASS 353
+ * tar bc6168f2 vs 5fd87e2, budget-do 1648a77e body bounded,
+ * repo-native, not verbatim): DO storage get/put previously
+ * awaited unbounded, so a hung storage op wedged every reserve/
+ * settle/heartbeat behind it. Each races this bound (lower-only
+ * constructor override; junk fails closed before any storage
+ * call). A reserve whose put times out throws instead of
+ * returning an unpersisted allowed decision; a late put may
+ * still land, which only keeps the hold counting. */
+export const BUDGET_DO_STORAGE_TIMEOUT_MS = 2_000;
+export function resolveBudgetDoStorageTimeoutMs(
+  value: unknown,
+): number | null {
+  if (value === undefined) return BUDGET_DO_STORAGE_TIMEOUT_MS;
+  return Number.isSafeInteger(value) && (value as number) >= 1 &&
+      (value as number) <= BUDGET_DO_STORAGE_TIMEOUT_MS
+    ? (value as number)
+    : null;
+}
+
 export class GlobalBudget extends DurableObject<Env> {
+  private storageTimeoutMs: number | null;
+
+  constructor(
+    ctx: DurableObjectState,
+    env: Env,
+    options: { storageTimeoutMs?: number } = {},
+  ) {
+    super(ctx, env);
+    this.storageTimeoutMs = resolveBudgetDoStorageTimeoutMs(
+      (options as { storageTimeoutMs?: unknown } | null)?.storageTimeoutMs,
+    );
+  }
+
+  private async storageGet(): Promise<PoolBudgetState | undefined> {
+    if (this.storageTimeoutMs === null) {
+      throw new Error("budget_do_bad_storage_timeout");
+    }
+    return boundedOp(
+      this.ctx.storage.get<PoolBudgetState>("state"),
+      this.storageTimeoutMs,
+      "budget_do_storage_timed_out",
+    );
+  }
+
+  private async storagePut(state: PoolBudgetState): Promise<void> {
+    if (this.storageTimeoutMs === null) {
+      throw new Error("budget_do_bad_storage_timeout");
+    }
+    await boundedOp(
+      this.ctx.storage.put("state", state),
+      this.storageTimeoutMs,
+      "budget_do_storage_timed_out",
+    );
+  }
+
   private async load(day: string, poolUsdMicros: number): Promise<PoolBudget> {
-    const stored = await this.ctx.storage.get<PoolBudgetState>("state");
+    const stored = await this.storageGet();
     if (!stored || stored.day !== day) {
       return new PoolBudget(day, poolUsdMicros);
     }
@@ -44,7 +100,7 @@ export class GlobalBudget extends DurableObject<Env> {
     const nowMs = Date.now();
     budget.expireStale(nowMs, RESERVATION_TTL_MS);
     const decision = budget.reserve({ ...input, nowMs });
-    await this.ctx.storage.put("state", budget.snapshot());
+    await this.storagePut(budget.snapshot());
     return decision;
   }
 
@@ -53,7 +109,7 @@ export class GlobalBudget extends DurableObject<Env> {
     actualCostUsdMicros: number,
     meta?: { costSource?: unknown },
   ): Promise<void> {
-    const stored = await this.ctx.storage.get<PoolBudgetState>("state");
+    const stored = await this.storageGet();
     if (!stored) return;
     const budget = PoolBudget.fromState(stored);
     // Junk cost_source is ignored (treated as a plain settle), never
@@ -66,16 +122,16 @@ export class GlobalBudget extends DurableObject<Env> {
       actualCostUsdMicros,
       isCostSource(costSource) ? costSource : undefined,
     );
-    await this.ctx.storage.put("state", budget.snapshot());
+    await this.storagePut(budget.snapshot());
   }
 
   /** Release a reservation without spending (request failed pre-route). */
   async release(reservationId: string): Promise<void> {
-    const stored = await this.ctx.storage.get<PoolBudgetState>("state");
+    const stored = await this.storageGet();
     if (!stored) return;
     const budget = PoolBudget.fromState(stored);
     budget.release(reservationId);
-    await this.ctx.storage.put("state", budget.snapshot());
+    await this.storagePut(budget.snapshot());
   }
 
   /**
@@ -87,7 +143,7 @@ export class GlobalBudget extends DurableObject<Env> {
    * no hold was ever taken here: definitive hold_unknown.
    */
   async heartbeat(reservationId: unknown): Promise<HoldHeartbeatVerdict> {
-    const stored = await this.ctx.storage.get<PoolBudgetState>("state");
+    const stored = await this.storageGet();
     if (!stored) return { ok: false, status: 404, code: "hold_unknown" };
     const budget = PoolBudget.fromState(stored);
     const verdict = budget.heartbeat(
@@ -96,11 +152,11 @@ export class GlobalBudget extends DurableObject<Env> {
       RESERVATION_TTL_MS,
       HOLD_MAX_LIFETIME_MS,
     );
-    await this.ctx.storage.put("state", budget.snapshot());
+    await this.storagePut(budget.snapshot());
     return verdict;
   }
 
   async status(): Promise<PoolBudgetState | null> {
-    return (await this.ctx.storage.get<PoolBudgetState>("state")) ?? null;
+    return (await this.storageGet()) ?? null;
   }
 }
