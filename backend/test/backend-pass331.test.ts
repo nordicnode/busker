@@ -106,7 +106,7 @@ test("hung settle is a failed settle at the bound, never retried", async () => {
   const res = await handleCompletions(req(), d);
   assert.ok(Date.now() - started < 1_000);
   assert.equal(res.status, 502);
-  assert.equal((await res.json()).error, "budget_unavailable");
+  assert.equal(((await res.json()) as { error: string }).error, "budget_unavailable");
   assert.equal(attempts, 1);
   // Late rejection swallowed, never unhandled, no second settle.
   await sleep(90);
