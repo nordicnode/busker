@@ -34,9 +34,14 @@ export interface D1HouseCounters {
     multiIsolateReady: boolean;
   }>;
 }
+export declare const HOUSE_COUNTERS_OP_TIMEOUT_MS: number;
 export declare function createD1HouseCounters(
   db: D1Database,
-  options?: { creatives?: unknown[] },
+  options?: {
+    creatives?: unknown[];
+    /** Lower-only: safe integer 1..HOUSE_COUNTERS_OP_TIMEOUT_MS. */
+    opTimeoutMs?: number;
+  },
 ): D1HouseCounters;
 export declare function d1Session(
   db: D1Database,
@@ -61,5 +66,9 @@ export interface D1ReceiptRedemptions {
 }
 export declare function createD1ReceiptRedemptions(
   db: D1Database,
-  options?: { creatives?: unknown[] },
+  options?: {
+    creatives?: unknown[];
+    /** Lower-only: safe integer 1..HOUSE_COUNTERS_OP_TIMEOUT_MS. */
+    opTimeoutMs?: number;
+  },
 ): D1ReceiptRedemptions;

@@ -8,6 +8,17 @@
 // validated bytes are the stored bytes (JSON snapshot read-once).
 // Zero-cost BYOK/promo excluded from Busker paid sums; untagged
 // counted paid. Idempotent, order-independent reconciliation.
+//
+// PASS 341 selective hardening (nordicnode0012@gmail.com Space59
+// delta 59 tar f195b0bc vs 3c04164, ledger 5553238e D1 bounded;
+// repo-native, not verbatim — Space has no read/download actions):
+// the ledger_events insert races LEDGER_DB_TIMEOUT_MS (lower-only
+// override). A hung D1 previously hung insertEvent forever and the
+// writer's retry never even started; now a timeout reports failure
+// (the audit disagreement stays visible as a reconciliation delta,
+// never a fabricated match), is not retried against a hung binding,
+// and a late landing is idempotent (INSERT OR IGNORE) with any late
+// rejection swallowed.
 
 export const LEDGER_HARD_CAP_MICROS = 10_000_000;
 
@@ -156,27 +167,86 @@ export function validateLedgerEvent(input: unknown): LedgerEvent | null {
   };
 }
 
+/** Hard ceiling for one ledger_events D1 op; callers may only
+ * lower it. */
+export const LEDGER_DB_TIMEOUT_MS = 2_000;
+const LEDGER_TIMED_OUT = Symbol("busker.ledger.db_timed_out");
+
+/** Lower-only override: 1..LEDGER_DB_TIMEOUT_MS, else the option
+ * is not accepted (a slower bound could wedge the audit writer
+ * past every other guard). */
+export function resolveLedgerDbTimeoutMs(value: unknown): number {
+  if (value === undefined) return LEDGER_DB_TIMEOUT_MS;
+  if (
+    !Number.isSafeInteger(value) ||
+    (value as number) < 1 ||
+    (value as number) > LEDGER_DB_TIMEOUT_MS
+  ) {
+    throw new Error("ledger_bad_db_timeout");
+  }
+  return value as number;
+}
+
+export interface LedgerDbOptions {
+  /** Lower-only: safe integer 1..LEDGER_DB_TIMEOUT_MS. */
+  opTimeoutMs?: number;
+}
+
+async function boundedLedgerOp<T>(
+  work: Promise<T>,
+  opTimeoutMs: number,
+): Promise<T> {
+  const op = Promise.resolve(work);
+  op.catch(() => undefined); // late rejection never unhandled
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raced = await Promise.race([
+      op,
+      new Promise<typeof LEDGER_TIMED_OUT>((resolve) => {
+        timer = setTimeout(() => resolve(LEDGER_TIMED_OUT), opTimeoutMs);
+        (timer as { unref?: () => void }).unref?.();
+      }),
+    ]);
+    if (raced === LEDGER_TIMED_OUT) {
+      throw new Error("ledger_op_timed_out");
+    }
+    return raced;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 /** Insert validates at the store boundary; duplicate event_id is an
- * idempotent no-op (INSERT OR IGNORE), never a double count. */
+ * idempotent no-op (INSERT OR IGNORE), never a double count. The
+ * D1 run is bounded (PASS 341): a timeout throws
+ * ledger_op_timed_out, a junk bound throws ledger_bad_db_timeout
+ * before the database is touched. */
 export async function insertEvent(
   db: D1Database,
   input: unknown,
+  options?: LedgerDbOptions,
 ): Promise<boolean> {
+  const opTimeoutMs = resolveLedgerDbTimeoutMs(
+    (options as LedgerDbOptions | null)?.opTimeoutMs,
+  );
   const e = validateLedgerEvent(input);
   if (!e) return false;
-  await db
-    .prepare(
-      "INSERT OR IGNORE INTO ledger_events (event_id, request_id, scope, kind," +
-        " funding, amount_usd_micros, ceiling_usd_micros, actual_usd_micros," +
-        " day, provider_request_id, model, reason, ts)" +
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(
-      e.event_id, e.request_id, e.scope, e.kind, e.funding,
-      e.amount_usd_micros, e.ceiling_usd_micros, e.actual_usd_micros,
-      e.day, e.provider_request_id, e.model, e.reason, e.ts,
-    )
-    .run();
+  await boundedLedgerOp(
+    db
+      .prepare(
+        "INSERT OR IGNORE INTO ledger_events (event_id, request_id, scope, kind," +
+          " funding, amount_usd_micros, ceiling_usd_micros, actual_usd_micros," +
+          " day, provider_request_id, model, reason, ts)" +
+          " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .bind(
+        e.event_id, e.request_id, e.scope, e.kind, e.funding,
+        e.amount_usd_micros, e.ceiling_usd_micros, e.actual_usd_micros,
+        e.day, e.provider_request_id, e.model, e.reason, e.ts,
+      )
+      .run(),
+    opTimeoutMs,
+  );
   return true;
 }
 
@@ -190,16 +260,30 @@ export interface LedgerEventsPort {
  * transient D1 failure gets a second chance without ever
  * double-counting a reserve or settle. Junk is refused before
  * SQL by insertEvent's validation, never clamped into the books. */
-export function createD1LedgerEvents(db: D1Database): LedgerEventsPort {
+export function createD1LedgerEvents(
+  db: D1Database,
+  options?: LedgerDbOptions,
+): LedgerEventsPort {
+  // Junk bound is a wiring bug: throw at construction, never run
+  // unbounded (PASS 341).
+  const opTimeoutMs = resolveLedgerDbTimeoutMs(
+    (options as LedgerDbOptions | null)?.opTimeoutMs,
+  );
   return {
     async record(event) {
       if (!validateLedgerEvent(event)) return false;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          return await insertEvent(db, event);
-        } catch {
-          // Retry once, then report failure; the caller never
-          // turns an audit-write failure into a second spend.
+          return await insertEvent(db, event, { opTimeoutMs });
+        } catch (err) {
+          // A timeout is not retried: the binding is hung, and a
+          // late landing is idempotent, so report failure now
+          // (visible reconciliation delta) instead of queueing a
+          // second hung op. Other transient failures retry once;
+          // the caller never turns an audit-write failure into a
+          // second spend.
+          if (err instanceof Error &&
+              err.message === "ledger_op_timed_out") return false;
         }
       }
       return false;
