@@ -216,7 +216,7 @@ test("completions: another user cannot pin my session id", async () => {
   assert.equal(sessionTracker.size, 2);
 });
 
-test("whitespace-only provider text never settles or echoes", async () => {
+test("whitespace-only provider text never echoes; junk result settles full reservation (ADR-0009)", async () => {
   const good = {
     text: "ok", model: "a/b", provider: "mock", costUsdMicros: 5,
     cachedTokens: 0, inputTokens: 2, outputTokens: 1,
@@ -235,7 +235,7 @@ test("whitespace-only provider text never settles or echoes", async () => {
     }, calls) as never,
   );
   assert.equal(res.status, 502);
-  assert.deepEqual(calls.settle, [0]);
+  assert.deepEqual(calls.settle, [1000]);
 });
 
 test("mock refuses promo under a paid name and paid at a $0 ceiling", async () => {
