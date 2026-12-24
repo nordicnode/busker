@@ -187,6 +187,8 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     out("Headless check: godot --headless --path . --quit (run by you; Busker never uploads your project).");
     return 0;
   }
-  out(`Unknown command: ${[cmd, ...rest].join(" ")}. Try: busker --help`);
+  // Never echo argv back: a mistyped flag can carry a key value
+  // (`busker --api-key=...`) and the terminal/log is not its place.
+  out("Unknown command. Try: busker --help");
   return 1;
 }

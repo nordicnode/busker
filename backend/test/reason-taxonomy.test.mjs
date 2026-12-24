@@ -28,6 +28,8 @@ describe("canonical eligibility taxonomy", () => {
   test("constants are the settled spellings, frozen, single source", () => {
     assert.deepEqual({ ...ELIGIBILITY_REASONS }, {
       plan: "plan_not_free_or_guest",
+      byokRoute: "byok_route_no_ads",
+      unknownRoute: "route_unknown_no_ads",
       firstTurns: "first_turns_suppressed",
       dailyCap: "daily_cap_reached",
       width: "width_below_32",
