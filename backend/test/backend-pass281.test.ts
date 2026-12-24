@@ -101,7 +101,7 @@ test("promo badge carrying C1/bidi controls is not configured", async () => {
     },
   });
   const res = await handleCompletions(
-    req({ ...base, mode: "promo", promo_opt_in: true, model: "a/b:free" }),
+    req({ ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true, model: "a/b:free" }),
     deps,
   );
   assert.equal(res.status, 501);
@@ -134,7 +134,7 @@ test("promo nonzero cost records no cache turn", async () => {
     },
   });
   const res = await handleCompletions(
-    req({ ...base, mode: "promo", promo_opt_in: true, model: "a/b:free" }),
+    req({ ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true, model: "a/b:free" }),
     deps,
   );
   assert.equal(res.status, 502);

@@ -303,6 +303,11 @@ function parseCompletionRequestInner(value: unknown): CompletionRequest | null {
     return null;
   }
   if (mode === "paid" && maxCost === 0) return null;
+  // PASS 320: promo is $0-only — a promo request naming a paid
+  // ceiling is incoherent (the mock already refuses it); the
+  // route must not silently ignore the ceiling and run the
+  // logging/training-terms model under a paid-shaped request.
+  if (mode === "promo" && maxCost !== 0) return null;
   if (promoOptInValue !== undefined && typeof promoOptInValue !== "boolean") {
     return null;
   }

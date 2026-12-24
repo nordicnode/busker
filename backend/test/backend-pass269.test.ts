@@ -208,7 +208,7 @@ test("provider model mismatch refused in promo and paid", async () => {
     promo: { models: ["a/b:free"], badge: "Promo: may log/train. Opt-in only." },
   });
   const resPromo = await handleCompletions(
-    req({ ...base, mode: "promo", promo_opt_in: true, model: "a/b:free" }),
+    req({ ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true, model: "a/b:free" }),
     promo.deps,
   );
   assert.equal(resPromo.status, 502); // provider returned a/b

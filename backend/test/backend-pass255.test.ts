@@ -184,7 +184,7 @@ test("paid junk provider result settles the full reservation, never NaN or $0", 
 
 test("promo/plus provider throw or junk is 502, not uncaught/echoed", async () => {
   const throwing = { complete: async () => { throw new Error("down"); } };
-  const promo = { ...base, mode: "promo", promo_opt_in: true, model: "a/b:free" };
+  const promo = { ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true, model: "a/b:free" };
   assert.equal((await handleCompletions(req(promo), deps(throwing).deps)).status, 502);
   const plus = deps(
     { complete: async () => ({ ...junkResult, costUsdMicros: 999_999 }) },

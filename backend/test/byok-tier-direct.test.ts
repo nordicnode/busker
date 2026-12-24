@@ -213,7 +213,7 @@ test("kill-switch pause: BYOK-tier still gets byok_direct, never the pool (ADR-0
   assert.equal((await res.json() as Json).error, "byok_direct");
   assert.equal(calls.poolLoads + calls.reserve + calls.provider + calls.guest, 0);
   // Promo is not BYOK-direct: still paused for a BYOK account.
-  const promo = await handleCompletions(req({ ...base, mode: "promo" }), d);
+  const promo = await handleCompletions(req({ ...base, mode: "promo", max_cost_usd_micros: 0 }), d);
   assert.equal(promo.status, 503);
   assert.equal((await promo.json() as Json).error, "kill_switch_paused");
 });

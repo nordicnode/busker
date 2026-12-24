@@ -20,6 +20,13 @@
 // concurrency limit does not promise a 1s retry, and a settle
 // actual above the $10/month hard cap is garbled, never written
 // into the daily counters.
+// PASS 320 selective hardening (Space59 vs main e9f36fd,
+// repo-native): prune also drops corrupt buckets/counters (the
+// recovery path could not clear them, so admit stayed
+// store_unavailable), and admit drops settled/expired leases
+// instead of retaining every lease forever (nothing calls
+// prune on the admission path, so the lease list — scanned on
+// every admit — grew without bound).
 
 export const HARD_CAP_MONTH_MICROS = 10_000_000;
 export const COHORTS = ["probationary", "established", "restricted"] as const;
@@ -102,8 +109,16 @@ export class InMemoryRateLimitStore implements RateLimitStore {
   prune(nowMs: number): void {
     if (!validClock(nowMs)) return;
     const today = utcDay(nowMs);
-    for (const [k, v] of this.#buckets) if (nowMs - v.updatedAtMs >= 60_000) this.#buckets.delete(k);
-    for (const k of this.#counters.keys()) if (!k.endsWith(`:${today}`)) this.#counters.delete(k);
+    // Corrupt buckets/counters are dropped too (PASS 320):
+    // keeping one made every later admit/settle fail
+    // store_unavailable, with prune unable to clear it — the
+    // same bricking PASS 318 fixed for leases.
+    for (const [k, v] of this.#buckets) {
+      if (!validBucket(v) || nowMs - v.updatedAtMs >= 60_000) this.#buckets.delete(k);
+    }
+    for (const [k, v] of this.#counters) {
+      if (!validCounter(v) || !k.endsWith(`:${today}`)) this.#counters.delete(k);
+    }
     // Corrupt leases are dropped: keeping one made every later
     // admit/settle fail store_unavailable forever, with prune
     // (the recovery path) unable to clear it.
@@ -325,14 +340,20 @@ export function createRateLimiter(config: RateLimitConfig, store: RateLimitStore
       if (check.denied) return deny(check.reason, check.retryAfterSeconds, check.limit, check.observed, check.windowSeconds, check.signal);
     }
     const leaseId = idGen();
-    if (typeof leaseId !== "string" || !LEASE_ID_RE.test(leaseId) || allLeases.some((l) => l.leaseId === leaseId)) throw new Error("lease id collision");
+    if (typeof leaseId !== "string" || !LEASE_ID_RE.test(leaseId) || leases.some((l) => l.leaseId === leaseId)) throw new Error("lease id collision");
     const lease: Lease = {
       leaseId, accountId: input.accountId, deviceId: input.deviceId, cohort: input.cohort,
       day, reservedMicros: input.estimatedCostMicros,
       expiresAtMs: nowMs + (config.leaseTtlMs as number), settled: false,
     };
     const writes = [...checks.flatMap((c) => (c.write ? [c.write] : [])), {
-      apply: () => store.setLeases([...allLeases, lease]),
+      // Settled/expired leases are dropped on admit (PASS 320):
+      // retaining them grew the list without bound (nothing on
+      // the admission path calls prune) and every admit scans
+      // it. Reserved cost of an expired lease stays in the
+      // daily counters, as documented; a later settle of a
+      // dropped lease is unknown_lease, same as after prune.
+      apply: () => store.setLeases([...leases, lease]),
       rollback: () => store.setLeases(allLeases.map((l) => ({ ...l }))),
     }];
     const applied: typeof writes = [];
