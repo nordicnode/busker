@@ -12,6 +12,22 @@ dependency-free Node overlay shell with
   plugging their own key straight to the provider; legal re-check
   pending 2026-12-23), plus OpenAI paid / Google paid / OpenRouter
   pinned. Fireworks/unpaid Busker-routed routes remain excluded.
+- `busker config set-model provider/model` — persist the default
+  BYOK route once (`$XDG_CONFIG_HOME/busker/config.json`, default
+  `~/.config/busker/config.json`, atomic 0600 write, non-secret
+  preferences only — keys are never stored; a secret-shaped key in
+  the file is refused whole). `busker config` shows it,
+  `clear-model` removes it, `doctor` reports it. Route precedence
+  on `run`/`mini`: explicit `--model`/`-m` > session resume pin >
+  `BUSKER_DEFAULT_MODEL` > persisted default. Session pins live in
+  the cache dir keyed by project root (Godot root, else `.git`
+  ancestor) + session, so resuming from a project subdir finds the
+  pin; every pinned run also updates a "last" alias so
+  `--continue` re-injects the last session's route instead of
+  drifting onto upstream defaults. Corrupt config blocks runs that
+  would need the default (explicit `--model` still proceeds;
+  `set-model` is the recovery path), and a corrupt pin never blocks
+  an explicit valid route.
 - `busker godot` — Godot launch-wedge pack status (B-035 in
   `cli/godot/pack.md`), with one real task proven end to end:
   `cli/godot/sample-save/` "add a save system" passes
