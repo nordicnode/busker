@@ -94,7 +94,10 @@ test("paid with mock provider settles actual <= reservation, route pinned", asyn
   assert.equal(d.budgetState.spentUsdMicros, 0); // mock $0
 });
 
-test("provider error settles $0", async () => {
+// POLICY CHANGE (zero-loss settle): a provider error after dispatch
+// may already have been billed, so it settles the FULL reservation
+// (was $0); the reservation is still released from "reserved".
+test("provider error after dispatch settles the full reservation", async () => {
   const d = deps(50_000, {
     provider: { complete: async () => { throw new Error("down"); } },
   });
@@ -104,7 +107,7 @@ test("provider error settles $0", async () => {
   );
   assert.equal(res.status, 502);
   assert.equal(d.budgetState.reservedUsdMicros, 0);
-  assert.equal(d.budgetState.spentUsdMicros, 0);
+  assert.equal(d.budgetState.spentUsdMicros, 10_000);
 });
 
 test("refresh rotation revokes old jti; replay fails", async () => {
