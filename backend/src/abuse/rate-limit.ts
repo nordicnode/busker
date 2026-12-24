@@ -61,11 +61,18 @@ export const SIGNAL_CODES = [
 ] as const;
 export type SignalCode = (typeof SIGNAL_CODES)[number];
 export const MAX_CLOCK_MS = 253_402_300_799_999;
+// Validation ceilings (not defaults): values above these are
+// garbled, and unbounded limits would overflow the velocity /
+// lease arithmetic instead of bounding anything.
+export const MAX_REQUESTS_PER_MINUTE = 1_000_000;
+export const MAX_CONCURRENCY = 100_000;
+export const MAX_LEASE_TTL_MS = 86_400_000;
+export const MAX_ACCOUNT_DAILY_MICROS = 1_000_000_000;
 
 export interface RateLimitConfig {
   deviceRequestsPerMinute: number | null;
   accountRequestsPerMinute: number | null;
-  networkLayerEnabled: boolean;
+  networkLayerEnabled: boolean | null;
   networkRequestsPerMinute: number | null;
   deviceConcurrency: number | null;
   accountConcurrency: number | null;
@@ -195,18 +202,21 @@ export function rateLimitConfigValid(c: RateLimitConfig): boolean {
 
 function rateLimitConfigValidInner(c: RateLimitConfig): boolean {
   if (!c || typeof c !== "object") return false;
-  const pos = (v: unknown) => isInt(v) && v > 0;
-  const nonNeg = (v: unknown) => isInt(v) && v >= 0;
-  if (!pos(c.deviceRequestsPerMinute) || !pos(c.accountRequestsPerMinute)) return false;
+  const pos = (v: unknown, max = Number.MAX_SAFE_INTEGER) =>
+    isInt(v) && v > 0 && v <= max;
+  const nonNeg = (v: unknown, max = Number.MAX_SAFE_INTEGER) =>
+    isInt(v) && v >= 0 && v <= max;
+  if (!pos(c.deviceRequestsPerMinute, MAX_REQUESTS_PER_MINUTE) || !pos(c.accountRequestsPerMinute, MAX_REQUESTS_PER_MINUTE)) return false;
   if (typeof c.networkLayerEnabled !== "boolean") return false;
-  if (c.networkLayerEnabled && !pos(c.networkRequestsPerMinute)) return false;
-  if (!pos(c.deviceConcurrency) || !pos(c.accountConcurrency)) return false;
-  if (!nonNeg(c.accountDailyCostMicros)) return false;
+  if (c.networkLayerEnabled && !pos(c.networkRequestsPerMinute, MAX_REQUESTS_PER_MINUTE)) return false;
+  if (!c.networkLayerEnabled && c.networkRequestsPerMinute !== null && !pos(c.networkRequestsPerMinute, MAX_REQUESTS_PER_MINUTE)) return false;
+  if (!pos(c.deviceConcurrency, MAX_CONCURRENCY) || !pos(c.accountConcurrency, MAX_CONCURRENCY)) return false;
+  if (!nonNeg(c.accountDailyCostMicros, MAX_ACCOUNT_DAILY_MICROS)) return false;
   if (!c.cohortDailyCostMicros || typeof c.cohortDailyCostMicros !== "object") return false;
   let sum = 0;
   for (const cohort of COHORTS) {
     const v = c.cohortDailyCostMicros[cohort];
-    if (!nonNeg(v)) return false; sum += v as number;
+    if (!nonNeg(v, HARD_CAP_MONTH_MICROS)) return false; sum += v as number;
   }
   if (sum > HARD_CAP_MONTH_MICROS) return false;
   const bps = (v: unknown) => isInt(v) && v > 0 && v <= 10_000;
@@ -215,26 +225,56 @@ function rateLimitConfigValidInner(c: RateLimitConfig): boolean {
   return pos(c.leaseTtlMs) && (c.leaseTtlMs as number) <= LEASE_TTL_CAP_MS;
 }
 
+export const ABUSE_PARAM_NAMES = [
+  "ABUSE_DEVICE_REQ_PER_MIN", "ABUSE_ACCOUNT_REQ_PER_MIN",
+  "ABUSE_NETWORK_LAYER_ENABLED", "ABUSE_NETWORK_REQ_PER_MIN",
+  "ABUSE_DEVICE_CONCURRENCY", "ABUSE_ACCOUNT_CONCURRENCY",
+  "ABUSE_ACCOUNT_DAILY_COST_MICROS",
+  "ABUSE_COHORT_PROBATIONARY_DAILY_MICROS",
+  "ABUSE_COHORT_ESTABLISHED_DAILY_MICROS",
+  "ABUSE_COHORT_RESTRICTED_DAILY_MICROS",
+  "ABUSE_TIGHTEN_BPS_THROTTLED", "ABUSE_TIGHTEN_BPS_DEGRADED",
+  "ABUSE_WATCH_BPS", "ABUSE_LEASE_TTL_MS",
+] as const;
+export type AbuseParamName = (typeof ABUSE_PARAM_NAMES)[number];
+const PARAM_RANGES: Partial<Record<AbuseParamName, [number, number]>> = {
+  ABUSE_DEVICE_REQ_PER_MIN: [1, MAX_REQUESTS_PER_MINUTE],
+  ABUSE_ACCOUNT_REQ_PER_MIN: [1, MAX_REQUESTS_PER_MINUTE],
+  ABUSE_NETWORK_REQ_PER_MIN: [1, MAX_REQUESTS_PER_MINUTE],
+  ABUSE_DEVICE_CONCURRENCY: [1, MAX_CONCURRENCY],
+  ABUSE_ACCOUNT_CONCURRENCY: [1, MAX_CONCURRENCY],
+  ABUSE_ACCOUNT_DAILY_COST_MICROS: [0, MAX_ACCOUNT_DAILY_MICROS],
+  ABUSE_COHORT_PROBATIONARY_DAILY_MICROS: [0, HARD_CAP_MONTH_MICROS],
+  ABUSE_COHORT_ESTABLISHED_DAILY_MICROS: [0, HARD_CAP_MONTH_MICROS],
+  ABUSE_COHORT_RESTRICTED_DAILY_MICROS: [0, HARD_CAP_MONTH_MICROS],
+  ABUSE_TIGHTEN_BPS_THROTTLED: [1, 10_000],
+  ABUSE_TIGHTEN_BPS_DEGRADED: [1, 10_000],
+  ABUSE_WATCH_BPS: [1, 10_000],
+  ABUSE_LEASE_TTL_MS: [1, MAX_LEASE_TTL_MS],
+};
+function readParam(env: Record<string, unknown>, key: AbuseParamName): unknown {
+  try { return env[key]; } catch { return Symbol("unreadable"); }
+}
+function parseParamInt(raw: unknown): number | null {
+  // Canonical decimal only: no trim/sign/decimal/leading zeros,
+  // so a garbled value can never parse as a looser limit.
+  if (typeof raw !== "string" || !/^(0|[1-9]\d*)$/.test(raw)) return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
 /** HAL-SET env limits; missing/invalid => null => params_unset. No defaults. */
-export function rateLimitConfigFromEnv(env: Record<string, string | undefined>): RateLimitConfig {
-  const num = (key: string): number | null => {
-    try {
-      const raw: unknown = env?.[key];
-      if (typeof raw !== "string" || !/^\d+$/.test(raw.trim())) return null;
-      const n = Number(raw.trim());
-      return Number.isSafeInteger(n) ? n : null;
-    } catch {
-      return null;
-    }
-  };
-  let networkLayerEnabled = false;
-  try {
-    networkLayerEnabled = env?.ABUSE_NETWORK_LAYER_ENABLED === "true";
-  } catch { /* junk env: layer stays off, limits unset deny */ }
+export function rateLimitConfigFromEnv(env: Record<string, unknown>): RateLimitConfig {
+  const num = (key: AbuseParamName): number | null =>
+    parseParamInt(readParam(env, key));
+  const networkRaw = readParam(env, "ABUSE_NETWORK_LAYER_ENABLED");
   return {
     deviceRequestsPerMinute: num("ABUSE_DEVICE_REQ_PER_MIN"),
     accountRequestsPerMinute: num("ABUSE_ACCOUNT_REQ_PER_MIN"),
-    networkLayerEnabled,
+    // Exact boolean only: a garbled value is invalid (null =>
+    // params_unset), never a silently disabled network layer.
+    networkLayerEnabled:
+      networkRaw === "true" ? true : networkRaw === "false" ? false : null,
     networkRequestsPerMinute: num("ABUSE_NETWORK_REQ_PER_MIN"),
     deviceConcurrency: num("ABUSE_DEVICE_CONCURRENCY"),
     accountConcurrency: num("ABUSE_ACCOUNT_CONCURRENCY"),
@@ -248,6 +288,78 @@ export function rateLimitConfigFromEnv(env: Record<string, string | undefined>):
     tightenBpsDegraded: num("ABUSE_TIGHTEN_BPS_DEGRADED"),
     watchBps: num("ABUSE_WATCH_BPS"),
     leaseTtlMs: num("ABUSE_LEASE_TTL_MS"),
+  };
+}
+
+export interface AbuseParamsStatus {
+  configured: boolean;
+  valid: boolean;
+  params_unset: boolean;
+  network_layer_enabled: boolean | null;
+  missing: AbuseParamName[];
+  invalid: { name: AbuseParamName; reason: string }[];
+  cross_field_invalid: string[];
+  defaults_invented: false;
+  admission_when_invalid: "deny_params_unset";
+}
+/** Operator status for the HAL-SET params: names + reasons only,
+ *  values never echoed, no defaults invented. Anything missing
+ *  or garbled reports params_unset, matching admission. */
+export function abuseParamsStatus(env: Record<string, unknown>): AbuseParamsStatus {
+  const missing: AbuseParamName[] = [];
+  const invalid: { name: AbuseParamName; reason: string }[] = [];
+  const values = new Map<AbuseParamName, number>();
+  const networkRaw = readParam(env, "ABUSE_NETWORK_LAYER_ENABLED");
+  const networkEnabled =
+    networkRaw === "true" ? true : networkRaw === "false" ? false : null;
+  for (const name of ABUSE_PARAM_NAMES) {
+    const raw = readParam(env, name);
+    if (name === "ABUSE_NETWORK_LAYER_ENABLED") {
+      if (raw === undefined) missing.push(name);
+      else if (networkEnabled === null)
+        invalid.push({ name, reason: "not_boolean" });
+      continue;
+    }
+    if (raw === undefined) {
+      // Network rate is required unless the layer is explicitly
+      // off; an unknown layer state cannot waive it.
+      if (name !== "ABUSE_NETWORK_REQ_PER_MIN" || networkEnabled !== false)
+        missing.push(name);
+      continue;
+    }
+    if (typeof raw !== "string") {
+      invalid.push({ name, reason: "not_a_string" }); continue;
+    }
+    const n = parseParamInt(raw);
+    if (n === null) {
+      invalid.push({ name, reason: "not_canonical_integer" }); continue;
+    }
+    const [lo, hi] = PARAM_RANGES[name]!;
+    if (n < lo || n > hi) {
+      invalid.push({ name, reason: "out_of_range" }); continue;
+    }
+    values.set(name, n);
+  }
+  const cross: string[] = [];
+  const cohort = [
+    values.get("ABUSE_COHORT_PROBATIONARY_DAILY_MICROS"),
+    values.get("ABUSE_COHORT_ESTABLISHED_DAILY_MICROS"),
+    values.get("ABUSE_COHORT_RESTRICTED_DAILY_MICROS"),
+  ];
+  if (cohort.every((v) => v !== undefined) &&
+      cohort.reduce((a, b) => a! + b!, 0) > HARD_CAP_MONTH_MICROS)
+    cross.push("cohort_daily_sum_above_hard_cap");
+  const throttled = values.get("ABUSE_TIGHTEN_BPS_THROTTLED");
+  const degraded = values.get("ABUSE_TIGHTEN_BPS_DEGRADED");
+  if (throttled !== undefined && degraded !== undefined && degraded > throttled)
+    cross.push("tighten_bps_degraded_above_throttled");
+  const valid = missing.length === 0 && invalid.length === 0 && cross.length === 0;
+  return {
+    configured: valid, valid, params_unset: !valid,
+    network_layer_enabled: networkEnabled,
+    missing, invalid, cross_field_invalid: cross,
+    defaults_invented: false,
+    admission_when_invalid: "deny_params_unset",
   };
 }
 
@@ -323,7 +435,7 @@ export function createRateLimiter(configInput: RateLimitConfig, store: RateLimit
     } catch {
       return deny("invalid_input");
     }
-    if (!validClock(nowMs) || !inputValid(input, config.networkLayerEnabled)) return deny("invalid_input");
+    if (!validClock(nowMs) || !inputValid(input, config.networkLayerEnabled === true)) return deny("invalid_input");
     if (input.spendState === "killed") return deny("killed_spend_cap");
     if (input.accountSuspended) return deny("account_suspended");
     try { return admitChecked(input, nowMs); } catch { return deny("store_unavailable"); }

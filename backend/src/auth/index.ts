@@ -28,6 +28,19 @@
 // github.com, error strings allowlisted (never echoed), store and
 // kill-switch failures fail closed 503, corrupt stored tier refused.
 //
+// PASS 349 selective hardening (nordicnode0012@gmail.com Space59
+// PASS 349 tar 8e13583c, session e937d053, repo-native, not
+// verbatim): every session RPC is bounded — GitHub device-flow
+// fetch/body, kill-switch load, user find/upsert and refresh
+// record/isActive/revoke previously awaited unbounded, so a hung
+// upstream or D1 binding wedged sign-in/refresh forever. Each
+// races SESSION_RPC_TIMEOUT_MS (lower-only rpcTimeoutMs; junk
+// config fails closed auth_unavailable, never unbounded); timeout
+// is the existing fail-closed verdict (github_unavailable /
+// auth_unavailable), late landings ignored, late rejections
+// swallowed. A late refresh revoke may still land: the token
+// dies, never revives.
+//
 // Refresh revocation (migration 0007): refresh JWTs carry a jti;
 // only its SHA-256 hash is stored. Rotation revokes the old jti, so
 // replaying a rotated/leaked refresh token fails. When no store is
@@ -41,6 +54,62 @@ export type Tier = "guest" | "free" | "plus" | "byok" | "banned";
 export const SESSION_TTL_SECONDS = 15 * 60;
 export const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60;
 export const MIN_GITHUB_ACCOUNT_AGE_DAYS = 30;
+
+/** Hard ceiling for one session RPC; config may only lower it. */
+export const SESSION_RPC_TIMEOUT_MS = 2_000;
+const SESSION_RPC_TIMED_OUT = Symbol("busker.session.rpc_timed_out");
+
+/** Lower-only session RPC override: 1..SESSION_RPC_TIMEOUT_MS,
+ * else session_bad_rpc_timeout. */
+export function resolveSessionRpcTimeoutMs(value: unknown): number {
+  if (value === undefined) return SESSION_RPC_TIMEOUT_MS;
+  if (
+    !Number.isSafeInteger(value) ||
+    (value as number) < 1 ||
+    (value as number) > SESSION_RPC_TIMEOUT_MS
+  ) {
+    throw new Error("session_bad_rpc_timeout");
+  }
+  return value as number;
+}
+
+async function boundedSession<T>(
+  op: Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  const tracked = Promise.resolve(op);
+  tracked.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raced = await Promise.race([
+      tracked,
+      new Promise<typeof SESSION_RPC_TIMED_OUT>((resolve) => {
+        timer = setTimeout(
+          () => resolve(SESSION_RPC_TIMED_OUT),
+          timeoutMs,
+        );
+        (timer as { unref?: () => void }).unref?.();
+      }),
+    ]);
+    if (raced === SESSION_RPC_TIMED_OUT) {
+      throw new Error("session_rpc_timed_out");
+    }
+    return raced;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/** Resolved bound, or null on junk config (fail closed). */
+function sessionRpcTimeoutMs(deps: AuthDeps): number | null {
+  try {
+    return resolveSessionRpcTimeoutMs(
+      (deps as { rpcTimeoutMs?: unknown } | null)?.rpcTimeoutMs,
+    );
+  } catch {
+    return null;
+  }
+}
 
 export interface SessionClaims {
   /** Busker user id (users.id). */
@@ -101,6 +170,9 @@ export interface AuthDeps {
   /** Refresh revocation store; wired in index.ts (migration 0007). */
   refreshStore?: RefreshStore;
   newJti?: () => string;
+  /** Lower-only session RPC bound, 1..SESSION_RPC_TIMEOUT_MS;
+   * junk fails closed auth_unavailable. */
+  rpcTimeoutMs?: number;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -294,9 +366,17 @@ async function githubJson(
   url: string,
   init: RequestInit,
 ): Promise<Record<string, unknown> | null> {
+  const timeoutMs = sessionRpcTimeoutMs(deps);
+  if (timeoutMs === null) return null;
   let response: Response;
   try {
-    response = await deps.fetchFn(url, init);
+    response = await boundedSession(
+      Promise.resolve(deps.fetchFn(url, {
+        ...init,
+        signal: AbortSignal.timeout(timeoutMs),
+      })),
+      timeoutMs,
+    );
   } catch {
     return null;
   }
@@ -304,7 +384,10 @@ async function githubJson(
   // a non-2xx body is never trusted as a success shape.
   if (!response.ok) return null;
   try {
-    const text = await response.text();
+    const text = await boundedSession(
+      Promise.resolve(response.text()),
+      timeoutMs,
+    );
     if (text.length > MAX_GITHUB_BODY_BYTES) return null;
     const body: unknown = JSON.parse(text);
     return typeof body === "object" && body !== null && !Array.isArray(body)
@@ -357,8 +440,15 @@ type PauseState =
 async function pauseState(deps: AuthDeps): Promise<PauseState> {
   let killSwitch: KillSwitchConfig;
   let paused: unknown;
+  const timeoutMs = sessionRpcTimeoutMs(deps);
+  if (timeoutMs === null) {
+    return { kind: "error", response: json({ error: "auth_unavailable" }, 503) };
+  }
   try {
-    killSwitch = await deps.loadKillSwitch();
+    killSwitch = await boundedSession(
+      Promise.resolve(deps.loadKillSwitch()),
+      timeoutMs,
+    );
     paused = killSwitch?.paused;
   } catch {
     return { kind: "error", response: json({ error: "auth_unavailable" }, 503) };
@@ -437,11 +527,18 @@ async function issueSession(
     return json({ error: "auth_unavailable" }, 503);
   }
   if (deps.refreshStore) {
+    const timeoutMs = sessionRpcTimeoutMs(deps);
+    if (timeoutMs === null) {
+      return json({ error: "auth_unavailable" }, 503);
+    }
     try {
-      await deps.refreshStore.record(
-        await hashJti(jti),
-        user.id,
-        now + REFRESH_TTL_SECONDS,
+      await boundedSession(
+        Promise.resolve(deps.refreshStore.record(
+          await hashJti(jti),
+          user.id,
+          now + REFRESH_TTL_SECONDS,
+        )),
+        timeoutMs,
       );
     } catch {
       return json({ error: "auth_unavailable" }, 503);
@@ -575,9 +672,16 @@ export async function handleDevicePoll(
     );
   }
 
+  const timeoutMs = sessionRpcTimeoutMs(deps);
+  if (timeoutMs === null) {
+    return json({ error: "auth_unavailable" }, 503);
+  }
   let existing: StoredUser | null;
   try {
-    existing = await deps.users.findByGithubId(githubUser.id);
+    existing = await boundedSession(
+      Promise.resolve(deps.users.findByGithubId(githubUser.id)),
+      timeoutMs,
+    );
   } catch {
     return json({ error: "auth_unavailable" }, 503);
   }
@@ -594,7 +698,10 @@ export async function handleDevicePoll(
   if (!existing) {
     let killSwitch: KillSwitchConfig;
     try {
-      killSwitch = await deps.loadKillSwitch();
+      killSwitch = await boundedSession(
+        Promise.resolve(deps.loadKillSwitch()),
+        timeoutMs,
+      );
     } catch {
       return json({ error: "auth_unavailable" }, 503);
     }
@@ -610,13 +717,16 @@ export async function handleDevicePoll(
   }
   let user: StoredUser;
   try {
-    user = await deps.users.upsert({
-      id: existing?.id ?? deps.newUserId(),
-      githubId: githubUser.id,
-      githubLogin: githubUser.login,
-      githubCreatedAt: githubUser.created_at,
-      nowIso: new Date(now * 1000).toISOString(),
-    });
+    user = await boundedSession(
+      Promise.resolve(deps.users.upsert({
+        id: existing?.id ?? deps.newUserId(),
+        githubId: githubUser.id,
+        githubLogin: githubUser.login,
+        githubCreatedAt: githubUser.created_at,
+        nowIso: new Date(now * 1000).toISOString(),
+      })),
+      timeoutMs,
+    );
   } catch {
     return json({ error: "auth_unavailable" }, 503);
   }
@@ -677,10 +787,24 @@ export async function handleRefresh(
       return json({ error: "invalid_refresh_token" }, 401);
     }
     const jtiHash = await hashJti(claims.jti);
+    const timeoutMs = sessionRpcTimeoutMs(deps);
+    if (timeoutMs === null) {
+      return json({ error: "auth_unavailable" }, 503);
+    }
     let active = false;
     try {
-      active = await deps.refreshStore.isActive(jtiHash, deps.nowSeconds());
-      if (active) await deps.refreshStore.revoke(jtiHash);
+      active = await boundedSession(
+        Promise.resolve(
+          deps.refreshStore.isActive(jtiHash, deps.nowSeconds()),
+        ),
+        timeoutMs,
+      );
+      if (active) {
+        await boundedSession(
+          Promise.resolve(deps.refreshStore.revoke(jtiHash)),
+          timeoutMs,
+        );
+      }
     } catch {
       return json({ error: "auth_unavailable" }, 503);
     }
@@ -743,13 +867,19 @@ export async function authenticate(
 }
 
 /** D1-backed user store over the users table (migration 0001). */
-export function createD1UserStore(db: D1Database): UserStore {
+export function createD1UserStore(
+  db: D1Database,
+  options: { rpcTimeoutMs?: number } = {},
+): UserStore {
+  const timeoutMs = resolveSessionRpcTimeoutMs(
+    (options as { rpcTimeoutMs?: unknown } | null)?.rpcTimeoutMs,
+  );
   return {
     async findByGithubId(githubId) {
-      const row = await db
+      const row = await boundedSession(db
         .prepare("SELECT id, tier FROM users WHERE github_id = ?")
         .bind(githubId)
-        .first<{ id: string; tier: string }>();
+        .first<{ id: string; tier: string }>(), timeoutMs);
       if (!row) return null;
       if (!isBoundedPrintable(row.id, 128) || !TIERS.has(row.tier)) {
         throw new Error("corrupt user row");
@@ -757,7 +887,7 @@ export function createD1UserStore(db: D1Database): UserStore {
       return { id: row.id, tier: row.tier as Tier };
     },
     async upsert(input) {
-      const row = await db
+      const row = await boundedSession(db
         .prepare(
           `INSERT INTO users (id, github_id, github_login, github_created_at, tier, created_at, last_seen_at)
            VALUES (?, ?, ?, ?, 'free', ?, ?)
@@ -775,7 +905,7 @@ export function createD1UserStore(db: D1Database): UserStore {
           input.nowIso,
           input.nowIso,
         )
-        .first<{ id: string; tier: string }>();
+        .first<{ id: string; tier: string }>(), timeoutMs);
       if (!row) throw new Error("user upsert returned no row");
       if (!isBoundedPrintable(row.id, 128) || !TIERS.has(row.tier)) {
         throw new Error("corrupt user row");
@@ -786,32 +916,38 @@ export function createD1UserStore(db: D1Database): UserStore {
 }
 
 /** D1 refresh revocation store (migration 0007_refresh_tokens.sql). */
-export function createD1RefreshStore(db: D1Database): RefreshStore {
+export function createD1RefreshStore(
+  db: D1Database,
+  options: { rpcTimeoutMs?: number } = {},
+): RefreshStore {
+  const timeoutMs = resolveSessionRpcTimeoutMs(
+    (options as { rpcTimeoutMs?: unknown } | null)?.rpcTimeoutMs,
+  );
   return {
     async record(jtiHash, userId, expiresAt) {
-      await db
+      await boundedSession(db
         .prepare(
           "INSERT INTO refresh_tokens (jti_hash, user_id, expires_at, revoked_at) VALUES (?, ?, ?, NULL)",
         )
         .bind(jtiHash, userId, expiresAt)
-        .run();
+        .run(), timeoutMs);
     },
     async isActive(jtiHash, nowSeconds) {
-      const row = await db
+      const row = await boundedSession(db
         .prepare(
           "SELECT jti_hash FROM refresh_tokens WHERE jti_hash = ? AND revoked_at IS NULL AND expires_at > ?",
         )
         .bind(jtiHash, nowSeconds)
-        .first<{ jti_hash: string }>();
+        .first<{ jti_hash: string }>(), timeoutMs);
       return row !== null;
     },
     async revoke(jtiHash) {
-      await db
+      await boundedSession(db
         .prepare(
           "UPDATE refresh_tokens SET revoked_at = ? WHERE jti_hash = ? AND revoked_at IS NULL",
         )
         .bind(Math.floor(Date.now() / 1000), jtiHash)
-        .run();
+        .run(), timeoutMs);
     },
   };
 }

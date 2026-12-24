@@ -17,6 +17,14 @@
 // money/token/bps metadata only; content fields refuse the whole
 // observe. Thresholds are boundary-inclusive integer comparisons.
 
+// PASS 349 selective hardening (nordicnode0012@gmail.com
+// Space59 PASS 349 tar 8e13583c, alerts af903ead, repo-native,
+// not verbatim): the webhook sink client bounds its response
+// body cancel too — fetch already raced AbortSignal.timeout,
+// but awaiting res.body.cancel() unbounded could wedge the
+// deliver loop after a successful POST. Cancel now races the
+// same bound; the verdict is unchanged either way.
+//
 // PASS 345 selective hardening (nordicnode0012@gmail.com
 // Space59 PASS 345 tar 12ab165e, crosscheck 8fbea8fd,
 // observe 9e274eed, repo-native, not verbatim): every D1
@@ -685,7 +693,13 @@ export function createWebhookAlertSink(
     } catch {
       throw new Error("alert_sink_failed");
     }
-    try { await res.body?.cancel(); } catch { /* already closed */ }
+    try {
+      await boundedObserve(
+        Promise.resolve(res.body?.cancel()),
+        bound,
+        "alert_sink_failed",
+      );
+    } catch { /* already closed, or cancel hung: verdict stands */ }
     if (!res.ok) throw new Error(`alert webhook ${res.status}`);
   };
 }
