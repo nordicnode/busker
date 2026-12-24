@@ -31,6 +31,7 @@ import {
   type PromoConfig,
   type ProviderPort,
 } from "./provider.ts";
+import { byokWiring, promoWiring } from "./biz-wiring.ts";
 
 // Request handlers for the first wired backend slice. Kept free of
 // Cloudflare imports so they unit-test under Node; index.ts injects the
@@ -995,10 +996,29 @@ export async function handleCompletions(
 
   if (parsed.mode === "byok") {
     // BYOK bypasses the pool entirely and never sends the user's key
-    // to Busker: the CLI talks to their provider directly.
+    // to Busker: the CLI talks to their provider directly. BIZ
+    // wiring (nordicnode0010@gmail.com): a named model must be
+    // provider-qualified on the BYOK allowlist and never
+    // promo-shaped — logging/training terms belong to the badged,
+    // opted-in promo route, not to a silent direct confirmation.
+    const wiring = byokWiring(parsed.model);
+    if (!wiring.direct_allowed) {
+      return json(
+        {
+          error: "byok_route_not_allowed",
+          session_id: parsed.sessionId,
+          violations: wiring.violations,
+          message:
+            "That model is not a BYOK route Busker confirms: use an allowlisted provider with your own key, or the badged promo route for $0 promo models.",
+          fallback: ["promo", "byok"],
+        },
+        403,
+      );
+    }
     return json({
       status: "byok_direct",
       session_id: parsed.sessionId,
+      byok: wiring,
       message:
         "BYOK requests go straight from the CLI to your provider; Busker does not proxy them or see your key.",
     });
@@ -1106,15 +1126,10 @@ export async function handleCompletions(
     }
     const promo = { models: promoModels, badge: promoBadge };
     const promoComplete = providerComplete(promoProvider);
-    if (
-      promoModels.length === 0 ||
-      promoBadge.length === 0 ||
-      promoBadge.length > 512 ||
-      hasUnsafeControls(promoBadge) ||
-      !/log\/train/i.test(promoBadge) ||
-      !/opt-in/i.test(promoBadge) ||
-      !promoComplete
-    ) {
+    // BIZ wiring (nordicnode0010@gmail.com): one decision for
+    // configured/offerable/terms, same status codes as before.
+    const wiring = promoWiring(promo, parsed.model, parsed.promoOptIn);
+    if (!wiring.configured || !promoComplete) {
       return json(
         {
           error: "provider_not_configured",
@@ -1131,6 +1146,7 @@ export async function handleCompletions(
           error: "promo_opt_in_required",
           mode: "promo",
           badge: promo.badge,
+          promo_terms: wiring,
           message: "Promo models need explicit opt-in: " + promo.badge,
           fallback: ["byok"],
         },
@@ -1140,7 +1156,12 @@ export async function handleCompletions(
     const model = parsed.model ?? promo.models[0] as string;
     if (!isPromoModel(promo, model)) {
       return json(
-        { error: "promo_model_not_allowed", model, fallback: ["byok"] },
+        {
+          error: "promo_model_not_allowed",
+          model,
+          violations: promoWiring(promo, model, true).violations,
+          fallback: ["byok"],
+        },
         403,
       );
     }
@@ -1176,6 +1197,7 @@ export async function handleCompletions(
       model: result.model,
       provider: result.provider,
       badge: promo.badge,
+      promo_terms: promoWiring(promo, model, true),
       cost_usd_micros: 0,
       usage: {
         input_tokens: result.inputTokens,

@@ -14,6 +14,11 @@ import { runNightlyPool } from "./nightly.ts";
 import { handleTransparency } from "./transparency.ts";
 import { parsePromoConfig, providerFromEnv, SessionRoutePins } from "./provider.ts";
 import {
+  byokConfigView,
+  godotConfigView,
+  promoConfigView,
+} from "./biz-wiring.ts";
+import {
   authenticate,
   createD1RefreshStore,
   createD1UserStore,
@@ -206,6 +211,15 @@ export default {
           paid_providers: pool.providers,
           completions_disabled: paused,
           waitlist,
+          // BIZ wiring (nordicnode0010@gmail.com): the terms
+          // the CLI offers from — BYOK direct/no-ads/no-pool/
+          // no-cap with per-provider badge+region terms, promo
+          // $0 allowlist (empty = off) with badge + opt-in,
+          // Godot pack readiness with named blockers (never a
+          // ship decision). Public aggregates/terms only.
+          byok: byokConfigView(),
+          promo: promoConfigView(parsePromoConfig(env.PROMO_MODELS)),
+          godot: godotConfigView(),
           models: [],
         }),
         {
