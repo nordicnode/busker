@@ -369,6 +369,13 @@ export interface BudgetPort {
     actualCostUsdMicros: number,
     meta?: { costSource: CostSource },
   ): Promise<void>;
+  /**
+   * Hold heartbeat coordinator: renew the reservation lease
+   * while a paid attempt runs; definitive loss verdict aborts
+   * it (PASS 324). Production GlobalBudget implements it;
+   * routes fall back to it when no holdHeartbeat dep is set.
+   */
+  heartbeat?(reservationId: string): Promise<unknown>;
   /** Real settled/reserved state for pool alerts; absent = unknown. */
   status?(): Promise<{
     day: string;
@@ -445,9 +452,12 @@ export interface RouteDeps {
    * paid attempt is in flight. A definitive hold-loss verdict
    * ({ ok:false, status:404|409, code:<lease/hold code> })
    * aborts the attempt and settles the ceiling. Absent = no
-   * heartbeat (unit tests / no hold coordinator wired yet).
+   * heartbeat (unit tests only; production index.ts injects
+   * the GlobalBudget coordinator, and routes otherwise fall
+   * back to budget.heartbeat when the port provides one).
+   * Called with this request's reservation id.
    */
-  holdHeartbeat?: () => Promise<unknown>;
+  holdHeartbeat?: (reservationId: string) => Promise<unknown>;
   /** Lower-only heartbeat period, 1..HEARTBEAT_MS. */
   heartbeatMs?: number;
   /** PASS 331: lower-only bound for each post-admission RPC
@@ -1802,6 +1812,7 @@ export async function handleCompletions(
   let budget: BudgetPort | null = null;
   let budgetReserve: BudgetPort["reserve"] | null = null;
   let budgetSettle: BudgetPort["settle"] | null = null;
+  let budgetHeartbeat: BudgetPort["heartbeat"] | null = null;
   try {
     budget = deps.budget ?? null;
     // Snapshot reserve/settle once, bound: a flipping getter
@@ -1809,16 +1820,22 @@ export async function handleCompletions(
     // another at call time.
     const reserveFn: unknown = budget?.reserve;
     const settleFn: unknown = budget?.settle;
+    const heartbeatFn: unknown = budget?.heartbeat;
     if (typeof reserveFn === "function") {
       budgetReserve = (reserveFn as BudgetPort["reserve"]).bind(budget);
     }
     if (typeof settleFn === "function") {
       budgetSettle = (settleFn as BudgetPort["settle"]).bind(budget);
     }
+    if (typeof heartbeatFn === "function") {
+      budgetHeartbeat =
+        (heartbeatFn as NonNullable<BudgetPort["heartbeat"]>).bind(budget);
+    }
   } catch {
     budget = null;
     budgetReserve = null;
     budgetSettle = null;
+    budgetHeartbeat = null;
   }
   if (!budgetReserve || !budgetSettle) {
     // No settle port = spend could never be recorded/released:
@@ -2074,16 +2091,26 @@ export async function handleCompletions(
   }
   let holdHeartbeat: RouteDeps["holdHeartbeat"];
   try { holdHeartbeat = deps.holdHeartbeat; } catch { holdHeartbeat = undefined; }
+  // Coordinator wiring: an explicit dep wins; otherwise the
+  // budget port's own heartbeat (production GlobalBudget) is
+  // the coordinator, so a wired budget is never unguarded.
+  const pokeHeartbeat: ((id: string) => Promise<unknown>) | null =
+    typeof holdHeartbeat === "function"
+      ? (id) => (holdHeartbeat as NonNullable<RouteDeps["holdHeartbeat"]>)
+          .call(deps, id)
+      : budgetHeartbeat
+        ? (id) => (budgetHeartbeat as NonNullable<BudgetPort["heartbeat"]>)(id)
+        : null;
   const attemptCtl = new AbortController();
   let leaseCode: string | null = null;
   let attemptActive = false;
   let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
-  if (typeof holdHeartbeat === "function") {
-    const poke = holdHeartbeat;
+  if (pokeHeartbeat) {
+    const poke = pokeHeartbeat;
     heartbeatTimer = setInterval(() => {
       if (!attemptActive || leaseCode !== null) return;
       boundedPostAdmission(
-        Promise.resolve().then(() => poke.call(deps)),
+        Promise.resolve().then(() => poke(reservationId)),
         postAdmissionRpcTimeoutMs(deps),
       )
         .then((verdict) => {
