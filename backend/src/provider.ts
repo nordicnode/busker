@@ -77,6 +77,11 @@
 // format characters (soft hyphen, zero-width space, LRM/RLM,
 // word joiner, BOM) are unsafe in echoed text, matching the ADS
 // bidi-parity set; ZWJ/ZWNJ stay allowed for real scripts.
+// PASS 312 selective hardening (nordicnode0012@gmail.com Space59
+// vs bcb9c95, repo-native): the mock promo route must name a
+// promo-shaped model (a null model returned a paid-shaped id at
+// $0), and route pins refresh LRU order so an active session is
+// not evicted ahead of idle newer ones.
 // PASS 307 selective hardening (Space 54 files PASS 307 tar
 // da729e42 vs de2c0f5, repo-native): promo-shaped means a real
 // "promo" segment, not any id containing the substring —
@@ -296,6 +301,7 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
           // refuses it at parse); promo naming a non-promo
           // model must never run at $0 under a paid name.
           (mode === "paid" && maxCost === 0) ||
+          (mode === "promo" && typeof reqModel !== "string") ||
           (mode === "promo" && typeof reqModel === "string" &&
             !isPromoShapedModel(reqModel)) ||
           // Paid naming a promo-shaped model is the mirror
@@ -475,7 +481,16 @@ export class SessionRoutePins {
     if (owner !== undefined && !isSaneProviderId(owner, 128)) return route;
     const key = owner === undefined ? sessionId : `${owner}\0${sessionId}`;
     const existing = this.pins.get(key);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) {
+      // Refresh LRU order: capacity eviction deletes the
+      // oldest-inserted pin, so an active session that keeps
+      // re-pinning was evicted ahead of idle newer ones and
+      // could then re-pin a different route mid-session,
+      // diverging the prompt prefix / provider cache.
+      this.pins.delete(key);
+      this.pins.set(key, existing);
+      return existing;
+    }
     if (this.pins.size >= this.maxSessions) {
       const oldest = this.pins.keys().next().value;
       if (oldest !== undefined) this.pins.delete(oldest);

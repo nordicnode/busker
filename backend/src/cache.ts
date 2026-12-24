@@ -1,4 +1,7 @@
 // Prompt-cache discipline helpers (docs/CACHING.md).
+// PASS 312 selective hardening (nordicnode0012@gmail.com Space59
+// vs bcb9c95, repo-native): canonicalJson keeps -0 distinct
+// from 0 instead of colliding byte-identically.
 // PASS 309 selective core hardening (Space 57 tar 9da0f42f vs
 // 829ad4e, repo-native): usage single-read snapshotted (a
 // flipping getter returned hit rate 9), per-turn/gate bounds.
@@ -122,6 +125,9 @@ export function canonicalJson(value: unknown): string {
       // JSON.stringify maps NaN/Infinity to null, which would make
       // distinct tool definitions collide byte-identically.
       if (!Number.isFinite(v)) throw new TypeError("canonicalJson: non-finite number");
+      // JSON.stringify(-0) is "0": distinct tool definitions
+      // would collide byte-identically. Keep the sign.
+      if (Object.is(v, -0)) return "-0";
       return JSON.stringify(v);
     }
     if (typeof v === "string" || typeof v === "boolean") return JSON.stringify(v);

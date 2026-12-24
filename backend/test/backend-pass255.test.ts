@@ -63,11 +63,19 @@ test("provider: promo ids, pins, mock, env junk-safe", async () => {
   assert.equal(pins.size, 1);
   assert.equal(providerFromEnv(null as never), null);
   const mock = createMockProvider("bad model!");
+  // PASS312: promo must name a promo-shaped model; an unnamed
+  // promo request no longer returns the paid-shaped default.
+  await assert.rejects(() =>
+    mock.complete({
+      sessionId: "s1", route: "r1", mode: "promo",
+      messages: [{ role: "user", content: "hi" }], maxCostUsdMicros: 0,
+    }),
+  );
   const r = await mock.complete({
-    sessionId: "s1", route: "r1", mode: "promo",
+    sessionId: "s1", route: "r1", mode: "promo", model: "a/b:free",
     messages: [{ role: "user", content: "hi" }], maxCostUsdMicros: 0,
   });
-  assert.equal(r.model, "mock/mock-1");
+  assert.equal(r.model, "a/b:free");
   await assert.rejects(() =>
     mock.complete({
       sessionId: "s1", route: "r1", mode: "promo",
