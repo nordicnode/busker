@@ -158,9 +158,9 @@ test("e2e: paid completion -> usage_ledger -> cache_metrics aggregate", async ()
     db: db as never,
     today: () => TODAY,
   });
-  const body = (await t2.json()) as Record<string, never>;
+  const body = (await t2.json()) as Record<string, unknown>;
   assert.equal(body.inference_spend_usd_micros, 290);
-  const metrics = body.cache_metrics as {
+  const metrics = body.cache_metrics as unknown as {
     totals: Record<string, number>;
     belowAlertFloor: boolean;
     routes: Array<Record<string, unknown>>;
