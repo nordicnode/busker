@@ -54,7 +54,8 @@ export function sanitizeCoarseTags(input = {}) {
   if (input === null || typeof input !== "object" || Array.isArray(input))
     return tags;
   for (const key of COARSE_TAG_KEYS) {
-    const value = input[key];
+    let value;
+    try { value = input[key]; } catch { continue; }
     if (typeof value !== "string") continue;
     const trimmed = value.trim();
     if (key === "country") {
@@ -88,23 +89,29 @@ function decision({ ad = null, reasons = [], rejected = [], tags = {} }) {
 
 // Pure decision. Server context is authoritative; see header for the
 // trust boundary. Returns {ad, reason, reasons, rejected, tags, cap}.
-export function adsNext({
-  enabled = false,
-  killSwitch = false,
-  creatives = PLACEHOLDER_HOUSE_CREATIVES,
-  plan,
-  route,
-  turnCount,
-  viewableTodayHouseTotal,
-  width = null,
-  hasEligiblePaid = false,
-  index = 0,
-  after = null,
-  tags: rawTags = {},
-  impressionIdFactory = null,
-} = {}) {
+export function adsNext(input = {}) {
+  // Snapshot host fields: a throwing getter is junk input and
+  // fails closed, never a 500 (header contract).
+  let enabled, killSwitch, creatives, plan, route, turnCount,
+    viewableTodayHouseTotal, width, hasEligiblePaid, index, after,
+    rawTags, impressionIdFactory;
+  try {
+    if (input === null || typeof input !== "object" || Array.isArray(input))
+      return decision({ reasons: ["invalid_request"] });
+    ({
+      enabled = false, killSwitch = false,
+      creatives = PLACEHOLDER_HOUSE_CREATIVES, plan, route, turnCount,
+      viewableTodayHouseTotal, width = null, hasEligiblePaid = false,
+      index = 0, after = null, tags: rawTags = {},
+      impressionIdFactory = null,
+    } = input);
+  } catch {
+    return decision({ reasons: ["invalid_request"] });
+  }
   const tags = sanitizeCoarseTags(rawTags);
-  if (killSwitch) return decision({ reasons: ["kill_switch"], tags });
+  // Junk kill/paid signals fail closed: only an explicit boolean
+  // false proves "not paused" / "no eligible paid creative".
+  if (killSwitch !== false) return decision({ reasons: ["kill_switch"], tags });
   if (enabled !== true) return decision({ reasons: ["ads_disabled"], tags });
   if (!Array.isArray(creatives))
     return decision({ reasons: ["invalid_creatives"], tags });
@@ -114,22 +121,44 @@ export function adsNext({
     return decision({ reasons: ["invalid_viewable_counter"], tags });
   if (width !== null && width !== undefined && (!isInt(width) || width < 0))
     return decision({ reasons: ["invalid_width"], tags });
-  if (!isInt(index)) return decision({ reasons: ["invalid_index"], tags });
+  if (!Number.isSafeInteger(index))
+    return decision({ reasons: ["invalid_index"], tags });
+  if (after !== null && after !== undefined && typeof after !== "string")
+    return decision({ reasons: ["invalid_after"], tags });
 
   const approved = [];
   const rejected = [];
-  for (const creative of creatives) {
-    // House-only by signal, not label: a type:"house" creative with
-    // a third-party advertiser, commercial/affiliate fields or an
-    // affiliate destination is direct in disguise (suppression.mjs).
-    if (creativeType(creative) !== "house" ||
-        classifyCreative(creative).suppressed) {
-      rejected.push({ id: safeId(creative), errors: ["not_house_creative"] });
-      continue;
+  const approvedIds = new Set();
+  for (let i = 0; i < creatives.length; i++) {
+    let creative;
+    try {
+      creative = creatives[i];
+      // House-only by signal, not label: a type:"house" creative with
+      // a third-party advertiser, commercial/affiliate fields or an
+      // affiliate destination is direct in disguise (suppression.mjs).
+      if (creativeType(creative) !== "house" ||
+          classifyCreative(creative).suppressed) {
+        rejected.push({ id: safeId(creative), errors: ["not_house_creative"] });
+        continue;
+      }
+      const errors = validateCreative(creative);
+      if (errors.length) {
+        rejected.push({ id: safeId(creative), errors });
+        continue;
+      }
+      const normalized = normalizeCreative(creative);
+      // Duplicate approved ids break rotation identity (after=id
+      // would serve the same id again) and per-creative caps:
+      // first approved wins, later duplicates are rejected.
+      if (approvedIds.has(normalized.id)) {
+        rejected.push({ id: normalized.id, errors: ["duplicate_creative_id"] });
+        continue;
+      }
+      approvedIds.add(normalized.id);
+      approved.push(normalized);
+    } catch {
+      rejected.push({ id: null, errors: ["invalid_creative"] });
     }
-    const errors = validateCreative(creative);
-    if (errors.length) rejected.push({ id: safeId(creative), errors });
-    else approved.push(normalizeCreative(creative));
   }
 
   const { eligible, reasons } = isEligible({
@@ -138,7 +167,7 @@ export function adsNext({
     turnCount,
     viewableTodayHouseTotal,
     width: width ?? null,
-    hasEligiblePaid: hasEligiblePaid === true,
+    hasEligiblePaid: hasEligiblePaid !== false,
   });
   if (!eligible) return decision({ reasons, rejected, tags });
   if (!approved.length)
@@ -155,7 +184,8 @@ export function adsNext({
   if (impressionIdFactory !== null) {
     if (typeof impressionIdFactory !== "function")
       return decision({ reasons: ["impression_id_invalid"], rejected, tags });
-    impressionId = impressionIdFactory();
+    try { impressionId = impressionIdFactory(); }
+    catch { return decision({ reasons: ["impression_id_invalid"], rejected, tags }); }
     if (typeof impressionId !== "string" || !impressionId ||
         validateCreative({ ...creative, impressionId }).length)
       return decision({ reasons: ["impression_id_invalid"], rejected, tags });
@@ -187,7 +217,22 @@ const parseQueryInt = (value) => {
 // of strings (host parses the URL); server context fields win over
 // query fields, and enabled/killSwitch/creatives/impressionIdFactory
 // are accepted only from server context, never from the query.
-export function handleAdsNextRequest({ method = ADS_NEXT_METHOD, query = {}, ...context } = {}) {
+export function handleAdsNextRequest(request = {}) {
+  try {
+    return handleAdsNextRequestInner(request);
+  } catch {
+    return {
+      status: 200,
+      headers: {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+      },
+      body: decision({ reasons: ["invalid_request"] }),
+    };
+  }
+}
+
+function handleAdsNextRequestInner({ method = ADS_NEXT_METHOD, query = {}, ...context } = {}) {
   const headers = {
     "content-type": "application/json",
     "cache-control": "no-store",
@@ -256,7 +301,15 @@ export function handleAdsNextRequest({ method = ADS_NEXT_METHOD, query = {}, ...
 // lookup resolve context first, then call handleAdsNextRequest.
 export function createAdsNextHandler(deps = {}) {
   return (request = {}) => {
-    const context = typeof deps === "function" ? deps(request) : deps;
+    let context;
+    try {
+      context = typeof deps === "function" ? deps(request) : deps;
+    } catch {
+      return handleAdsNextRequest({ enabled: false });
+    }
+    if (context === null || typeof context !== "object" ||
+        Array.isArray(context))
+      return handleAdsNextRequest({ enabled: false });
     return handleAdsNextRequest({ ...request, ...context });
   };
 }

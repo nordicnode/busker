@@ -103,20 +103,24 @@ export function parseAdsNextArgs(argv) {
     if (arg === "-h" || arg === "--help") return { help: true };
     const key = typeof arg === "string"
       ? INT_FLAGS[arg] ?? STR_FLAGS[arg] : undefined;
-    if (!key) return { error: `unknown option: ${String(arg)}` };
+    if (!key) return { error: "unknown option" };
     const value = argv[++i];
     if (typeof value !== "string")
       return { error: `${arg} needs a value` };
     if (INT_FLAGS[arg]) {
-      if (!/^-?\d+$/.test(value)) return { error: `${arg} needs an integer, got: ${value}` };
-      opts[key] = Number.parseInt(value, 10);
+      if (!/^-?\d+$/.test(value))
+        return { error: `${arg} needs an integer` };
+      const parsedInt = Number.parseInt(value, 10);
+      if (!Number.isSafeInteger(parsedInt))
+        return { error: `${arg} needs a safe integer` };
+      opts[key] = parsedInt;
     } else {
       opts[key] = value;
     }
   }
   if (opts.linkMode !== undefined &&
       !["plain", "osc8", "auto"].includes(opts.linkMode))
-    return { error: `--link-mode must be plain|osc8|auto, got: ${opts.linkMode}` };
+    return { error: "--link-mode must be plain|osc8|auto" };
   if (opts.width !== undefined && opts.width < 0)
     return { error: "--width must be >= 0" };
   return { opts };
@@ -132,6 +136,9 @@ const safeId = (c) =>
 // destination matching its domain, no placeholder/reserved host).
 function creativeErrors(creative) {
   if (!creative || typeof creative !== "object" || Array.isArray(creative))
+    return ["invalid_creative"];
+  if (typeof creative.id !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(creative.id))
     return ["invalid_creative"];
   if (creative.status !== "approved") return ["not_approved"];
   if (typeof creative.approvedBy !== "string" ||
@@ -152,29 +159,55 @@ function creativeErrors(creative) {
 // defaults true here and the placeholder default still serves
 // nothing; a host passing enabled:false gets ads_disabled.
 export function nextAd(opts = {}) {
-  const {
-    creatives = PLACEHOLDER_HOUSE_CREATIVES,
-    plan = "guest",
-    route = undefined,
-    turnCount = 4,
-    viewableTodayHouseTotal = 0,
-    width = 80,
-    linkMode = "plain",
-    index = 0,
-    after = null,
-    enabled = true,
-    killSwitch = false,
-  } = opts && typeof opts === "object" ? opts : {};
+  let creatives, plan, route, turnCount, viewableTodayHouseTotal,
+    width, linkMode, index, after, enabled, killSwitch;
+  try {
+    ({
+      creatives = PLACEHOLDER_HOUSE_CREATIVES, plan = "guest",
+      route = undefined, turnCount = 4, viewableTodayHouseTotal = 0,
+      width = 80, linkMode = "plain", index = 0, after = null,
+      enabled = true, killSwitch = false,
+    } = opts && typeof opts === "object" && !Array.isArray(opts)
+      ? opts : {});
+  } catch {
+    return { eligible: false, reasons: ["invalid_options"],
+             creativeId: null, row: null, rejected: [] };
+  }
   if (!Array.isArray(creatives))
     return { eligible: false, reasons: ["invalid_creatives"],
              creativeId: null, row: null, rejected: [] };
   const approved = [];
   const rejected = [];
-  const guard = guardCreatives(creatives);
+  // Snapshot elements: a throwing element getter is one junk
+  // creative, not a crash of the whole decision.
+  const snapshot = [];
+  for (let i = 0; i < creatives.length; i++) {
+    try { snapshot.push(creatives[i]); }
+    catch { snapshot.push(null); }
+  }
+  let guard;
+  try { guard = guardCreatives(snapshot); }
+  catch {
+    return { eligible: false, reasons: ["invalid_creatives"],
+             creativeId: null, row: null, rejected: [] };
+  }
+  const approvedIds = new Set();
   for (const creative of guard.allowed) {
-    const errors = creativeErrors(creative);
-    if (errors.length) rejected.push({ id: safeId(creative), errors });
-    else approved.push(creative);
+    let errors;
+    try { errors = creativeErrors(creative); }
+    catch { errors = ["invalid_creative"]; }
+    if (errors.length) {
+      let id = null;
+      try { id = safeId(creative); } catch { /* junk id */ }
+      rejected.push({ id, errors });
+    } else if (approvedIds.has(creative.id)) {
+      // Duplicate approved ids break rotation identity and let
+      // the session open a different creative than rendered.
+      rejected.push({ id: creative.id, errors: ["duplicate_creative_id"] });
+    } else {
+      approvedIds.add(creative.id);
+      approved.push(creative);
+    }
   }
   for (const s of guard.suppressed)
     rejected.push({ id: s.id, errors: ["not_house_creative", s.reason] });
@@ -190,7 +223,10 @@ export function nextAd(opts = {}) {
   if (!gate.eligible)
     return { eligible: false, reasons: [gate.reason],
              creativeId: null, row: null, rejected };
-  if (!Number.isFinite(width) || width < 32)
+  if (!Number.isInteger(width))
+    return { eligible: false, reasons: ["invalid_width"],
+             creativeId: null, row: null, rejected };
+  if (width < 32)
     return { eligible: false, reasons: ["width_below_32"],
              creativeId: null, row: null, rejected };
   if (!approved.length)
@@ -198,8 +234,11 @@ export function nextAd(opts = {}) {
       eligible: false, reasons: ["no_approved_creative"],
       creativeId: null, row: null, rejected,
     };
-  if (!Number.isInteger(index))
+  if (!Number.isSafeInteger(index))
     return { eligible: false, reasons: ["invalid_index"],
+             creativeId: null, row: null, rejected };
+  if (after !== null && after !== undefined && typeof after !== "string")
+    return { eligible: false, reasons: ["invalid_after"],
              creativeId: null, row: null, rejected };
 
   let pick = ((index % approved.length) + approved.length) % approved.length;

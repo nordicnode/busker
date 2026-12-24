@@ -241,7 +241,8 @@ export function houseAdEligibility({
   turnCount = 0,
   viewableToday = 0,
 } = {}) {
-  if (killSwitch) return { eligible: false, reason: "kill_switch" };
+  // Junk kill signal fails closed: only explicit false is live.
+  if (killSwitch !== false) return { eligible: false, reason: "kill_switch" };
   if (enabled !== true) return { eligible: false, reason: "ads_disabled" };
   const routeReason = routeAdsReason(route);
   if (routeReason) return { eligible: false, reason: routeReason };

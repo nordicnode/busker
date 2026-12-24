@@ -121,7 +121,10 @@ const codePointLength = (text) => [...String(text)].length;
 export function validateCreative(input) {
   const c = normalizeCreative(input);
   const errors = [];
-  if (typeof c.id !== "string" || !c.id || hasControls(c.id)) errors.push("id_missing_or_control");
+  // Id is the rotation/impression identity: a strict token, so
+  // spaces/semicolons can never split OSC 8 params or alias ids.
+  if (typeof c.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(c.id))
+    errors.push("id_missing_or_control");
   if (typeof c.advertiser !== "string" || !c.advertiser.trim() || hasControls(c.advertiser)) errors.push("advertiser_missing_or_control");
   if (!(codePointLength(c.headline) >= 1 && codePointLength(c.headline) <= MAX_HEADLINE))
     errors.push("headline_length");
@@ -147,6 +150,11 @@ export function validateCreative(input) {
            (parsed.hostname !== c.displayDomain &&
            !parsed.hostname.endsWith("." + c.displayDomain)))
     errors.push("domain_mismatch");
+  // Embedded credentials are never a house destination, even on
+  // the right host (checked after domain so confusable-host
+  // URLs keep the domain_mismatch taxonomy).
+  else if (parsed.username || parsed.password)
+    errors.push("destination_not_https");
   if (c.impressionId !== null &&
       (typeof c.impressionId !== "string" || !c.impressionId ||
        hasControls(c.impressionId) || c.impressionId.includes(";")))
