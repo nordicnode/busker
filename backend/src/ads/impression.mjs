@@ -43,6 +43,8 @@
 
 import {
   DAILY_VIEWABLE_CAP,
+  PER_AD_CAP_REASON,
+  PER_AD_VIEWABLE_CAP,
   isEligiblePlan,
   isViewable,
   PLAN_REASON,
@@ -110,10 +112,12 @@ export function validateImpressionEvent(
 // (impression_id, type) with the same dedupe/cap semantics.
 export function createImpressionEndpoint({
   cap = DAILY_VIEWABLE_CAP,
+  perAdCap = PER_AD_VIEWABLE_CAP,
   creatives = PLACEHOLDER_HOUSE_CREATIVES,
 } = {}) {
   const seen = new Set(); // `${impressionId}:${type}`
-  const counters = new Map(); // `${installDayHash}:${localDate}` -> {served,viewable,clicked}
+  const counters = new Map(); // bucket -> {served,viewable,clicked}
+  const perAd = new Map(); // bucket -> Map creativeId -> viewable
   const bucket = (key) => {
     if (!counters.has(key))
       counters.set(key, { served: 0, viewable: 0, clicked: 0 });
@@ -137,8 +141,25 @@ export function createImpressionEndpoint({
         status: 409, counted: false, errors: ["daily_cap_reached"],
         counters: { ...counts },
       };
+    // Per-ad cap: a 4th viewable for the same creative in one
+    // bucket is refused even with total headroom; dedupe above
+    // still makes a replay at cap a 200 no-op. Served/clicked
+    // never cap. Junk perAdCap fails closed at the default.
+    const adCap = Number.isInteger(perAdCap) && perAdCap >= 0
+      ? perAdCap : PER_AD_VIEWABLE_CAP;
+    if (event.type === "viewable" &&
+        (perAd.get(key)?.get(event.creativeId) ?? 0) >= adCap)
+      return {
+        status: 409, counted: false, errors: [PER_AD_CAP_REASON],
+        counters: { ...counts },
+      };
     seen.add(dedupeKey);
     counts[event.type] += 1;
+    if (event.type === "viewable") {
+      if (!perAd.has(key)) perAd.set(key, new Map());
+      const byAd = perAd.get(key);
+      byAd.set(event.creativeId, (byAd.get(event.creativeId) ?? 0) + 1);
+    }
     return { status: 202, counted: true, counters: { ...counts } };
   }
 
@@ -147,6 +168,8 @@ export function createImpressionEndpoint({
     post: handle,
     snapshot: () => Object.fromEntries(
       [...counters].map(([k, v]) => [k, { ...v }])),
+    perAdSnapshot: () => Object.fromEntries(
+      [...perAd].map(([k, v]) => [k, Object.fromEntries(v)])),
   });
 }
 

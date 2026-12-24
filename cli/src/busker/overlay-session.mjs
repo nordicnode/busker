@@ -36,7 +36,10 @@ import {
 } from "./kill-switch.mjs";
 import {
   HOUSE_AD_DAILY_CAP,
+  HOUSE_AD_PER_AD_CAP,
+  HOUSE_AD_PER_AD_CAP_REASON,
   houseAdEligibility,
+  perAdViewableCount,
   noColorRequested,
   normalizePlan,
 } from "./overlay.mjs";
@@ -49,7 +52,7 @@ export const OVERLAY_VIEWABLE_FOCUS_MS = 1_000;
 
 const SESSION_FIELDS = [
   "creatives", "enabled", "plan", "tier", "route", "turnCount",
-  "viewableToday", "width", "linkMode",
+  "viewableToday", "viewableByCreative", "width", "linkMode",
 ];
 const isCount = (v) => Number.isInteger(v) && v >= 0;
 
@@ -63,6 +66,7 @@ export function createOverlaySession({
   route = undefined,
   turnCount = 0,
   viewableToday = 0,
+  viewableByCreative = undefined,
   width = 80,
   linkMode = "plain",
   env = {},
@@ -89,9 +93,26 @@ export function createOverlaySession({
   const isPausedNow = () =>
     ownSwitch ? ownSwitch.isPaused() : resolveKillSwitch(killSwitch);
 
+  // Per-ad viewable counts (cap 3/ad/day, Space165): seeded from
+  // the host/shared map, merged max-only so a stale session can
+  // never resurrect per-ad headroom either.
+  const seedPerAd = (map) => {
+    const out = {};
+    if (map && typeof map === "object" && !Array.isArray(map)) {
+      try {
+        for (const [id, value] of Object.entries(map))
+          if (typeof id === "string" && id)
+            out[id] = perAdViewableCount(map, id) ?? HOUSE_AD_PER_AD_CAP;
+      } catch { /* junk map: counts stay empty, render gate reads raw */ }
+    }
+    return out;
+  };
   let context = {
     creatives, enabled, plan, tier, route, turnCount,
     viewableToday, width, linkMode,
+    viewableByCreative: seedPerAd(viewableByCreative ??
+      (() => { try { return shared?.viewableByCreative; }
+               catch { return undefined; } })()),
   };
   let stored = null; // creative object of the live impression
   let impressionSeq = 0;
@@ -111,6 +132,16 @@ export function createOverlaySession({
 
   const effectiveViewableToday = () =>
     shared ? sharedTotal() : context.viewableToday;
+  const effectivePerAd = () => {
+    if (!shared) return context.viewableByCreative;
+    let raw;
+    try { raw = shared.viewableByCreative; } catch { raw = undefined; }
+    if (raw === undefined) return context.viewableByCreative;
+    const merged = { ...context.viewableByCreative };
+    for (const [id, value] of Object.entries(seedPerAd(raw)))
+      merged[id] = Math.max(merged[id] ?? 0, value);
+    return merged;
+  };
   const planOf = () => context.plan ?? context.tier;
   const clearStored = () => {
     stored = null;
@@ -147,7 +178,39 @@ export function createOverlaySession({
     if (viewableCounted) return "already_counted";
     const gate = gateNow();
     if (!gate.eligible) return gate.reason;
+    // Per-ad cap rechecked at counting: a shared session may have
+    // taken this creative to 3 since the row rendered.
+    const perAd = effectivePerAd();
+    const mine = perAdViewableCount(perAd, stored.id) ??
+      HOUSE_AD_PER_AD_CAP;
+    if (mine >= HOUSE_AD_PER_AD_CAP)
+      return HOUSE_AD_PER_AD_CAP_REASON;
+    // Preflight shared per-ad writability before consuming the
+    // daily total, so a frozen map cannot burn cap uncounted.
+    if (shared) {
+      try {
+        const raw = shared.viewableByCreative;
+        if (raw !== undefined) {
+          if (!raw || typeof raw !== "object" || Array.isArray(raw))
+            return HOUSE_AD_PER_AD_CAP_REASON;
+          raw[stored.id] = raw[stored.id];
+          if (perAdViewableCount(raw, stored.id) !==
+              (raw[stored.id] === undefined ? 0 : mine) &&
+              raw[stored.id] !== undefined)
+            return HOUSE_AD_PER_AD_CAP_REASON;
+        }
+      } catch { return HOUSE_AD_PER_AD_CAP_REASON; }
+    }
     if (!bumpViewableToday()) return "daily_cap_reached";
+    const nextPerAd = { ...perAd, [stored.id]: mine + 1 };
+    context = { ...context, viewableByCreative: nextPerAd };
+    if (shared) {
+      try {
+        if (shared.viewableByCreative === undefined)
+          shared.viewableByCreative = {};
+        shared.viewableByCreative[stored.id] = mine + 1;
+      } catch { /* total already counted; local count still caps */ }
+    }
     viewableCounted = true;
     counters.viewable += 1;
     return null;
@@ -188,6 +251,17 @@ export function createOverlaySession({
           catch { /* frozen shared state: reads fail closed */ }
         }
       }
+      if ("viewableByCreative" in rest) {
+        const merged = { ...effectivePerAd() };
+        for (const [id, value] of
+            Object.entries(seedPerAd(rest.viewableByCreative)))
+          merged[id] = Math.max(merged[id] ?? 0, value);
+        rest.viewableByCreative = merged;
+        if (shared) {
+          try { shared.viewableByCreative = { ...merged }; }
+          catch { /* frozen shared state: reads fail closed */ }
+        }
+      }
       context = { ...context, ...rest };
       // A plan/route/turn change that makes the slot ineligible
       // drops the stored creative immediately, so /ad and focus
@@ -214,6 +288,7 @@ export function createOverlaySession({
         route: context.route,
         turnCount: context.turnCount,
         viewableTodayHouseTotal: effectiveViewableToday(),
+        viewableByCreative: effectivePerAd(),
         width: context.width,
         // NO_COLOR/CLICOLOR=0 wins over a host osc8 preference.
         linkMode: noColorRequested(env) ? "plain" : context.linkMode,
@@ -377,6 +452,8 @@ export function createOverlaySession({
       turnCount: context.turnCount,
       viewableToday: effectiveViewableToday(),
       dailyCap: HOUSE_AD_DAILY_CAP,
+      perAdCap: HOUSE_AD_PER_AD_CAP,
+      viewableByCreative: Object.freeze({ ...effectivePerAd() }),
       counters: Object.freeze({ ...counters }),
       rotationIndex,
       shown,

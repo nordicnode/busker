@@ -32,6 +32,7 @@ describe("canonical eligibility taxonomy", () => {
       unknownRoute: "route_unknown_no_ads",
       firstTurns: "first_turns_suppressed",
       dailyCap: "daily_cap_reached",
+      perAdCap: "per_ad_cap_reached",
       width: "width_below_32",
       paidPrecedence: "paid_creative_takes_precedence",
     });

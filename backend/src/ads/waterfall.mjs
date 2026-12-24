@@ -163,7 +163,8 @@ const suppressedTier = (tier) => ({
 // are never echoed: adsNext rejects them as not_house_creative.
 export function decideWaterfall(input = {}) {
   let enabled, killSwitch, creatives, plan, route, turnCount,
-    viewableTodayHouseTotal, width, hasEligiblePaid, paidCandidates,
+    viewableTodayHouseTotal, viewableByCreative, width,
+    hasEligiblePaid, paidCandidates,
     pacing, shownCounts, index, after, rawTags, impressionIdFactory;
   try {
     if (input === null || typeof input !== "object" || Array.isArray(input))
@@ -171,7 +172,8 @@ export function decideWaterfall(input = {}) {
     ({
       enabled = false, killSwitch = false,
       creatives = PLACEHOLDER_HOUSE_CREATIVES, plan, route, turnCount,
-      viewableTodayHouseTotal, width = null, hasEligiblePaid = false,
+      viewableTodayHouseTotal, viewableByCreative = undefined,
+      width = null, hasEligiblePaid = false,
       paidCandidates = null, pacing = null, shownCounts = null,
       index = 0, after = null, tags: rawTags = {},
       impressionIdFactory = null,
@@ -256,6 +258,7 @@ export function decideWaterfall(input = {}) {
     route,
     turnCount,
     viewableTodayHouseTotal,
+    viewableByCreative,
     width,
     hasEligiblePaid: false,
     index: pick,

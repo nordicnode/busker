@@ -131,7 +131,8 @@ export function killSwitchNextAd(input = {}) {
   // read or forwarded.
   const opts = {};
   for (const field of ["creatives", "link", "plan", "tier", "route",
-    "turnCount", "viewableTodayHouseTotal", "width", "linkMode",
+    "turnCount", "viewableTodayHouseTotal", "viewableByCreative",
+    "width", "linkMode",
     "index", "after", "enabled"])
     if (src[field] !== undefined) opts[field] = src[field];
   if (resolveKillSwitch(killSwitch))

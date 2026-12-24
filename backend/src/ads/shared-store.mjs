@@ -173,6 +173,17 @@ export function createSharedHouseStore({
     return counts ? counts.viewable : storeCap;
   }
 
+  // Per-ad viewable counts for the bucket (Space165 cap 3/ad).
+  // Memory backend reads the endpoint; D1 counters have no per-ad
+  // read yet, so null = unknown and next merges supplied counts
+  // only (impression recording still enforces on memory; D1 total
+  // trigger remains the hard cap there).
+  async function viewableByCreative(bucket) {
+    if (!validBucket(bucket) || backend !== "memory") return null;
+    const key = `${bucket.installDayHash}:${bucket.localDate}`;
+    return endpoint.perAdSnapshot()[key] ?? {};
+  }
+
   const descriptor = Object.freeze({
     kind: SHARED_STORE_KIND,
     backend,
@@ -193,6 +204,7 @@ export function createSharedHouseStore({
     handle: backend === "memory" ? endpoint.handle : null,
     counters: readCounters,
     viewableTodayHouseTotal,
+    viewableByCreative,
     // Memory backend enumerates buckets; D1 has no enumeration
     // here (read counters(bucket) for the bucket you own).
     snapshot: () => (backend === "memory" ? endpoint.snapshot() : null),
@@ -305,12 +317,26 @@ export function createSharedAdsHandlers(deps = {}) {
       };
     }
     let viewableTodayHouseTotal = DAILY_VIEWABLE_CAP;
+    let viewableByCreative = undefined;
     if (store) {
       const stored = await store.viewableTodayHouseTotal(bucketOf(req));
       const supplied = Number.isInteger(req.viewableTodayHouseTotal) &&
           req.viewableTodayHouseTotal >= 0
         ? req.viewableTodayHouseTotal : 0;
       viewableTodayHouseTotal = Math.max(stored, supplied);
+      // Per-ad counts merge max-only: a stale supplied map can
+      // never reopen per-ad headroom the store already consumed.
+      const storedPerAd = typeof store.viewableByCreative === "function"
+        ? await store.viewableByCreative(bucketOf(req)) : null;
+      const merged = {};
+      for (const map of [storedPerAd, req.viewableByCreative]) {
+        if (!map || typeof map !== "object" || Array.isArray(map)) continue;
+        for (const [id, value] of Object.entries(map))
+          if (Number.isInteger(value) && value >= 0)
+            merged[id] = Math.max(merged[id] ?? 0, value);
+          else merged[id] = Math.max(merged[id] ?? 0, 3);
+      }
+      viewableByCreative = merged;
     }
     return handleAdsNextRequest({
       method: req.method,
@@ -324,6 +350,7 @@ export function createSharedAdsHandlers(deps = {}) {
       route: req.route,
       turnCount: req.turnCount,
       viewableTodayHouseTotal,
+      viewableByCreative,
       width: req.width,
       index: req.index,
       after: req.after,

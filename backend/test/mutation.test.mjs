@@ -83,6 +83,7 @@ describe("mutation: settled constants cannot drift by one", () => {
       unknownRoute: "route_unknown_no_ads",
       firstTurns: "first_turns_suppressed",
       dailyCap: "daily_cap_reached",
+      perAdCap: "per_ad_cap_reached",
       width: "width_below_32",
       paidPrecedence: "paid_creative_takes_precedence",
     });
@@ -315,7 +316,8 @@ describe("security: /v1/ads/next trust boundary", () => {
     assert.equal(served.ad.id, "house-1");
     assert.equal(served.ad.label, "[Ad]");
     assert.equal(served.reason, null);
-    assert.deepEqual(served.cap, { houseViewablePerDay: 6 });
+    assert.deepEqual(served.cap,
+      { houseViewablePerDay: 6, perAdViewablePerDay: 3 });
   });
   test("query cannot enable, lift kill switch, inject creatives, or win fields", () => {
     const query = {
@@ -507,9 +509,12 @@ describe("security: impression counting cannot be inflated", () => {
     focusedContinuousMs: 1000, prompt: "SECRET_MARKER", ...patch,
   });
   test("cap: 6th counts, 7th 409, replay at cap 200, served/clicked uncapped", () => {
-    const ep = createImpressionEndpoint({ creatives: [GOOD] });
+    // Alternate creatives: per-ad cap 3 (Space165) must not bind
+    // before the total cap this test pins.
+    const ep = createImpressionEndpoint({ creatives: [GOOD, GOOD2] });
     for (let i = 1; i <= 6; i++) {
-      const out = ep.handle(event({ impressionId: `imp-${i}` }));
+      const out = ep.handle(event({ impressionId: `imp-${i}`,
+        creativeId: i % 2 ? "house-1" : "house-2" }));
       assert.equal(out.status, 202, `viewable ${i}`);
       assert.equal(out.counters.viewable, i);
       noLeak(out);
