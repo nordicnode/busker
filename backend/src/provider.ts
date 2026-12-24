@@ -107,7 +107,41 @@ export interface ProviderResult {
 }
 
 export interface ProviderPort {
+  /**
+   * Zero-loss contract (settle policy, ADR-0007): once complete() is
+   * called the paid route assumes the request MAY have reached the
+   * provider and been billed. Any throw, timeout or junk result is
+   * then settled at the FULL reservation (cost_source
+   * reserved_unknown). The only way to get a $0 settle is to throw
+   * a ProviderNotDispatchedError, and an adapter may throw it ONLY
+   * when it provably sent nothing (it failed validation/serialisation
+   * before opening any connection).
+   */
   complete(request: ProviderRequest): Promise<ProviderResult>;
+}
+
+const NOT_DISPATCHED = Symbol.for("busker.provider.not_dispatched");
+
+/** Thrown by a provider adapter only when the request provably never
+ * left Busker (pre-send validation). See ProviderPort. */
+export class ProviderNotDispatchedError extends Error {
+  readonly [NOT_DISPATCHED] = true;
+  constructor(message = "provider request not dispatched") {
+    super(message);
+    this.name = "ProviderNotDispatchedError";
+  }
+}
+
+/** True only for a real ProviderNotDispatchedError (instance AND own
+ * brand). Anything else thrown after dispatch is unknown cost. */
+export function isProviderNotDispatched(err: unknown): boolean {
+  try {
+    return err instanceof ProviderNotDispatchedError &&
+      Object.prototype.hasOwnProperty.call(err, NOT_DISPATCHED) &&
+      (err as unknown as Record<symbol, unknown>)[NOT_DISPATCHED] === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -302,7 +336,8 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
           throw new Error("invalid provider request");
         }
       } catch {
-        throw new Error("invalid provider request");
+        // The mock validates before "sending": nothing left Busker.
+        throw new ProviderNotDispatchedError("invalid provider request");
       }
       const inputTokens = Math.max(
         1,
