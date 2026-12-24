@@ -45,3 +45,27 @@ test("benign counters and token counts are left alone", () => {
     assert.equal(redactString(line), line);
   }
 });
+
+// Bug hunt a3fc477..77274be: the generic header rule redacted only
+// the scheme word of an Authorization value, so the credential that
+// followed a non-Bearer/Basic scheme (GitHub's legacy "token <40 hex>",
+// "Bot", "Api-Key") or a short Bearer survived verbatim.
+test("Authorization header value is redacted whatever the scheme", () => {
+  const secrets = [
+    ["Authorization: token 0123456789abcdef0123456789abcdef01234567", "0123456789abcdef"],
+    ["authorization: Token r8f9xk2", "r8f9xk2"],
+    ["Authorization: Bearer 1234567", "1234567"],
+    ["Authorization: Bot MTk4NjIyNDgzNDcxOTI1MjQ4.Cl2FMQ", "MTk4NjIy"],
+    ["Proxy-Authorization: Api-Key zq7Hc2LmV", "zq7Hc2LmV"],
+    ["authorization=Bearer short1", "short1"],
+  ];
+  for (const [line, secret] of secrets) {
+    const out = redactString(line);
+    assert.ok(!out.includes(secret), `${line} -> ${out}`);
+    assert.ok(out.includes("[redacted]"), out);
+  }
+  // Only the header value goes: following lines are untouched.
+  const multi = redactString("Authorization: token abc123\nstatus 200");
+  assert.ok(!multi.includes("abc123"), multi);
+  assert.equal(multi.split("\n")[1], "status 200");
+});
