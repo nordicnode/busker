@@ -38,6 +38,18 @@ export interface Env {
   ABUSE_LEASE_TTL_MS?: string;
   /** "1" enables the deterministic $0 mock provider (dev/tests). */
   BUSKER_MOCK_PROVIDER?: string;
+  /** Real provider adapter (src/provider-http.ts): "1" plus every
+   * field below, else no provider. Key via `wrangler secret put`,
+   * never a value in this repo. Prices are integer micro-dollars
+   * per 1M tokens; junk/missing fails closed to $0 spent. */
+  BUSKER_REAL_PROVIDER?: string;
+  BUSKER_PROVIDER_BASE_URL?: string;
+  BUSKER_PROVIDER_API_KEY?: string;
+  BUSKER_PROVIDER_ID?: string;
+  BUSKER_PROVIDER_MODEL?: string;
+  BUSKER_PROVIDER_PRICE_INPUT_MICROS_PER_1M?: string;
+  BUSKER_PROVIDER_PRICE_CACHED_MICROS_PER_1M?: string;
+  BUSKER_PROVIDER_PRICE_OUTPUT_MICROS_PER_1M?: string;
   /** Comma-separated $0 promo model ids (:free or /promo only). */
   PROMO_MODELS?: string;
   /** Guest quota bounds: lower-only (max 3 / global 300 INTERIM);
