@@ -37,9 +37,21 @@ dependency-free Node overlay shell with
   --max-cost-usd-micros <n>` as an explicit per-turn ceiling and
   stays pool-gated fail-closed ($0 until a sponsor has paid).
   `--attach <project-file>` adds file context (credential files and
-  paths outside the project are refused); server-issued tool calls
-  are printed pending and answered with `--tool-results
-  <file.json>`. The signed transcript (`history_append` +
+  paths outside the project are refused). Server-issued tool calls
+  execute locally with `--execute-tools` (read/glob/grep/todowrite
+  inside the project directory, results continue the transcript
+  automatically, `--max-tool-steps <1-32>` bounds the loop);
+  write/edit/patch/shell additionally need `--approve-tools` for
+  that invocation, and a batch containing an unapproved call runs
+  nothing and stays pending for `--execute-pending
+  --approve-tools`. Paths are confined to the project (escapes,
+  symlink exits, `.git`, credential files refused), shell runs
+  with a scrubbed environment (no provider keys/session token)
+  and bounded timeout/output, and executed results are cached
+  privately so a failed send re-sends rather than re-executing.
+  Without `--execute-tools`, pending calls are printed and answered
+  manually with `--tool-results <file.json>`. The signed
+  transcript (`history_append` +
   `history_mac`) persists 0600 in the user's state dir per session
   (default session is an opaque project-path hash; `--session id`
   and `--new-session` override), and only advances after a response
