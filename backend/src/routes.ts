@@ -142,6 +142,67 @@ import { byokWiring, promoWiring } from "./biz-wiring.ts";
 //   models run only on the promo route, allowlisted, badged
 //   and opted into, never against the sponsor pool.
 
+// - PASS 324 selective hardening (nordicnode0012@gmail.com
+//   Space59 vs main d805ca5, repo-native): while a paid attempt
+//   is in flight, a hold heartbeat pokes every HEARTBEAT_MS
+//   (reserve TTL / 3, lower-only override). A definitive
+//   hold-loss verdict (404/409 with one of the 11 lease/hold
+//   codes) aborts the attempt and settles the full ceiling
+//   retryable:false — the hold is gone, so continuing could
+//   spend unreserved money. Transient heartbeat failures
+//   (503, throws, junk) never abort a healthy attempt.
+
+/** Reserve TTL the heartbeat cadence is derived from. */
+export const RESERVE_TTL_MS = 600_000;
+export const HEARTBEAT_MS = RESERVE_TTL_MS / 3;
+
+export const DEFINITIVE_HOLD_LOSS_CODES: ReadonlySet<string> = new Set([
+  "session_lease_lost",
+  "session_lease_expired",
+  "reservation_unknown",
+  "reservation_quarantined",
+  "reservation_max_lifetime",
+  "hold_unknown",
+  "hold_quarantined",
+  "hold_max_lifetime",
+  "byok_quota_hold_not_found",
+  "byok_quota_hold_terminal",
+  "byok_quota_hold_max_lifetime",
+]);
+
+/** Lower-only heartbeat override: 1..HEARTBEAT_MS, else the dep
+ * is not accepted (a slower heartbeat could outlive the hold). */
+export function resolveHeartbeatMs(value: unknown): number {
+  if (value === undefined) return HEARTBEAT_MS;
+  if (
+    !Number.isSafeInteger(value) ||
+    (value as number) < 1 ||
+    (value as number) > HEARTBEAT_MS
+  ) {
+    throw new Error("completions_dep_not_accepted");
+  }
+  return value as number;
+}
+
+/** Definitive hold loss iff ok===false, status 404|409, and the
+ * code is one of the 11 lease/hold codes. Anything else —
+ * transient 503, junk, throwing getters — is not definitive. */
+export function definitiveHoldLossCode(value: unknown): string | null {
+  try {
+    if (typeof value !== "object" || value === null) return null;
+    const raw = value as Record<string, unknown>;
+    const ok = raw.ok;
+    const status = raw.status;
+    const code = raw.code;
+    if (ok !== false) return null;
+    if (status !== 404 && status !== 409) return null;
+    if (typeof code !== "string") return null;
+    return DEFINITIVE_HOLD_LOSS_CODES.has(code) ? code : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface BudgetPort {
   reserve(input: {
     day: string;
@@ -228,6 +289,16 @@ export interface RouteDeps {
    * paid; a failed write latches paid closed in this isolate.
    */
   overCapGuard?: OverCapGuardPort;
+  /**
+   * PASS 324 hold heartbeat: poked every heartbeatMs while a
+   * paid attempt is in flight. A definitive hold-loss verdict
+   * ({ ok:false, status:404|409, code:<lease/hold code> })
+   * aborts the attempt and settles the ceiling. Absent = no
+   * heartbeat (unit tests / no hold coordinator wired yet).
+   */
+  holdHeartbeat?: () => Promise<unknown>;
+  /** Lower-only heartbeat period, 1..HEARTBEAT_MS. */
+  heartbeatMs?: number;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -1701,7 +1772,45 @@ export async function handleCompletions(
   let rawResult: unknown;
   let dispatchThrew = false;
   let dispatchError: unknown = null;
+  // PASS 324 hold heartbeat: poke while the attempt is active; a
+  // definitive hold-loss verdict aborts it. A junk heartbeat dep
+  // period is not accepted — fail closed before dispatch ($0
+  // release, nothing sent) rather than run unguarded.
+  let heartbeatMs: number;
   try {
+    heartbeatMs = resolveHeartbeatMs(deps.heartbeatMs);
+  } catch {
+    await settleOnce(0, "not_dispatched");
+    return json(
+      { ...guestField, error: "budget_unavailable", fallback: ["promo", "byok"] },
+      503,
+    );
+  }
+  let holdHeartbeat: RouteDeps["holdHeartbeat"];
+  try { holdHeartbeat = deps.holdHeartbeat; } catch { holdHeartbeat = undefined; }
+  const attemptCtl = new AbortController();
+  let leaseCode: string | null = null;
+  let attemptActive = false;
+  let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+  if (typeof holdHeartbeat === "function") {
+    const poke = holdHeartbeat;
+    heartbeatTimer = setInterval(() => {
+      if (!attemptActive || leaseCode !== null) return;
+      Promise.resolve()
+        .then(() => poke.call(deps))
+        .then((verdict) => {
+          const code = definitiveHoldLossCode(verdict);
+          if (code !== null && attemptActive && leaseCode === null) {
+            leaseCode = code;
+            attemptCtl.abort();
+          }
+        })
+        .catch(() => undefined); // transient: never abort healthy work
+    }, heartbeatMs);
+    (heartbeatTimer as { unref?: () => void }).unref?.();
+  }
+  try {
+    attemptActive = true;
     rawResult = await paidComplete({
       sessionId: parsed.sessionId,
       route: pinnedRoute,
@@ -1709,11 +1818,15 @@ export async function handleCompletions(
       model: parsed.model,
       messages: parsed.messages,
       maxCostUsdMicros: parsed.maxCostUsdMicros,
+      signal: attemptCtl.signal,
     });
   } catch (err) {
     // Throw, timeout, network error after send, or abort.
     dispatchThrew = true;
     dispatchError = err;
+  } finally {
+    attemptActive = false;
+    if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer);
   }
   let result: ReturnType<typeof validateProviderResult> = null;
   if (!dispatchThrew) {
@@ -1734,6 +1847,39 @@ export async function handleCompletions(
       502,
     );
   };
+
+  if (leaseCode !== null) {
+    // PASS 324 mid-attempt hold loss: the attempt was aborted
+    // because its lease/hold is definitively gone. Upstream may
+    // have billed, so settle the full ceiling (never release,
+    // never fall back to another attempt on a dead hold) and
+    // report the lease code retryable:false. A failed settle is
+    // retryable:true — reservation expiry charges the same hold.
+    if (!(await settleOnce(reserved, "reserved_unknown"))) {
+      await observePoolAlerts(deps, pool, day);
+      return json(
+        {
+          ...guestField,
+          error: "budget_unavailable",
+          retryable: true,
+          fallback: ["promo", "byok"],
+        },
+        502,
+      );
+    }
+    await observePoolAlerts(deps, pool, day);
+    return json(
+      {
+        ...guestField,
+        error: leaseCode,
+        retryable: false,
+        cost_usd_micros: reserved,
+        cost_source: "reserved_unknown",
+        fallback: ["promo", "byok"],
+      },
+      409,
+    );
+  }
 
   if (dispatchThrew && isProviderNotDispatched(dispatchError)) {
     // Provably pre-dispatch: the adapter refused before sending.

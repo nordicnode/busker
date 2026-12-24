@@ -319,24 +319,70 @@ export function parseDailyPaidPool(
   }
 }
 
-/** Read today's pool from KV. Absent key or read error -> $0. Never throws. */
+/**
+ * PASS 324 selective hardening (nordicnode0012@gmail.com Space59
+ * vs main d805ca5, repo-native): the pool KV read is bounded. A
+ * hanging CONFIG.get used to hang the whole request path; now it
+ * races a timeout (lower-only: callers may tighten, never loosen
+ * past the ceiling) and a timeout reads as a $0 pool, so paid
+ * refuses 402 pool-exhausted with nothing reserved. A late KV
+ * landing is ignored and a late rejection is swallowed.
+ */
+export const POOL_KV_READ_TIMEOUT_MS = 2_000;
+const KV_READ_TIMED_OUT = Symbol("busker.pool.kv_read_timed_out");
+
+export function resolvePoolKvReadTimeoutMs(value: unknown): number {
+  if (value === undefined) return POOL_KV_READ_TIMEOUT_MS;
+  if (
+    !Number.isSafeInteger(value) ||
+    (value as number) < 1 ||
+    (value as number) > POOL_KV_READ_TIMEOUT_MS
+  ) {
+    throw new Error("pool_bad_kv_timeout");
+  }
+  return value as number;
+}
+
+/** Read today's pool from KV. Absent key, read error, or a read
+ * slower than the bounded timeout -> $0. Never throws on KV
+ * state; a junk timeout option is a programmer error and throws
+ * pool_bad_kv_timeout (lower-only, 1..POOL_KV_READ_TIMEOUT_MS). */
 export async function loadDailyPaidPool(
   env: { CONFIG: KVNamespace },
   today: string = new Date().toISOString().slice(0, 10),
+  options: { kvReadTimeoutMs?: number } = {},
 ): Promise<DailyPaidPool> {
+  const timeoutMs = resolvePoolKvReadTimeoutMs(
+    (options as { kvReadTimeoutMs?: unknown } | null)?.kvReadTimeoutMs,
+  );
   let stored: unknown;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const config = env.CONFIG;
     const get = config?.get;
     if (typeof get !== "function") return EMPTY_POOL;
-    stored = await (get as (key: string, options: { type: "json"; cacheTtl: number }) => Promise<unknown>).call(config, DAILY_PAID_POOL_KV_KEY, {
-      type: "json",
-      cacheTtl: 30,
-    });
+    const read = Promise.resolve(
+      (get as (key: string, options: { type: "json"; cacheTtl: number }) => Promise<unknown>).call(config, DAILY_PAID_POOL_KV_KEY, {
+        type: "json",
+        cacheTtl: 30,
+      }),
+    );
+    // A rejection landing after the timeout won must never surface
+    // as an unhandled rejection.
+    read.catch(() => undefined);
+    stored = await Promise.race([
+      read,
+      new Promise<typeof KV_READ_TIMED_OUT>((resolve) => {
+        timer = setTimeout(() => resolve(KV_READ_TIMED_OUT), timeoutMs);
+        (timer as { unref?: () => void }).unref?.();
+      }),
+    ]);
   } catch {
     return EMPTY_POOL;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
-  if (stored === null) return EMPTY_POOL;
+  if (stored === null || stored === KV_READ_TIMED_OUT) return EMPTY_POOL;
   return parseDailyPaidPool(stored, today);
 }
 
