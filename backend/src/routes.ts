@@ -346,14 +346,14 @@ function parseCompletionRequestInner(value: unknown): CompletionRequest | null {
   // and a tool result only after an assistant/tool turn (an
   // orphan tool turn has no call to answer).
   for (let i = 0; i < messages.length; i++) {
-    const role = messages[i].role;
-    if (role === "system" && i > 0 && messages[i - 1].role !== "system") {
+    const role = messages[i]?.role;
+    if (role === "system" && i > 0 && messages[i - 1]?.role !== "system") {
       return null;
     }
     if (role === "tool" &&
-        (i === 0 || (messages[i - 1].role !== "assistant" &&
-          messages[i - 1].role !== "tool" &&
-          messages[i - 1].role !== "user"))) {
+        (i === 0 || (messages[i - 1]?.role !== "assistant" &&
+          messages[i - 1]?.role !== "tool" &&
+          messages[i - 1]?.role !== "user"))) {
       return null;
     }
   }

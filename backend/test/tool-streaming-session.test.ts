@@ -72,7 +72,6 @@ test("orphan tool and mid-conversation system turns are refused", async () => {
 test("non-byte stream chunk cannot NaN-bypass the body cap", async () => {
   const stream = new ReadableStream({
     start(controller) {
-      // @ts-expect-error deliberate junk chunk
       controller.enqueue("not bytes");
       controller.close();
     },

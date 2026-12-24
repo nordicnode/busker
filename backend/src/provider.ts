@@ -335,14 +335,14 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
         // Mirror routes.ts ordering: system only leading, tool
         // only after assistant/tool.
         for (let i = 0; i < messages.length; i++) {
-          const role = messages[i].role;
-          if (role === "system" && i > 0 && messages[i - 1].role !== "system") {
+          const role = messages[i]?.role;
+          if (role === "system" && i > 0 && messages[i - 1]?.role !== "system") {
             throw new Error("invalid provider request");
           }
           if (role === "tool" &&
-              (i === 0 || (messages[i - 1].role !== "assistant" &&
-                messages[i - 1].role !== "tool" &&
-                messages[i - 1].role !== "user"))) {
+              (i === 0 || (messages[i - 1]?.role !== "assistant" &&
+                messages[i - 1]?.role !== "tool" &&
+                messages[i - 1]?.role !== "user"))) {
             throw new Error("invalid provider request");
           }
         }
