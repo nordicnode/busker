@@ -152,6 +152,20 @@ import type { UsageLedgerPort } from "./usage-ledger.ts";
 //   retryable:false — the hold is gone, so continuing could
 //   spend unreserved money. Transient heartbeat failures
 //   (503, throws, junk) never abort a healthy attempt.
+// - PASS 328 selective hardening (nordicnode0012@gmail.com
+//   Space59 PASS 328 tar 0bb78086 vs 8987c83, completions
+//   fe96eea2, repo-native): every admission RPC is bounded
+//   in time — auth, kill-switch, pool, alert gate, budget
+//   reserve and guest quota each race ADMISSION_RPC_TIMEOUT_MS
+//   (lower-only override). A hung admission dep previously
+//   hung the request forever (and, post-reserve, wedged the
+//   hold until expiry); now it fails closed on the existing
+//   per-surface 503, a late landing is ignored, a late
+//   rejection is swallowed, and a budget reserve that lands
+//   allowed after its timeout is released at $0
+//   not_dispatched so no stranded hold outlives the refusal.
+//   A guest-quota reserve landing late still burns quota
+//   (complete/release never refund, by design).
 
 /** Reserve TTL the heartbeat cadence is derived from. */
 export const RESERVE_TTL_MS = 600_000;
@@ -183,6 +197,67 @@ export function resolveHeartbeatMs(value: unknown): number {
     throw new Error("completions_dep_not_accepted");
   }
   return value as number;
+}
+
+/** Hard ceiling for one admission RPC; deps may only lower it. */
+export const ADMISSION_RPC_TIMEOUT_MS = 2_000;
+const ADMISSION_TIMED_OUT = Symbol("busker.routes.admission_timed_out");
+
+/** Lower-only admission override: 1..ADMISSION_RPC_TIMEOUT_MS,
+ * else the dep is not accepted (a slower admission bound could
+ * wedge a request, or a hold, past every other guard). */
+export function resolveAdmissionRpcTimeoutMs(value: unknown): number {
+  if (value === undefined) return ADMISSION_RPC_TIMEOUT_MS;
+  if (
+    !Number.isSafeInteger(value) ||
+    (value as number) < 1 ||
+    (value as number) > ADMISSION_RPC_TIMEOUT_MS
+  ) {
+    throw new Error("completions_dep_not_accepted");
+  }
+  return value as number;
+}
+
+function admissionRpcTimeoutMs(deps: RouteDeps): number {
+  return resolveAdmissionRpcTimeoutMs(deps.admissionRpcTimeoutMs);
+}
+
+/** Race one admission RPC against its bound. Timeout throws
+ * admission_rpc_timed_out into the caller's existing fail-closed
+ * catch; a late landing is ignored (onLate may still reconcile
+ * it, e.g. release a late reserve) and a late rejection is
+ * swallowed, never unhandled. */
+async function boundedAdmission<T>(
+  op: Promise<T>,
+  timeoutMs: number,
+  onLate?: (value: T) => void,
+): Promise<T> {
+  const tracked = Promise.resolve(op);
+  tracked.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raced = await Promise.race([
+      tracked,
+      new Promise<typeof ADMISSION_TIMED_OUT>((resolve) => {
+        timer = setTimeout(() => resolve(ADMISSION_TIMED_OUT), timeoutMs);
+        (timer as { unref?: () => void }).unref?.();
+      }),
+    ]);
+    if (raced === ADMISSION_TIMED_OUT) {
+      if (onLate) {
+        tracked.then(
+          (value) => {
+            try { onLate(value); } catch { /* refusal stands */ }
+          },
+          () => undefined,
+        );
+      }
+      throw new Error("admission_rpc_timed_out");
+    }
+    return raced;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 /** Definitive hold loss iff ok===false, status 404|409, and the
@@ -308,6 +383,11 @@ export interface RouteDeps {
    * admission, settle, or the completion already paid for.
    */
   usageLedger?: UsageLedgerPort;
+  /** PASS 328: lower-only bound for each admission RPC (auth,
+   * kill-switch, pool, alert gate, budget reserve, guest
+   * quota), 1..ADMISSION_RPC_TIMEOUT_MS. A junk value fails
+   * each surface closed on its existing 503. */
+  admissionRpcTimeoutMs?: number;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -494,7 +574,11 @@ async function observePoolAlerts(
     const budget = deps.budget;
     const statusFn = budget?.status;
     const status = typeof statusFn === "function"
-      ? await statusFn.call(budget) : null;
+      ? await boundedAdmission(
+          Promise.resolve(statusFn.call(budget)),
+          admissionRpcTimeoutMs(deps),
+        )
+      : null;
     const alerts =
       status && status.day === day
         ? alertsFromPoolStatus({
@@ -514,7 +598,10 @@ async function observePoolAlerts(
               reserved_micro_usd: 0,
             })
           : null;
-    await alertPort.observe("pool_status", alerts);
+    await boundedAdmission(
+      Promise.resolve(alertPort.observe("pool_status", alerts)),
+      admissionRpcTimeoutMs(deps),
+    );
   } catch {
     // Alert observation is not admission authority; the critical
     // gate check below is the fail-closed path.
@@ -683,7 +770,10 @@ async function authenticateSafe(
   }
   let auth: unknown;
   try {
-    auth = await authenticate(request);
+    auth = await boundedAdmission(
+      Promise.resolve(authenticate(request)),
+      admissionRpcTimeoutMs(deps),
+    );
   } catch {
     return json({ error: "auth_unavailable", fallback: ["byok"] }, 503);
   }
@@ -770,7 +860,10 @@ async function loadPoolSafe(deps: RouteDeps): Promise<DailyPaidPool | null> {
   try {
     const loadPool = deps.loadPool;
     if (typeof loadPool !== "function") return null;
-    return validPool(await loadPool.call(deps));
+    return validPool(await boundedAdmission(
+      Promise.resolve(loadPool.call(deps)),
+      admissionRpcTimeoutMs(deps),
+    ));
   } catch {
     return null;
   }
@@ -1023,7 +1116,10 @@ export async function handleCompletions(
   try {
     const loadKillSwitch = deps.loadKillSwitch;
     if (typeof loadKillSwitch !== "function") throw new Error("junk dep");
-    const killSwitch: KillSwitchConfig = await loadKillSwitch.call(deps);
+    const killSwitch: KillSwitchConfig = await boundedAdmission(
+      Promise.resolve(loadKillSwitch.call(deps)),
+      admissionRpcTimeoutMs(deps),
+    );
     const paused: unknown = killSwitch?.paused;
     const disabledRoutes: unknown = killSwitch?.disabledRoutes;
     const has: unknown = disabledRoutes
@@ -1559,7 +1655,10 @@ export async function handleCompletions(
     try {
       const paidGateBlocked = alertsGate.paidGateBlocked;
       if (typeof paidGateBlocked !== "function") throw new Error("junk");
-      const verdict: unknown = await paidGateBlocked.call(alertsGate);
+      const verdict: unknown = await boundedAdmission(
+        Promise.resolve(paidGateBlocked.call(alertsGate)),
+        admissionRpcTimeoutMs(deps),
+      );
       if (typeof verdict !== "boolean") throw new Error("junk alert gate");
       blocked = verdict;
     } catch {
@@ -1620,24 +1719,6 @@ export async function handleCompletions(
     budgetReserve = null;
     budgetSettle = null;
   }
-  const reservePool = async (): Promise<ReserveDecision> => {
-    if (!budgetReserve) {
-      throw new Error("junk budget");
-    }
-    const decision = validReserveDecision(
-      await budgetReserve({
-        day,
-        poolUsdMicros: pool.poolUsdMicros,
-        reservationId,
-        tier: effectiveTier,
-        maxCostUsdMicros: parsed.maxCostUsdMicros,
-      }),
-      reservationId,
-    );
-    if (!decision) throw new Error("junk reserve decision");
-    decisionBox.current = decision;
-    return decision;
-  };
   if (!budgetReserve || !budgetSettle) {
     // No settle port = spend could never be recorded/released:
     // refuse before reserving or calling any provider.
@@ -1662,6 +1743,36 @@ export async function handleCompletions(
     } catch {
       return false;
     }
+  };
+  const reservePool = async (): Promise<ReserveDecision> => {
+    if (!budgetReserve) {
+      throw new Error("junk budget");
+    }
+    const decision = validReserveDecision(
+      await boundedAdmission(
+        Promise.resolve(budgetReserve({
+          day,
+          poolUsdMicros: pool.poolUsdMicros,
+          reservationId,
+          tier: effectiveTier,
+          maxCostUsdMicros: parsed.maxCostUsdMicros,
+        })),
+        admissionRpcTimeoutMs(deps),
+        // A reserve landing allowed after its timeout must not
+        // strand a hold behind the 503 already returned: release
+        // it at $0 (provably pre-dispatch, nothing was sent).
+        (late) => {
+          const lateDecision = validReserveDecision(late, reservationId);
+          if (lateDecision?.allowed) {
+            void settleOnce(0, "not_dispatched");
+          }
+        },
+      ),
+      reservationId,
+    );
+    if (!decision) throw new Error("junk reserve decision");
+    decisionBox.current = decision;
+    return decision;
   };
   if (effectiveTier === "guest") {
     // Pool-first (src/guest-quota.ts): pool $0/exhausted refuses
@@ -1692,12 +1803,19 @@ export async function handleCompletions(
                 (reserveFn as GuestQuotaPort["reserve"]).bind(guestQuota);
             }
           } catch { guestReserve = null; }
+          // Bounded like every admission RPC: a hung guest quota
+          // releases the pool hold (authorizeGuestPoolRequest)
+          // and refuses 503 guest_quota_unavailable. A reserve
+          // landing late still burns quota — never refunded.
           return guestReserve && claims?.sub
-            ? guestReserve({
-                subject: claims.sub,
-                requestId: reservationId,
-                day,
-              })
+            ? boundedAdmission(
+                Promise.resolve(guestReserve({
+                  subject: claims.sub,
+                  requestId: reservationId,
+                  day,
+                })),
+                admissionRpcTimeoutMs(deps),
+              )
             : { allowed: false as const, reason: "guest_quota_unavailable" as const };
         },
       });
@@ -2098,7 +2216,10 @@ export async function handleUsage(
   if (loadActive) {
     try {
       if (typeof loadActive !== "function") throw new Error("junk");
-      serverActive = await loadActive.call(deps);
+      serverActive = await boundedAdmission(
+        Promise.resolve(loadActive.call(deps)),
+        admissionRpcTimeoutMs(deps),
+      );
     } catch {
       // Broken server count: unknown (null), never fabricated 0.
       serverActive = null;
