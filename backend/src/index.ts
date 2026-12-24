@@ -28,6 +28,11 @@ import {
   sessionStartConfigView,
 } from "./biz-session-cache-godot.ts";
 import {
+  editApprovalConfigView,
+  toolLoopConfigView,
+  usageAccountingConfigView,
+} from "./biz-tool-edit-usage.ts";
+import {
   authenticate,
   createD1RefreshStore,
   createD1UserStore,
@@ -275,6 +280,12 @@ export default {
           session_start: sessionStartConfigView(),
           cache_prefix: cachePrefixConfigView(),
           godot_tools: godotToolsConfigView(),
+          // BIZ tool/edit/usage (tool34/edit30/usage35
+          // selective): bounded tool loop, hash-scoped edit
+          // approval, aggregate usage accounting terms.
+          tool_loop: toolLoopConfigView(),
+          edit_approval: editApprovalConfigView(),
+          usage_accounting: usageAccountingConfigView(),
           models: [],
         }),
         {
