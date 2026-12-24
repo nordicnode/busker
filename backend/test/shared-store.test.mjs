@@ -330,6 +330,7 @@ function fakeD1Counters() {
     async viewableTodayHouseTotal(bucketArg) {
       return (await this.counters(bucketArg)).viewable;
     },
+    async viewableByCreative() { return {}; },
   };
 }
 
@@ -367,6 +368,7 @@ test("store: malformed D1 backend throws at wiring; failure is 503/cap", async (
       async recordEvent() { throw new Error("d1 down SECRET_MARKER"); },
       async counters() { throw new Error("d1 down SECRET_MARKER"); },
       async viewableTodayHouseTotal() { throw new Error("d1 down"); },
+      async viewableByCreative() { throw new Error("d1 down"); },
     },
   });
   const handlers = createSharedAdsHandlers({
@@ -390,11 +392,15 @@ test("store: malformed D1 backend throws at wiring; failure is 503/cap", async (
       async recordEvent() { return { counted: "yes" }; },
       async counters() { return { served: -1, viewable: 0, clicked: 0 }; },
       async viewableTodayHouseTotal() { return 0; },
+      async viewableByCreative() { return { plus: "junk" }; },
     },
   });
   assert.equal((await junk.recordEvent(viewable("v-1"))).status, 503);
   assert.equal(await junk.counters(BUCKET), null);
   assert.equal(await junk.viewableTodayHouseTotal(BUCKET), 6);
+  assert.deepEqual(await junk.viewableByCreative(BUCKET),
+    Object.fromEntries(
+      ["waitlist", "github", "plus", "sponsor"].map((id) => [id, 3])));
 });
 
 test("source scan: no network/clock/env in shared-store.mjs", () => {

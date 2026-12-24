@@ -96,6 +96,10 @@ import {
   handlePrepaidTopup,
   prepaidTopupConfigView,
 } from "./prepaid-topup.ts";
+import {
+  createProviderCapObserver,
+  providerCapConfigView,
+} from "./provider-cap-source.ts";
 
 // House ads stay disabled until HAL flips this on approved
 // destinations/approver (Mikey's call). Placeholder creatives are
@@ -157,6 +161,13 @@ export { AbuseLimiter } from "./abuse-limiter.ts";
 // delivery is ALERT_WEBHOOK_URL (public https only, unset =
 // inert): over-cap via the guard, pool/cache/provider-cap
 // alert transitions via the D1 store sink in routeDeps.
+// Provider-cap caller/source (src/provider-cap-source.ts):
+// with a configured real deepseek/fireworks provider, routes
+// observe cap=min(monthly cap, usable prepaid net) vs
+// month-to-date settled usage_ledger spend + live holds
+// alongside pool alerts; unsupported/unconfigured observes
+// nothing. Frozen/empty prepaid = cap $0 critical, visible
+// and ackable instead of silent.
 // Prepaid/active/config (src/prepaid.ts, src/active-free.ts,
 // src/runtime-config.ts, migration 0009): prepaid manual-only
 // caps ($1/day, $10/mo, auto-recharge unstoreable, frozen on
@@ -254,6 +265,27 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
   const runtime = await loadRuntimeConfig(env);
   const activeFree = createD1ActiveFreeCounter(env.DB);
   const transcriptSigner = await transcriptSignerFor(env.SESSION_JWT_SECRET);
+  const alertStore = createD1AlertStore(env.DB, () => Date.now(), {
+    sink: createWebhookAlertSink(env.ALERT_WEBHOOK_URL),
+  });
+  const prepaidStore = createD1PrepaidStore(env.DB);
+  const prepaidCaps = parsePrepaidCaps(env);
+  const provider = providerForEnv(env);
+  // Provider-cap caller/source: only with a configured real
+  // provider whose id has an alert source. Mock/unconfigured/
+  // unsupported observes nothing, standing alerts untouched.
+  const providerCap = provider !== null &&
+      env.BUSKER_REAL_PROVIDER === "1" &&
+      (env.BUSKER_PROVIDER_ID === "deepseek" ||
+        env.BUSKER_PROVIDER_ID === "fireworks")
+    ? createProviderCapObserver({
+        alerts: alertStore,
+        db: env.DB,
+        prepaidStore,
+        caps: prepaidCaps,
+        providerId: env.BUSKER_PROVIDER_ID,
+      })
+    : null;
   return {
     loadKillSwitch: () => loadKillSwitchConfig(env),
     loadPool: () => loadDailyPaidPool(env),
@@ -281,9 +313,7 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
     // provider-cap transitions deliver after the D1 row.
     // Over-cap keeps its own notify (guard above) so it is
     // never double-sent through this store.
-    alerts: createD1AlertStore(env.DB, () => Date.now(), {
-      sink: createWebhookAlertSink(env.ALERT_WEBHOOK_URL),
-    }),
+    alerts: alertStore,
     dailyCapUsdMicros: runtime.valid ? runtime.dailyCapUsdMicros : 0,
     overCapGuard: overCapGuardFor(env),
     // usage_ledger writer feeding transparency cache metrics.
@@ -310,10 +340,8 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
     ledgerEvents: createD1LedgerEvents(env.DB),
     // Prepaid admission: D1 topup rows (migration 0009) + lower-
     // only env caps. Empty table = $0 usable = no paid dispatch.
-    prepaid: createPrepaidAdmission(
-      createD1PrepaidStore(env.DB),
-      parsePrepaidCaps(env),
-    ),
+    prepaid: createPrepaidAdmission(prepaidStore, prepaidCaps),
+    providerCap,
     // Server-owned agent transcript MAC, derived from the session
     // secret (domain-separated). Absent secret = per-isolate random
     // key in routes.ts: multi-turn fails closed, nothing forgeable.
@@ -470,6 +498,14 @@ export default {
           // ALERT_WEBHOOK_URL is a public https URL; the URL
           // itself is a secret and never echoed here.
           alerts: alertSinkConfigView(env.ALERT_WEBHOOK_URL),
+          // Provider-cap caller/source terms: wired only with a
+          // configured real deepseek/fireworks provider; cap =
+          // min(monthly cap, usable prepaid net), spent =
+          // month-to-date settled usage_ledger cost.
+          provider_cap: providerCapConfigView(
+            env,
+            providerForEnv(env) !== null,
+          ),
           models: [],
         }),
         {

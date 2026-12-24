@@ -310,8 +310,9 @@ function readExactArgs(args: unknown, keys: string[]): Record<string, unknown> |
 
 /** Provider-cap observer: verdict-only, never throws. Malformed /
  * missing / throwing / refused = 503 money_alert_unavailable,
- * do-not-reconcile, standing alerts untouched. No caller yet: no
- * per-provider spent/cap source exists on main. */
+ * do-not-reconcile, standing alerts untouched. Caller/source:
+ * src/provider-cap-source.ts (cap = min(monthly cap, usable
+ * prepaid net), spent = month-to-date settled usage_ledger). */
 export async function observeProviderCapAlerts(args: unknown): Promise<ObserveVerdict> {
   const fail: ObserveVerdict = {
     ok: false, observed: false, status: 503, error: "money_alert_unavailable",

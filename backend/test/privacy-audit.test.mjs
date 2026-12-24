@@ -144,6 +144,7 @@ describe("ads migration schema audit", () => {
     "0013_ads_rate_limit.sql",
     "0013_house_creative_reapproval.sql",
     "0014_ads_abuse.sql",
+    "0015_house_per_ad_cap.sql",
   ];
   const sql = ADS_MIGRATIONS
     .map((f) => readFileSync(new URL(f, MIG_DIR), "utf8")).join("\n");
