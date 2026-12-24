@@ -47,6 +47,7 @@
 // wired (unit tests) refresh stays stateless — index.ts always
 // wires the D1 store, and a store error fails closed.
 
+import { readBoundedJson } from "../bounded-body.ts";
 import type { KillSwitchConfig } from "../kill-switch.ts";
 
 export type Tier = "guest" | "free" | "plus" | "byok" | "banned";
@@ -382,14 +383,22 @@ async function githubJson(
   }
   // GitHub device-flow pending/slow_down arrive as 200 + error JSON;
   // a non-2xx body is never trusted as a success shape.
-  if (!response.ok) return null;
+  if (!response.ok) {
+    // PASS 357 selective (auth c627761f GitHub body bounded,
+    // repo-native): never buffer a GitHub body whole and check
+    // its size afterwards. The body streams under
+    // MAX_GITHUB_BODY_BYTES with the session RPC time bound;
+    // oversize/hung/malformed is github_unavailable (null),
+    // fail-closed. Coordinate PASS 353: that slice bounds the
+    // auth request bodies, this one the GitHub response body.
+    try { void response.body?.cancel().catch(() => undefined); }
+    catch { /* verdict stands */ }
+    return null;
+  }
   try {
-    const text = await boundedSession(
-      Promise.resolve(response.text()),
-      timeoutMs,
-    );
-    if (text.length > MAX_GITHUB_BODY_BYTES) return null;
-    const body: unknown = JSON.parse(text);
+    const body: unknown = await readBoundedJson(
+      response.body, response.headers, MAX_GITHUB_BODY_BYTES,
+      timeoutMs, "github_body_invalid");
     return typeof body === "object" && body !== null && !Array.isArray(body)
       ? (body as Record<string, unknown>)
       : null;

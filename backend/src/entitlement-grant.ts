@@ -24,7 +24,11 @@
 //   authenticated user could ask, so preview is own-subject
 //   only) plus Mikey's go-ahead; no env/KV flag flips it.
 // Zero-loss: no payment, no signup, no spend on any path.
-import type { EntitlementRow } from "./entitlement.ts";
+import { boundedOp, readBoundedText } from "./bounded-body.ts";
+import {
+  resolveEntitlementRpcTimeoutMs,
+  type EntitlementRow,
+} from "./entitlement.ts";
 
 export const ENTITLEMENT_GRANT_ROUTE = "/v1/entitlement/grant";
 export const ENTITLEMENT_GRANT_MAX_BODY_BYTES = 1024;
@@ -208,6 +212,8 @@ export interface EntitlementGrantDeps {
   authenticate(request: Request): Promise<{ sub: string } | Response>;
   loadKillSwitch(): Promise<{ paused: boolean }>;
   nowSeconds(): number;
+  /** Lower-only RPC bound; see ENTITLEMENT_RPC_TIMEOUT_MS. */
+  rpcTimeoutMs?: unknown;
 }
 
 function json(body: Record<string, unknown>, status: number,
@@ -252,27 +258,49 @@ export async function handleEntitlementGrant(
   if (!/^application\/json\s*(;.*)?$/i.test(contentType)) {
     return refused(415, "unsupported_media_type");
   }
+  // PASS 357 selective (entitlement 1937b9af body/auth
+  // bounded, repo-native): kill/auth awaited unbounded and
+  // the body was buffered whole by request.text() before
+  // the size check (a junk/absent Content-Length sailed
+  // past the declared-length pre-check). Deps race the
+  // lower-only entitlement RPC bound (junk config fails
+  // closed before any dep is called) and the body streams
+  // under ENTITLEMENT_GRANT_MAX_BODY_BYTES.
+  const timeoutMs = resolveEntitlementRpcTimeoutMs(deps?.rpcTimeoutMs);
+  if (timeoutMs === null) return refused(503, "entitlement_unavailable");
   let paused: boolean;
   try {
-    paused = (await deps.loadKillSwitch()).paused === true;
+    paused = (await boundedOp(
+      (async () => deps.loadKillSwitch())(), timeoutMs,
+      "entitlement_rpc_timed_out"))?.paused !== false;
   } catch {
     paused = true;
   }
   if (paused) return refused(503, "kill_switch_paused");
-  const auth = await deps.authenticate(request);
+  let auth: { sub: string } | Response;
+  try {
+    auth = await boundedOp(
+      (async () => deps.authenticate(request))(), timeoutMs,
+      "entitlement_rpc_timed_out");
+  } catch {
+    return refused(503, "entitlement_unavailable");
+  }
   if (auth instanceof Response) return auth;
-  const declared = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declared)
-      && declared > ENTITLEMENT_GRANT_MAX_BODY_BYTES) {
-    return refused(413, "body_too_large");
+  if (typeof auth?.sub !== "string" || auth.sub.length === 0 ||
+      auth.sub.length > 256) {
+    return refused(503, "entitlement_unavailable");
   }
+  if (!request.body) return refused(400, "invalid_request");
   let text: string;
-  try { text = await request.text(); } catch {
-    return refused(400, "invalid_request");
-  }
-  if (new TextEncoder().encode(text).length
-      > ENTITLEMENT_GRANT_MAX_BODY_BYTES) {
-    return refused(413, "body_too_large");
+  try {
+    text = await readBoundedText(
+      request.body, request.headers,
+      ENTITLEMENT_GRANT_MAX_BODY_BYTES, timeoutMs,
+      "body_too_large", "invalid_request");
+  } catch (err) {
+    return err instanceof Error && err.message === "body_too_large"
+      ? refused(413, "body_too_large")
+      : refused(400, "invalid_request");
   }
   let body: unknown;
   try { body = JSON.parse(text); } catch {
@@ -299,7 +327,14 @@ export async function handleEntitlementGrant(
   }
   // Unreachable while the hard switch is off; kept so enabling
   // is a one-line code change reviewed with operator auth.
-  const written = await deps.writer.grant(grant, deps.nowSeconds());
+  let written: Awaited<ReturnType<EntitlementGrantWriter["grant"]>>;
+  try {
+    written = await boundedOp(
+      (async () => deps.writer.grant(grant, deps.nowSeconds()))(),
+      timeoutMs, "entitlement_rpc_timed_out");
+  } catch {
+    return refused(503, "entitlement_unavailable");
+  }
   return json({
     outcome: written.outcome, granted: written.granted,
     stored: written.granted, spend_authority: false,
