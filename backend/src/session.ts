@@ -21,6 +21,10 @@
 // 829ad4e, repo-native): same-route pin extends the lease so
 // active-session cache stats survive ttl; recordUsage junk
 // figures refuse instead of clamping into fake turns.
+// Tool/streaming/session selective hardening (nordicnode008@gmail.com
+// report, repo-native): a backwards clock never shortens a live
+// lease, and callers that pass `now` get expired sessions refused
+// and purged instead of recording turns into a dead lease.
 // PASS 293 selective hardening (Space PASS 293 tar a030b982 vs
 // 2268295, repo-native): pins/stats can be bound to an
 // authenticated owner — session_id is client-chosen, so the
@@ -162,14 +166,15 @@ export class SessionTracker {
         // Active session: same-route pin extends the lease, so
         // cumulative/window cache stats survive past the first
         // ttl instead of resetting mid-session at expiry.
-        existing.pin = { ...existing.pin, expires_at_ms: now + ttl };
+        existing.pin = { ...existing.pin, expires_at_ms: Math.max(existing.pin.expires_at_ms, now + ttl) };
         return { ok: true, pin: { ...existing.pin } };
       }
       const epoch = existing.pin.epoch + 1;
       existing.pin = {
         session_id: sessionId, route, epoch,
         cache_key: cacheKey(sessionId, route, epoch, owner as string),
-        expires_at_ms: now + ttl,
+        // Backwards clock: re-pin never shortens the live lease.
+        expires_at_ms: Math.max(existing.pin.expires_at_ms, now + ttl),
       };
       existing.windowInput = 0;
       existing.windowCached = 0;
@@ -206,7 +211,7 @@ export class SessionTracker {
     | { ok: true; replay: boolean; stats: SessionStats }
     | { ok: false; status: number; error: string } {
     const a = exactKeys(args, [
-      "session_id", "turn", "input_tokens", "cached_tokens", "owner",
+      "session_id", "turn", "input_tokens", "cached_tokens", "owner", "now",
     ]);
     if (!a) return { ok: false, status: 400, error: "invalid_turn" };
     const turn = posInt(a.turn);
@@ -223,6 +228,14 @@ export class SessionTracker {
     }
     const st = this.sessions.get(key);
     if (!st) return { ok: false, status: 404, error: "session_not_found" };
+    if (a.now !== undefined) {
+      const now = posInt(a.now);
+      if (now === null) return { ok: false, status: 400, error: "invalid_turn" };
+      if (st.pin.expires_at_ms <= now) {
+        this.sessions.delete(key);
+        return { ok: false, status: 404, error: "session_not_found" };
+      }
+    }
     if (turn <= st.lastTurn) {
       if (turn === st.lastTurn && input === st.lastInput &&
           cached === st.lastCached) {
@@ -254,6 +267,7 @@ export class SessionTracker {
     inputTokens: number,
     cachedTokens: number,
     owner?: string,
+    now?: number,
   ) {
     const key = sessionKey(sessionId, owner);
     const st = key === null ? undefined : this.sessions.get(key);
@@ -267,13 +281,22 @@ export class SessionTracker {
       input_tokens: inputTokens,
       cached_tokens: cachedTokens,
       ...(owner !== undefined ? { owner } : {}),
+      ...(now !== undefined ? { now } : {}),
     });
   }
 
-  statsFor(sessionId: string, owner?: string): SessionStats | null {
+  statsFor(sessionId: string, owner?: string, now?: number): SessionStats | null {
     const key = sessionKey(sessionId, owner);
     const st = key === null ? undefined : this.sessions.get(key);
-    return st ? this.stats(st) : null;
+    if (!st) return null;
+    if (now !== undefined) {
+      if (!Number.isSafeInteger(now) || now <= 0) return null;
+      if (st.pin.expires_at_ms <= now) {
+        this.sessions.delete(key as string);
+        return null;
+      }
+    }
+    return this.stats(st);
   }
 
   private stats(st: SessionState): SessionStats {
@@ -285,7 +308,7 @@ export class SessionTracker {
       window_cached_tokens: st.windowCached,
       hit_rate_bps: st.input === 0
         ? 10_000
-        : Math.floor((st.cached * 10_000) / st.input),
+        : Number((BigInt(st.cached) * 10_000n) / BigInt(st.input)),
     };
   }
 }
