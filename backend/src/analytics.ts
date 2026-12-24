@@ -7,6 +7,18 @@ import type { NightlyDb } from "./nightly.ts";
 // never stored and never retried (poison messages must not loop).
 // Valid counters upsert into analytics_counters (migration 0004);
 // a database failure retries that message instead of acking it.
+//
+// PASS 335 selective hardening (nordicnode0012@gmail.com Space59
+// PASS 335 tar 6fee4fad vs a8c52b9, telemetry ca7484f4 D1 bounded,
+// repo-native; the completions heartbeat-bound half 087f2f2a is
+// already landed via PR #197 PASS 331, so not duplicated here):
+// each counter upsert races ANALYTICS_DB_TIMEOUT_MS (lower-only
+// override). A hung D1 previously wedged the queue consumer with
+// the message neither acked nor retried and every later message
+// in the batch stuck behind it; now a timeout retries that
+// message (the existing database-failure contract), the batch
+// moves on, a late landing is ignored and a late rejection is
+// swallowed, never unhandled.
 
 export const ANALYTICS_EVENTS = new Set([
   "session_start",
@@ -107,11 +119,38 @@ export interface AnalyticsBatchResult {
   retried: number;
 }
 
+/** Hard ceiling for one analytics counter upsert; callers may
+ * only lower it. */
+export const ANALYTICS_DB_TIMEOUT_MS = 2_000;
+const ANALYTICS_TIMED_OUT = Symbol("busker.analytics.db_timed_out");
+
+/** Lower-only override: 1..ANALYTICS_DB_TIMEOUT_MS, else the
+ * option is not accepted (a slower bound could wedge the queue
+ * consumer past every other guard). */
+export function resolveAnalyticsDbTimeoutMs(value: unknown): number {
+  if (value === undefined) return ANALYTICS_DB_TIMEOUT_MS;
+  if (
+    !Number.isSafeInteger(value) ||
+    (value as number) < 1 ||
+    (value as number) > ANALYTICS_DB_TIMEOUT_MS
+  ) {
+    throw new Error("analytics_bad_db_timeout");
+  }
+  return value as number;
+}
+
+export interface AnalyticsBatchOptions {
+  /** Lower-only: safe integer 1..ANALYTICS_DB_TIMEOUT_MS. */
+  dbTimeoutMs?: number;
+}
+
 export async function consumeAnalyticsBatch(
   messages: readonly AnalyticsMessage[],
   db: NightlyDb,
   today: string = new Date().toISOString().slice(0, 10),
+  options?: AnalyticsBatchOptions,
 ): Promise<AnalyticsBatchResult> {
+  const dbTimeoutMs = resolveAnalyticsDbTimeoutMs(options?.dbTimeoutMs);
   const result: AnalyticsBatchResult = { accepted: 0, dropped: 0, retried: 0 };
   for (const message of messages) {
     const counter = parseAnalyticsMessage(message.body, today);
@@ -121,23 +160,41 @@ export async function consumeAnalyticsBatch(
       continue;
     }
     try {
-      await db
-        .prepare(
-          "INSERT INTO analytics_counters" +
-            " (day, event, tier, route, model, count)" +
-            " VALUES (?, ?, ?, ?, ?, ?)" +
-            " ON CONFLICT(day, event, tier, route, model)" +
-            " DO UPDATE SET count = count + excluded.count",
-        )
-        .bind(
-          counter.day,
-          counter.event,
-          counter.tier,
-          counter.route,
-          counter.model,
-          counter.count,
-        )
-        .run();
+      const upsert = Promise.resolve(
+        db
+          .prepare(
+            "INSERT INTO analytics_counters" +
+              " (day, event, tier, route, model, count)" +
+              " VALUES (?, ?, ?, ?, ?, ?)" +
+              " ON CONFLICT(day, event, tier, route, model)" +
+              " DO UPDATE SET count = count + excluded.count",
+          )
+          .bind(
+            counter.day,
+            counter.event,
+            counter.tier,
+            counter.route,
+            counter.model,
+            counter.count,
+          )
+          .run(),
+      );
+      upsert.catch(() => undefined); // late rejection never unhandled
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const raced = await Promise.race([
+          upsert,
+          new Promise<typeof ANALYTICS_TIMED_OUT>((resolve) => {
+            timer = setTimeout(() => resolve(ANALYTICS_TIMED_OUT), dbTimeoutMs);
+            (timer as { unref?: () => void }).unref?.();
+          }),
+        ]);
+        if (raced === ANALYTICS_TIMED_OUT) {
+          throw new Error("analytics_db_timed_out");
+        }
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
       message.ack();
       result.accepted++;
     } catch {
