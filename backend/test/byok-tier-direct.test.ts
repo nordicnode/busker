@@ -203,12 +203,17 @@ test("BYOK key is never accepted in a header (incl. provider-shaped bearer)", as
   }
 });
 
-test("kill-switch pause still stops BYOK-tier requests (ADR-0004 unchanged)", async () => {
-  const { d } = harness();
+test("kill-switch pause: BYOK-tier still gets byok_direct, never the pool (ADR-0004 amendment)", async () => {
+  const { d, calls } = harness();
   d.loadKillSwitch = async () => ({
     paused: true, signupsEnabled: false, disabledRoutes: new Set<string>(),
   }) as never;
   const res = await handleCompletions(req({ ...base, mode: "paid" }), d);
-  assert.equal(res.status, 503);
-  assert.equal((await res.json() as Json).error, "kill_switch_paused");
+  assert.equal(res.status, 409);
+  assert.equal((await res.json() as Json).error, "byok_direct");
+  assert.equal(calls.poolLoads + calls.reserve + calls.provider + calls.guest, 0);
+  // Promo is not BYOK-direct: still paused for a BYOK account.
+  const promo = await handleCompletions(req({ ...base, mode: "promo" }), d);
+  assert.equal(promo.status, 503);
+  assert.equal((await promo.json() as Json).error, "kill_switch_paused");
 });

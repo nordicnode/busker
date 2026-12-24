@@ -30,7 +30,8 @@ Wired: `/health`, `/v1/config`, `/v1/transparency`, house ads
 (disabled), nightly pool cron, analytics queue consumer,
 `POST /v1/auth/device/start|poll`, `POST /v1/auth/refresh`, and
 `POST /v1/agent/completions` + `GET /v1/usage` behind session-JWT
-auth middleware (kill-switch paused stops auth too;
+auth middleware (kill-switch paused stops auth too, except a
+BYOK-tier account, ADR-0004 amendment;
 signups_enabled=false blocks new users; GitHub account must be
 >= 30 days old). No provider route yet and refresh JWTs are
 stateless (no revocation store), so nothing here may be exposed to
@@ -63,7 +64,9 @@ read `/v1/usage` and use $0 promo); a paid completion request from it
 gets `409 byok_direct` (go direct with your own key) before any pool,
 reservation or provider work, and Busker refuses (400
 `byok_key_not_accepted`) any request carrying a provider key in a
-header or body field.
+header or body field. The kill-switch pause does not lock out a
+BYOK-tier account (sign-in, `/v1/usage`, `byok_direct` keep working,
+ADR-0004 amendment 2026-12-23); it still stops every spending path.
 
 The emergency kill-switch is still runtime state in KV (binding
 `CONFIG`, key `kill-switch`), read per request, flippable with no

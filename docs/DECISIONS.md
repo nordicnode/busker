@@ -31,6 +31,22 @@ closed. KV propagation is about a minute; if that ever proves too
 slow at scale, move the switch into the Global Durable Object behind
 admin auth, keeping KV as the bootstrap.
 
+**Amendment (2026-12-23): BYOK is exempt from the pause.** BYOK goes
+CLI -> provider with the user's own key and costs Busker $0, so the
+pause no longer locks a BYOK-tier account out of Busker. While paused,
+a BYOK-tier account can still sign in (device flow start/poll and
+refresh), authenticate, read `/v1/usage`, and get its `byok_direct`
+answers (`mode:"byok"` 200; `mode:"paid"` 409 `byok_direct`, before
+any pool, reservation, guest quota or provider work). Everything else
+is unchanged: the pause still refuses every pool- or provider-spending
+path (paid, promo, Plus) for every tier, BYOK included; Free, Guest
+and Plus sessions, new signups and non-BYOK device-flow polls still get
+`kill_switch_paused`; banned is never admitted; a kill-switch dep that
+throws is `auth_unavailable` for everyone. The tier is read from the
+signed JWT (or the stored user row in device poll), never from the
+request body. "`{"paused":true}` hard-stops every tier" above now reads
+"hard-stops every tier's spend".
+
 ## ADR-0005: Caching is a first-class cost discipline (2026-12-23)
 
 Mikey: DeepSeek Harness and OpenChamber have really great caching;
@@ -147,7 +163,64 @@ The worst-case settles are tracked separately:
 - `reconcileLedger` reports `paidEstimatedMicros`.
 
 Alerts see worst-case spend as used. Open Books' paid-inference
-totals include it, which is the conservative direction. Publishing it
-as its own Open Books line needs a schema version bump (follow-up).
+totals include it, which is the conservative direction. Since
+Open Books format v2 (2026-12-23, docs/TRANSPARENCY.md) it is also
+published as its own estimated line; totals are unchanged.
 This mirrors ADR-0008's leaked-reservation rule: a request that might
 have run is never treated as free.
+
+**Amendment (2026-12-23): over-cap spend is a critical alert that
+pauses paid models.** A `provider_over_cap` settle means real spend
+above the reservation, outside the pool, so it is an incident, not
+routine (`backend/src/over-cap-guard.ts`, called from the over-cap
+branch in routes.ts whether or not the settle landed):
+
+- **Auto-pause, every paid tier (Plus included):** the KV kill-switch
+  value gets `pool_enabled:false` and `paid_enabled:false` plus
+  `paid_pause_reason` = `provider_over_cap request_id=<reservation id>
+  overage_usd_micros=<n> at=<iso>`: ids and money only, never user
+  content. `paused` is NOT set, so BYOK (`byok_direct`) and the $0
+  promo route keep working for every tier.
+  - `paid_enabled` (optional, Mikey-approved 2026-12-23): `false`
+    stops every paid provider route regardless of tier, Free, Guest
+    **and Plus**, with `503 paid_paused` before any reservation or
+    provider call. Absent = not separately paused (pre-flag KV stays
+    valid). Any non-boolean fails the whole KV value closed in both
+    parsers (kill-switch.ts and runtime-config.ts), i.e. the global
+    pause. index.ts passes `runtime.valid && runtime.paidEnabled` to
+    routes.ts, so a garbled value is paid-off too.
+  - `paid_pause_reason`: printable ASCII, 1..256 chars; junk fails
+    the whole value closed in both parsers.
+  - A garbled KV value is already closed and is left untouched; both
+    flags already off is a no-op (first reason kept); pool off but
+    paid on (e.g. an operator turned the pool off while Plus is live)
+    writes `paid_enabled:false` too. An **absent** key (bootstrap)
+    cannot be paused without seeding a value that would drop the
+    bootstrap vars, so the writer refuses and the isolate latches
+    paid closed (the critical alert still blocks Free/Guest
+    everywhere).
+- **Critical alert:** source `provider` (the legacy source no
+  observer reconciles, already allowed by migration 0011, so no new
+  migration), kind `provider_over_cap`, scope per request, payload
+  with request id, reserved, provider-reported, overage and the pause
+  outcome. An unacked critical already blocks the paid gate in every
+  isolate at once (KV takes about a minute). Delivered to
+  `ALERT_WEBHOOK_URL` when set (https only).
+- **Idempotent per request:** an in-isolate memo, an
+  `ON CONFLICT DO NOTHING` alert insert (a replay never clears an
+  ack; the webhook fires only for a new row), and no KV write when
+  the pool is already off (the first reason is kept).
+- **Fail closed:** if the pause write or the alert write fails, or a
+  port is missing, the isolate latches paid closed for every tier,
+  Plus included (`503 paid_paused_over_cap`), and the alert records
+  `paid_pause=write_failed`.
+- **Manual resume only:** nothing automatic un-pauses. An operator
+  writes `paid_enabled:true` (or removes it) and `pool_enabled:true`,
+  and removes `paid_pause_reason`, in KV; Plus resumes on that write.
+  Free/Guest additionally need the alert acked (hal|mikey + reason),
+  as before.
+- **Known window:** the unacked critical blocks Free/Guest in every
+  isolate at once, but Plus is stopped by the KV flag, which takes
+  up to about a minute to reach other isolates (KV propagation,
+  30 s edge cache). Plus is comp-only at launch, so this window is
+  accepted; the in-isolate latch covers failed writes.

@@ -259,14 +259,17 @@ test("banned user never gets a session", async () => {
   assert.equal(((await res.json()) as Json).error, "account_banned");
 });
 
-test("kill-switch paused stops auth start/poll/refresh and middleware", async () => {
+test("kill-switch paused stops non-BYOK poll/refresh and middleware", async () => {
   const paused = async (): Promise<KillSwitchConfig> => ({
     paused: true,
     signupsEnabled: true,
     disabledRoutes: new Set<string>(),
   });
   const d = deps({ loadKillSwitch: paused });
-  assert.equal((await handleDeviceStart(post("/v1/auth/device/start", {}), d)).status, 503);
+  // ADR-0004 amendment (2026-12-23): starting the device flow costs
+  // nothing and the tier is unknown until poll, so start is allowed;
+  // poll issues no session to a new or non-BYOK user while paused.
+  assert.equal((await handleDeviceStart(post("/v1/auth/device/start", {}), d)).status, 200);
   assert.equal(
     (await handleDevicePoll(post("/v1/auth/device/poll", { device_code: "x" }), d)).status,
     503,

@@ -179,9 +179,26 @@ export function houseAdEligibility({
   return { eligible: true, reason: null };
 }
 
+// Accessibility (Space134 selective): NO_COLOR presence (any value)
+// or CLICOLOR=0 forces the plain row; FORCE_COLOR cannot override.
+// Meaning is textual ([Ad] label first), never colour-only.
+export function noColorRequested(env) {
+  if (!env || typeof env !== "object") return false;
+  try {
+    if ("NO_COLOR" in env) return true;
+    return String(env.CLICOLOR) === "0";
+  } catch {
+    return true; // throwing getter fails safe to plain
+  }
+}
+
 // A creative is renderable only with a real https destination.
-// Placeholder/reserved destinations, userinfo, mimicry text and
-// bidi controls serve nothing, ever (env-config-ad.mjs).
+// Placeholder/reserved destinations, userinfo and mimicry text
+// serve nothing, ever (env-config-ad.mjs). Bidi/format controls in
+// headline/advertiser are stripped to space by validateAdCreative
+// (Space135 parity, merged main); the backend validateCreative
+// rejects them outright, so a format-carrying creative never
+// reaches the CLI from the server in the first place.
 export function renderableHouseAd(ad) {
   return validateAdCreative(ad);
 }
@@ -237,7 +254,7 @@ function truncateCells(text, cells) {
   return out + "…";
 }
 
-export function renderHouseAd(ad, { link = true, width } = {}) {
+export function renderHouseAd(ad, { link = true, width, env } = {}) {
   const c = renderableHouseAd(ad);
   if (!c) return null;
   const prefix = `[Ad] ${HOUSE_AD_LABEL} — ${c.advertiser}: `;
@@ -249,7 +266,7 @@ export function renderHouseAd(ad, { link = true, width } = {}) {
     if (avail < 1) return null;
     headline = truncateCells(c.headline, avail);
   }
-  if (!link) return `${prefix}${headline}${suffix}`;
+  if (!link || noColorRequested(env)) return `${prefix}${headline}${suffix}`;
   return `${prefix}\x1b]8;;${c.destinationUrl}\x1b\\${headline}\x1b]8;;\x1b\\${suffix}`;
 }
 
@@ -289,5 +306,5 @@ export async function fetchHouseAdLine({
   if (!q) return null;
   const { body, error } = await getJson(`/v1/ads/next?${q}`, { env, fetchFn, readFile });
   if (error || !body?.ad) return null;
-  return renderHouseAd(body.ad, { link, width });
+  return renderHouseAd(body.ad, { link, width, env });
 }

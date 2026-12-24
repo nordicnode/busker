@@ -48,4 +48,7 @@ export interface Env {
    * hard caps; malformed/above-hard invalid, never clamped. */
   PREPAID_DAILY_CAP_USD_MICROS?: string;
   PREPAID_MONTHLY_CAP_USD_MICROS?: string;
+  /** Alert webhook (secret, https only). Unset = no delivery; the D1
+   * alert row is the durable record either way. */
+  ALERT_WEBHOOK_URL?: string;
 }

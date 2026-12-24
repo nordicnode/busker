@@ -106,6 +106,21 @@ export function forkEnv(env = process.env, { cwd = process.cwd() } = {}) {
   };
   const content = buskerConfigContent(env, cwd);
   if (content !== undefined) out.OPENCODE_CONFIG_CONTENT = content;
+  // Zen/router bugfix (nordicnode008@gmail.com): a user config that
+  // wins over injection must still pass the config gate — one that
+  // repoints a BYOK provider at Zen/another host, references the
+  // upstream or a BUSKER_* secret, or enables the upstream provider
+  // is stripped, fail closed, with nothing injected in its place.
+  // Valid user config (incl. custom-provider key references) is
+  // untouched.
+  if (
+    !config.allowOpenCodeKey &&
+    typeof out.OPENCODE_CONFIG_CONTENT === "string" &&
+    out.OPENCODE_CONFIG_CONTENT.trim() &&
+    !validateForkConfigContent(out.OPENCODE_CONFIG_CONTENT).ok
+  ) {
+    delete out.OPENCODE_CONFIG_CONTENT;
+  }
   return out;
 }
 

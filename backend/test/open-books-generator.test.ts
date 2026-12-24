@@ -10,7 +10,7 @@ const day = (over: Partial<DailyInput> = {}): DailyInput => ({
   reconciliationStatus: "closed",
   received: { adCashMicros: 0, sponsorCashMicros: 2_500_000, creditsReceivedMicros: 0 },
   obligations: {
-    paidInferenceCashMicros: 0, paidInferenceCreditMicros: 0,
+    paidInferenceCashMicros: 0, paidInferenceCreditMicros: 0, paidInferenceEstimatedMicros: 0,
     infraAccruedMicros: 333_334, clawbackReserveMicros: 0,
     refundsChargebacksMicros: 0, feesTaxesReserveMicros: 0,
   },
