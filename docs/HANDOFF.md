@@ -119,3 +119,17 @@ Tests 31 backend + 5 cli.
 POST /v1/agent/completions (own schema) enforces kill-switch pause + pool reserve/settle via GlobalBudget, pool $0 => promo/BYOK fallback, BYOK bypasses pool direct; GET /v1/usage pool/share/yesterday revenue/providers; GET /v1/ads/next static house Ad-Busker. No provider route/auth yet: admitted paid/promo settles $0 provider_not_configured.
 
 - 2026-12-23 fork slice: OpenCode pin 1b18877 subtree cli/upstream (6,076 files/72MB pruned, LICENSE kept), busker overlay delegation + BYOK Anthropic/DeepSeek direct (legal re-check pending), /v1/usage share server-only, Godot save-system headless PASS. Edit-a-file proven 2026-12-23 vs local mock provider (busker run --standalone --auto --model mock/mock-1 edits hello.txt, exit 0 ~11-14s); root cause was delegation cwd=upstream ignoring project opencode.json, fixed by overlay fork-entry.mjs preload wrapper + caller cwd preserved (cli/README.md).
+
+## 2026-12-23 - Free + stealth model catalog (ADR-0010, lane CLI; touches INFRA/LEGAL files)
+
+New CI workflow `.github/workflows/free-models.yml` (INFRA): nightly +
+manual, builds `free-models.json` and pushes it to the `catalog`
+branch only on change (GITHUB_TOKEN, `contents: write`, never main).
+Optional repo secret `NVIDIA_API_KEY` enables a 1-token probe for
+NVIDIA models models.dev doesn't know; without it they are skipped.
+Egress allowlist (LEGAL doc) gains `integrate.api.nvidia.com`
+(explicit BYOK) and the catalog path on raw.githubusercontent.com.
+plan.md bumped to 1.4 (Mikey authorized docs for this feature).
+Owed: the catalog URL 404s while the repo is private (clients fall
+back to the bundled snapshot); LEGAL to read NVIDIA's API trial terms
+(plan 11.1, ⚠ UNVERIFIED); refresh the bundled snapshot at release.

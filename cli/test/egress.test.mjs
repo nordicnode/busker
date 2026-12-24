@@ -92,3 +92,41 @@ test("NOTICE: non-affiliation, MIT text, no Busker licence by assumption", () =>
   assert.match(notice, /UNKNOWN 0/);
   assert.doesNotMatch(notice, /Busker additions are licensed under the MIT/);
 });
+
+// Free model catalog (ADR-0010).
+test("NVIDIA NIM is a BYOK host: explicit only, exact host only", () => {
+  const url = "https://integrate.api.nvidia.com/v1/chat/completions";
+  assert.equal(egressDecision(url).allow, false);
+  assert.equal(egressDecision(url).category, "byok-unconfigured");
+  const d = egressDecision(url, { explicit: true });
+  assert.equal(d.allow, true);
+  assert.equal(d.category, "byok");
+  assert.equal(egressDecision("https://evil.integrate.api.nvidia.com/v1", { explicit: true }).allow, false);
+  assert.equal(egressDecision("https://integrate.api.nvidia.com:8443/v1", { explicit: true }).allow, false);
+  // OpenRouter (openrouter-free uses the same host) stays explicit-only.
+  assert.equal(egressDecision("https://openrouter.ai/api/v1/chat/completions").allow, false);
+  assert.equal(egressDecision("https://openrouter.ai/api/v1/chat/completions", { explicit: true }).allow, true);
+});
+
+test("free model catalog: only Busker's catalog path, read without explicit config", async () => {
+  const { DEFAULT_CATALOG_URL } = await import("../src/busker/free-models.mjs");
+  const d = egressDecision(DEFAULT_CATALOG_URL);
+  assert.equal(d.allow, true);
+  assert.equal(d.category, "catalog");
+  for (const url of [
+    "https://raw.githubusercontent.com/someone/else/main/x.json",
+    "https://raw.githubusercontent.com/nordicnode/busker/main/plan.md",
+    "https://raw.githubusercontent.com/nordicnode/busker/catalog/../main/secret",
+    "https://raw.githubusercontent.com/nordicnode/busker/catalog/%2e%2e/main/x",
+    `${DEFAULT_CATALOG_URL}?u=1`,
+    "http://raw.githubusercontent.com/nordicnode/busker/catalog/free-models.json",
+    "https://raw.githubusercontent.com:444/nordicnode/busker/catalog/free-models.json",
+    "https://x:y@raw.githubusercontent.com/nordicnode/busker/catalog/free-models.json",
+    "https://evil.raw.githubusercontent.com/nordicnode/busker/catalog/free-models.json",
+  ]) {
+    assert.notEqual(egressDecision(url).category, "catalog", url);
+    assert.equal(egressDecision(url).allow, false, url);
+  }
+  // models.dev stays denied for the CLI (only CI reads it).
+  assert.equal(egressDecision("https://models.dev/api.json", { explicit: true }).allow, false);
+});

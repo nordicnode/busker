@@ -1,0 +1,67 @@
+name: Free model catalog
+# Builds free-models.json (free + stealth tool-calling models on
+# OpenRouter and NVIDIA NIM) and publishes it to the `catalog` branch,
+# only when it changed. ADR-0010. Never touches main, never proxies
+# inference: the CLI reads this file and users call the providers
+# directly with their own keys.
+on:
+  schedule:
+    - cron: "17 4 * * *" # nightly, 04:17 UTC
+  workflow_dispatch:
+permissions:
+  contents: write # push to the catalog branch only
+concurrency:
+  group: free-models-catalog
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Previous catalog (drop protection baseline)
+        run: |
+          mkdir -p out
+          if git fetch --depth=1 origin catalog; then
+            touch out/branch-exists
+            git show FETCH_HEAD:free-models.json > out/previous.json || rm -f out/previous.json
+          fi
+      - name: Build catalog
+        env:
+          # Optional. Enables a 1-token tool-call probe for NVIDIA models
+          # models.dev does not know yet. Without it they are skipped.
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          args="--out out/free-models.json"
+          [ -s out/previous.json ] && args="$args --previous out/previous.json"
+          node cli/scripts/build-free-models.mjs $args
+      - name: Publish to the catalog branch (only on change)
+        run: |
+          if [ -s out/previous.json ] && cmp -s out/previous.json out/free-models.json; then
+            echo "Catalog unchanged; nothing to publish."
+            exit 0
+          fi
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -f out/branch-exists ]; then
+            git worktree add -B catalog pub FETCH_HEAD
+          else
+            git worktree add --orphan -b catalog pub
+            printf '%s\n' \
+              "# Busker free model catalog" \
+              "" \
+              "Generated nightly by .github/workflows/free-models.yml on main" \
+              "(cli/scripts/build-free-models.mjs, ADR-0010). Do not edit by hand:" \
+              "change the builder or cli/catalog/denylist.json on main instead." \
+              > pub/README.md
+          fi
+          cp out/free-models.json pub/free-models.json
+          cd pub
+          git add free-models.json README.md 2>/dev/null || git add free-models.json
+          git commit -m "catalog: update free-models.json (${GITHUB_RUN_ID})"
+          git push origin catalog

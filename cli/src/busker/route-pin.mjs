@@ -53,7 +53,9 @@ function normalizeRouteInner(route) {
   model = model.trim();
   // Route ids only: no whitespace, credentials, or URL material.
   if (!/^[a-z0-9][a-z0-9._-]*$/.test(provider)) return null;
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model) || model.includes("..")) return null;
+  // A leading "~" is an OpenRouter rolling alias (e.g.
+  // ~z-ai/glm-latest:free, free model catalog ADR-0010).
+  if (!/^~?[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model) || model.includes("..")) return null;
   return Object.freeze({ provider, model, id: `${provider}/${model}` });
 }
 

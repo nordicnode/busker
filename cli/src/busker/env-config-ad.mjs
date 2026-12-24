@@ -64,6 +64,9 @@ export const BYOK_ENV_VARS = Object.freeze([
   "GEMINI_API_KEY",
   "GOOGLE_GENERATIVE_AI_API_KEY",
   "OPENROUTER_API_KEY",
+  // NVIDIA NIM (build.nvidia.com) key for the nvidia-free provider
+  // (ADR-0010): direct user key, device -> integrate.api.nvidia.com.
+  "NVIDIA_API_KEY",
 ]);
 
 // Names that look secret-adjacent but carry no credential: agent
@@ -309,6 +312,10 @@ const PROVIDER_HOSTS = Object.freeze({
   openai: "api.openai.com",
   google: "generativelanguage.googleapis.com",
   openrouter: "openrouter.ai",
+  // Free model catalog providers (ADR-0010): same keys, same hosts.
+  "openrouter-free": "openrouter.ai",
+  nvidia: "integrate.api.nvidia.com",
+  "nvidia-free": "integrate.api.nvidia.com",
 });
 const SECRET_CONFIG_KEYS = new Set([
   "apikey", "api_key", "token", "secret", "password", "passwd",
@@ -339,7 +346,11 @@ export function validateForkConfigContent(content) {
   }
   let nodes = 0;
   const walk = (value, depth) => {
-    if (depth > 8 || nodes > 512) {
+    // Node budget: 2048 (was 512) so the injected free model
+    // catalog (ADR-0010, capped at 30 models per provider, ~9 nodes
+    // each) fits beside the BYOK providers. Still a hard bound on a
+    // pathological config walk.
+    if (depth > 8 || nodes > 2048) {
       add("too_deep");
       return;
     }

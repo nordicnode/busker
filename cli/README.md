@@ -63,6 +63,24 @@ dependency-free Node overlay shell with
   that validates against the turn sent. Needs `BUSKER_API_URL` +
   session token; provider keys are never read or sent (BYOK stays
   fork-direct).
+- Free model catalog (ADR-0010): `openrouter-free` and
+  `nvidia-free` providers (user's own `OPENROUTER_API_KEY` /
+  `NVIDIA_API_KEY`, direct, never via Busker) listing free
+  tool-calling models from `free-models.json` (built nightly by
+  `scripts/build-free-models.mjs` + `.github/workflows/free-models.yml`,
+  published on the `catalog` branch). Cached 6 h in the cache dir
+  (`free-models.json`), refreshed with a 2.5 s timeout only when one
+  of those keys is set; else last cache, else
+  `src/busker/free-models.snapshot.json`. Picker labels Free /
+  Stealth / Leaving soon. `src/busker/free-models-fetch.mjs`
+  (installed by `fork-entry.mjs`) falls back to the next free model
+  on 404/410 and warns once before a stealth model is used;
+  `busker config block-stealth on|off` or `BUSKER_BLOCK_STEALTH=1`
+  hides and refuses stealth models; `BUSKER_FREE_MODELS=0` disables
+  the feature; `BUSKER_FREE_MODELS_URL` points at another https
+  catalog (egress-checked). Refresh the bundled snapshot at release:
+  `node cli/scripts/build-free-models.mjs --out cli/src/busker/free-models.snapshot.json`.
+  Curated exclusions: `catalog/denylist.json` (each with a reason).
 - `busker godot` — Godot launch-wedge pack status (B-035 in
   `cli/godot/pack.md`), with one real task proven end to end:
   `cli/godot/sample-save/` "add a save system" passes

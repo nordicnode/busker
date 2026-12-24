@@ -23,5 +23,16 @@ const here = dirname(fileURLToPath(import.meta.url)); // cli/src/busker
 const upstreamCli = join(here, "..", "..", "upstream", "packages", "cli");
 const require = createRequire(join(upstreamCli, "package.json"));
 
+// Free model catalog (ADR-0010): stealth warning/block and vanished
+// model fallback for openrouter-free / nvidia-free, as a fetch
+// wrapper installed before upstream loads (no upstream patch). Any
+// failure here leaves plain fetch in place.
+try {
+  const { installFreeModelFetch } = await import("./free-models-fetch.mjs");
+  installFreeModelFetch();
+} catch {
+  /* free model extras off; the run proceeds */
+}
+
 await import(pathToFileURL(require.resolve("@opentui/solid/preload")).href);
 await import(pathToFileURL(join(upstreamCli, "src", "index.ts")).href);

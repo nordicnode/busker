@@ -30,7 +30,7 @@ import { normalizeRoute } from "./route-pin.mjs";
 
 export const USER_CONFIG_VERSION = 1;
 const MAX_CONFIG_BYTES = 16 * 1024;
-const KNOWN_KEYS = new Set(["version", "defaultRoute"]);
+const KNOWN_KEYS = new Set(["version", "defaultRoute", "blockStealth"]);
 const SECRET_KEY = /(key|token|secret|password|passwd|credential|auth|cookie|session)/i;
 // Issues that must stop a run that would otherwise need the
 // persisted default: proceeding would silently route (and spend)
@@ -61,7 +61,7 @@ export function userConfigPath(env = process.env) {
 }
 
 function emptyState(path, exists, issues = []) {
-  return { path, exists, config: { defaultRoute: null }, issues };
+  return { path, exists, config: { defaultRoute: null, blockStealth: false }, issues };
 }
 
 /**
@@ -105,13 +105,24 @@ export function readUserConfig(env = process.env) {
     if (route && route.id === parsed.defaultRoute) defaultRoute = route.id;
     else issues.push("default_route_invalid");
   }
+  // Free model catalog (ADR-0010): hide/refuse stealth models. Not
+  // blocking when junk (it only narrows choices), but reported, and
+  // a junk value reads as "blocked" (the cautious reading).
+  let blockStealth = false;
+  if (parsed.blockStealth !== undefined) {
+    if (typeof parsed.blockStealth === "boolean") blockStealth = parsed.blockStealth;
+    else {
+      issues.push("block_stealth_invalid");
+      blockStealth = true;
+    }
+  }
   const blocking = issues.some((issue) => BLOCKING_CONFIG_ISSUES.has(issue));
   return {
     path,
     exists: true,
     // A blocking issue voids the whole file: never half-apply a
     // config that also carries a secret or an unparseable route.
-    config: { defaultRoute: blocking ? null : defaultRoute },
+    config: { defaultRoute: blocking ? null : defaultRoute, blockStealth },
     issues: [...new Set(issues)],
   };
 }
@@ -173,10 +184,10 @@ export function writeDefaultRoute(route, env = process.env) {
     defaultRoute = normalized.id;
   }
   try {
-    const path = atomicWritePrivateFile(
-      before.path,
-      JSON.stringify({ version: USER_CONFIG_VERSION, defaultRoute }, null, 2) + "\n",
-    );
+    const record = { version: USER_CONFIG_VERSION, defaultRoute };
+    // Keep the stealth preference across set-model/clear-model.
+    if (before.config.blockStealth) record.blockStealth = true;
+    const path = atomicWritePrivateFile(before.path, JSON.stringify(record, null, 2) + "\n");
     return {
       ok: true,
       path,
@@ -190,12 +201,33 @@ export function writeDefaultRoute(route, env = process.env) {
   }
 }
 
+/**
+ * Persist the stealth-model preference (`busker config block-stealth
+ * on|off`), keeping a valid default route. Same atomic 0600 write.
+ */
+export function writeBlockStealth(block, env = process.env) {
+  const before = readUserConfig(env);
+  const record = { version: USER_CONFIG_VERSION, defaultRoute: before.config.defaultRoute };
+  if (block === true) record.blockStealth = true;
+  try {
+    const path = atomicWritePrivateFile(before.path, JSON.stringify(record, null, 2) + "\n");
+    return { ok: true, path, blockStealth: block === true };
+  } catch {
+    return { ok: false, error: "config_write_failed", path: before.path };
+  }
+}
+
 export function formatUserConfig(state) {
   const lines = [`Config: ${state.path}${state.exists ? "" : " (not created yet)"}`];
   lines.push(
     state.config.defaultRoute
       ? `Default route: ${state.config.defaultRoute} (persisted; --model and session pins win)`
       : "Default route: not set (busker config set-model provider/model)",
+  );
+  lines.push(
+    state.config.blockStealth
+      ? "Stealth models: blocked (busker config block-stealth off)"
+      : "Stealth models: allowed, with a warning on first use (busker config block-stealth on to hide them)",
   );
   if (state.issues.length) {
     lines.push(

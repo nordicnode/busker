@@ -50,9 +50,41 @@ Set any of these and Busker talks to the provider directly. Your key is never
 sent to us.
 
 `OPENAI_API_KEY` · `GOOGLE_API_KEY` (Gemini) · `OPENROUTER_API_KEY` ·
-`ANTHROPIC_API_KEY` · `DEEPSEEK_API_KEY`
+`ANTHROPIC_API_KEY` · `DEEPSEEK_API_KEY` · `NVIDIA_API_KEY` (NVIDIA NIM)
 
 `busker doctor` shows which ones it found (names only, never the values).
+
+## Free models
+
+With a free OpenRouter key (`OPENROUTER_API_KEY`) or NVIDIA key
+(`NVIDIA_API_KEY`, from build.nvidia.com), the model picker gets two extra
+groups: **OpenRouter (free models)** and **NVIDIA NIM (free models)**. The
+list updates itself: Busker checks a small published list of free models
+that call tools (refreshed nightly) at most every 6 hours, and works offline
+from the last copy or the one it shipped with. Your key goes straight to
+OpenRouter or NVIDIA; Busker never sees it and doesn't pay for or relay these
+calls.
+
+Labels in the picker:
+
+- **Free**: $0 per token on that provider.
+- **Stealth**: an unreleased model under a code name. **The provider may log
+  your prompts and code and use them for training.** Busker warns you the
+  first time you use one. Hide them with `busker config block-stealth on`
+  (or `BUSKER_BLOCK_STEALTH=1`).
+- **Leaving soon (date)**: the provider has said when it goes away.
+
+Good to know:
+
+- **Free models come and go without notice.** If one disappears mid-session,
+  Busker switches to the next free model on the same provider, tells you, and
+  refreshes the list.
+- **There are request limits.** OpenRouter caps free-model requests per
+  minute and per day, and the daily cap depends on your account (see
+  OpenRouter's limits page). NVIDIA rate-limits its hosted API too.
+- **NVIDIA's hosted API is meant for trying models out**, not production
+  use. Check NVIDIA's terms before you rely on it.
+- `BUSKER_FREE_MODELS=0` turns the whole feature off.
 
 ## Status
 

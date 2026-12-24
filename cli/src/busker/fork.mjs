@@ -18,6 +18,12 @@ import {
   readUserConfig,
 } from "./user-config.mjs";
 import {
+  freeModelsEnabled,
+  freeProvidersConfig,
+  loadCatalogSync,
+  stealthBlocked,
+} from "./free-models.mjs";
+import {
   detectGodotProject,
   forkInstalled,
   godotPackPath,
@@ -144,10 +150,34 @@ export function buskerConfigContent(env = process.env, cwd = process.cwd()) {
   }
   const config = byokConfig();
   if (detectGodotProject(cwd).isGodot) config.instructions = [godotPackPath()];
-  const content = JSON.stringify(config);
+  const base = JSON.stringify(config);
+  // Free model catalog (ADR-0010): openrouter-free / nvidia-free from
+  // the cached (or bundled) catalog. Failure-isolated: if anything
+  // about it fails the self-check below, the plain BYOK config still
+  // goes in, so a bad catalog can never take the user's own
+  // providers down with it.
+  const free = freeProvidersFragment(env);
+  if (free) {
+    const withFree = JSON.stringify({ ...config, provider: { ...config.provider, ...free } });
+    if (validateForkConfigContent(withFree).ok) return withFree;
+  }
   // Self-check: injected config is env references only, never a
   // literal secret, remote, or sharing enablement.
-  return validateForkConfigContent(content).ok ? content : undefined;
+  return validateForkConfigContent(base).ok ? base : undefined;
+}
+
+/** openrouter-free / nvidia-free provider entries, or null. Never throws. */
+export function freeProvidersFragment(env = process.env) {
+  try {
+    if (!freeModelsEnabled(env)) return null;
+    const { catalog } = loadCatalogSync({ env });
+    const fragment = freeProvidersConfig(catalog, {
+      blockStealth: stealthBlocked(env, readUserConfig(env).config),
+    });
+    return Object.keys(fragment).length ? fragment : null;
+  } catch {
+    return null;
+  }
 }
 
 const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
@@ -565,6 +595,8 @@ export function byokConfig() {
       openai: { options: { apiKey: "{env:OPENAI_API_KEY}" } },
       google: { options: { apiKey: "{env:GOOGLE_API_KEY}" } },
       openrouter: { options: { apiKey: "{env:OPENROUTER_API_KEY}" } },
+      // openrouter-free / nvidia-free (free model catalog, ADR-0010)
+      // are added by buskerConfigContent from the catalog.
     },
   };
 }
