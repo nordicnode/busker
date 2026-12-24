@@ -25,7 +25,15 @@
 //     every excluded asset carries at least one reason;
 //   - notices: every licence file the shipped set relies on is listed in
 //     the inventory's licenceFiles, exists in the tree, and is carried in
-//     the allowlist's "notices" so a build ships those notices with it.
+//     the allowlist's "notices" so a build ships those notices with it;
+//   - artefact: cli/package.json "files" ships "upstream" whole, so it
+//     must carry an exact negation ("!upstream/<path>") for every
+//     excluded asset, after the "upstream" entry, and none for a
+//     shipped asset. Without this the allowlist was policy on paper
+//     while `npm pack` still carried all 108 excluded assets
+//     (91 audio, 2 font, 11 pdf, 2 video, 2 root-licence-only images).
+//     Exclusion from the artefact is not clearance of what remains:
+//     provenance is still unknown for every shipped image.
 //
 // Usage:
 //   node cli/scripts/asset-gate.mjs           check, print summary
@@ -45,6 +53,7 @@ import {
 
 const cliDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const ALLOWLIST_PATH = join(cliDir, "ASSET-ALLOWLIST.json");
+export const PACKAGE_PATH = join(cliDir, "package.json");
 
 // Exact census of the imported tree; a drift here means the fork changed
 // and the allowlist must be re-derived and re-reviewed, not silently passed.
@@ -207,12 +216,79 @@ export function verifyAllowlist(inventory, allowlist, exists = null) {
   return errors;
 }
 
+
+// Exact package.json "files" negations carrying the allowlist into
+// the npm artefact. A path with glob metacharacters cannot be
+// negated exactly by a plain pattern, so it fails closed here
+// rather than silently matching more (or less) than the one asset.
+export function packageFileNegations(allowlist) {
+  return allowlist.excluded.map((e) => {
+    if (/[*?\[\]{}!]/.test(e.path)) {
+      throw new Error(`excluded path needs glob escaping: ${e.path}`);
+    }
+    return `!upstream/${e.path}`;
+  });
+}
+
+// Verify package.json "files" against the allowlist. Returns error
+// strings; empty means every excluded asset is negated out of the
+// artefact and no shipped asset is.
+export function verifyPackageFiles(files, allowlist) {
+  const errors = [];
+  if (!Array.isArray(files) || files.some((f) => typeof f !== "string")) {
+    return ["package.json files must be an array of strings"];
+  }
+  const upstreamAt = files.indexOf("upstream");
+  if (upstreamAt === -1) {
+    errors.push('package.json files must ship "upstream" for negations to apply');
+  }
+  let expected;
+  try {
+    expected = packageFileNegations(allowlist);
+  } catch (err) {
+    return [...errors, err.message];
+  }
+  const assetNegations = files.filter(
+    (f) => f.startsWith("!upstream/") && !f.includes("node_modules") && f !== "!upstream/.github",
+  );
+  for (const negation of expected) {
+    const at = files.indexOf(negation);
+    if (at === -1) errors.push(`excluded asset not negated in package files: ${negation}`);
+    else if (upstreamAt !== -1 && at < upstreamAt) {
+      errors.push(`package negation before "upstream" entry does not exclude: ${negation}`);
+    }
+  }
+  const expectedSet = new Set(expected);
+  for (const negation of assetNegations) {
+    if (!expectedSet.has(negation)) {
+      errors.push(`package negation not in allowlist exclusions: ${negation}`);
+    }
+  }
+  if (new Set(assetNegations).size !== assetNegations.length) {
+    errors.push("duplicate package asset negations");
+  }
+  return errors;
+}
+
+// Rewrite "files" with the allowlist negations, preserving every
+// other entry and its relative order. Negations sit immediately
+// after "upstream" (npm applies later patterns over earlier ones).
+export function withPackageNegations(files, allowlist) {
+  const negations = new Set(packageFileNegations(allowlist));
+  const kept = files.filter((f) => !negations.has(f) &&
+    !(f.startsWith("!upstream/") && !f.includes("node_modules") && f !== "!upstream/.github"));
+  const at = kept.indexOf("upstream");
+  if (at === -1) throw new Error('package.json files has no "upstream" entry');
+  return [...kept.slice(0, at + 1), ...negations, ...kept.slice(at + 1)];
+}
+
 // Full gate over the real tree: census vs committed ASSETS.json, exact
 // expected counts, allowlist verification, committed allowlist freshness.
 export function runGate({
   inventory = buildInventory(),
   committedAssets = null,
   committedAllowlistText = null,
+  packageFiles = null,
   exists = (rel) => existsSync(join(UPSTREAM_DIR, rel)),
   expected = EXPECTED_CENSUS,
 } = {}) {
@@ -265,6 +341,10 @@ export function runGate({
     errors.push("cli/NOTICE missing; shipped set must carry Busker NOTICE");
   }
 
+  if (packageFiles !== null) {
+    errors.push(...verifyPackageFiles(packageFiles, allowlist));
+  }
+
   if (committedAllowlistText !== null) {
     if (committedAllowlistText !== renderAllowlist(allowlist)) {
       errors.push(
@@ -288,6 +368,9 @@ if (isMain) {
   if (process.argv.includes("--write")) {
     const allowlist = buildAllowlist(buildInventory());
     writeFileSync(ALLOWLIST_PATH, renderAllowlist(allowlist));
+    const pkg = JSON.parse(readFileSync(PACKAGE_PATH, "utf8"));
+    pkg.files = withPackageNegations(pkg.files, allowlist);
+    writeFileSync(PACKAGE_PATH, JSON.stringify(pkg, null, 2) + "\n");
     console.log(
       `wrote cli/ASSET-ALLOWLIST.json: ${allowlist.counts.shipped} shipped, ` +
         `${allowlist.counts.excluded} excluded, ` +
@@ -297,9 +380,11 @@ if (isMain) {
     process.stdout.write(renderAllowlist(buildAllowlist(buildInventory())));
   } else {
     const assetsText = readOrNull(ASSETS_PATH);
+    const pkgText = readOrNull(PACKAGE_PATH);
     const { errors, allowlist } = runGate({
       committedAssets: assetsText ? JSON.parse(assetsText) : null,
       committedAllowlistText: readOrNull(ALLOWLIST_PATH),
+      packageFiles: pkgText ? JSON.parse(pkgText).files : [],
     });
     if (!assetsText) errors.push("cli/ASSETS.json missing");
     if (errors.length > 0) {
