@@ -27,6 +27,13 @@
 // instead of retaining every lease forever (nothing calls
 // prune on the admission path, so the lease list — scanned on
 // every admit — grew without bound).
+// PASS 322 selective hardening (nordicnode0012@gmail.com Space59
+// vs main d805ca5, repo-native): config is snapshotted at
+// construction (a flipping/mutated getter cannot validate one
+// limit and admit under another), lease TTL is bounded (an
+// unbounded TTL wrote an unsafe-integer expiry that bricked
+// every later admit/settle as corrupt), and junk getters in
+// config/input/audit rows deny instead of throwing.
 
 export const HARD_CAP_MONTH_MICROS = 10_000_000;
 export const COHORTS = ["probationary", "established", "restricted"] as const;
@@ -161,7 +168,21 @@ function validLeases(v: unknown): v is Lease[] {
   return Array.isArray(v) && v.every(validLease) && new Set(v.map((l) => l.leaseId)).size === v.length;
 }
 
+/** A completion lease is a concurrency slot, not a reservation
+ * for geological time: cap TTL at 24h (session TTL cap agrees).
+ * Unbounded, now+ttl overflowed safe integers and the written
+ * lease read back as corrupt, bricking admit/settle. */
+export const LEASE_TTL_CAP_MS = 86_400_000;
+
 export function rateLimitConfigValid(c: RateLimitConfig): boolean {
+  try {
+    return rateLimitConfigValidInner(c);
+  } catch {
+    return false;
+  }
+}
+
+function rateLimitConfigValidInner(c: RateLimitConfig): boolean {
   if (!c || typeof c !== "object") return false;
   const pos = (v: unknown) => isInt(v) && v > 0;
   const nonNeg = (v: unknown) => isInt(v) && v >= 0;
@@ -180,21 +201,29 @@ export function rateLimitConfigValid(c: RateLimitConfig): boolean {
   const bps = (v: unknown) => isInt(v) && v > 0 && v <= 10_000;
   if (!bps(c.tightenBpsThrottled) || !bps(c.tightenBpsDegraded) || !bps(c.watchBps)) return false;
   if ((c.tightenBpsDegraded as number) > (c.tightenBpsThrottled as number)) return false;
-  return pos(c.leaseTtlMs);
+  return pos(c.leaseTtlMs) && (c.leaseTtlMs as number) <= LEASE_TTL_CAP_MS;
 }
 
 /** HAL-SET env limits; missing/invalid => null => params_unset. No defaults. */
 export function rateLimitConfigFromEnv(env: Record<string, string | undefined>): RateLimitConfig {
   const num = (key: string): number | null => {
-    const raw = env[key];
-    if (raw === undefined || !/^\d+$/.test(raw.trim())) return null;
-    const n = Number(raw.trim());
-    return Number.isSafeInteger(n) ? n : null;
+    try {
+      const raw: unknown = env?.[key];
+      if (typeof raw !== "string" || !/^\d+$/.test(raw.trim())) return null;
+      const n = Number(raw.trim());
+      return Number.isSafeInteger(n) ? n : null;
+    } catch {
+      return null;
+    }
   };
+  let networkLayerEnabled = false;
+  try {
+    networkLayerEnabled = env?.ABUSE_NETWORK_LAYER_ENABLED === "true";
+  } catch { /* junk env: layer stays off, limits unset deny */ }
   return {
     deviceRequestsPerMinute: num("ABUSE_DEVICE_REQ_PER_MIN"),
     accountRequestsPerMinute: num("ABUSE_ACCOUNT_REQ_PER_MIN"),
-    networkLayerEnabled: env.ABUSE_NETWORK_LAYER_ENABLED === "true",
+    networkLayerEnabled,
     networkRequestsPerMinute: num("ABUSE_NETWORK_REQ_PER_MIN"),
     deviceConcurrency: num("ABUSE_DEVICE_CONCURRENCY"),
     accountConcurrency: num("ABUSE_ACCOUNT_CONCURRENCY"),
@@ -212,6 +241,14 @@ export function rateLimitConfigFromEnv(env: Record<string, string | undefined>):
 }
 
 function inputValid(input: AdmissionInput, networkEnabled: boolean): boolean {
+  try {
+    return inputValidInner(input, networkEnabled);
+  } catch {
+    return false;
+  }
+}
+
+function inputValidInner(input: AdmissionInput, networkEnabled: boolean): boolean {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   for (const k of Object.keys(input)) if (!INPUT_KEYS.has(k)) return false;
   if (typeof input.accountId !== "string" || !ID_RE.test(input.accountId)) return false;
@@ -244,11 +281,37 @@ export interface RateLimiter {
   };
 }
 
-export function createRateLimiter(config: RateLimitConfig, store: RateLimitStore,
+export function createRateLimiter(configInput: RateLimitConfig, store: RateLimitStore,
   idGen: () => string = () => crypto.randomUUID()): RateLimiter {
+  // Snapshot once, then validate the snapshot: a flipping getter
+  // or later mutation of the caller's object must not validate
+  // one set of limits and admit under another.
+  let config: RateLimitConfig;
+  try {
+    config = {
+      ...configInput,
+      cohortDailyCostMicros: { ...configInput?.cohortDailyCostMicros },
+    };
+  } catch {
+    config = configInput;
+  }
   const valid = rateLimitConfigValid(config);
-  function admit(input: AdmissionInput, nowMs: number): AdmissionDecision {
+  function admit(inputRaw: AdmissionInput, nowMs: number): AdmissionDecision {
     if (!valid) return deny("params_unset");
+    // Same snapshot rule for the admission input: validate and
+    // admit the exact same account/cost/cohort values.
+    let input: AdmissionInput;
+    try {
+      if (!inputRaw || typeof inputRaw !== "object" || Array.isArray(inputRaw)) {
+        return deny("invalid_input");
+      }
+      for (const k of Object.keys(inputRaw)) {
+        if (!INPUT_KEYS.has(k)) return deny("invalid_input");
+      }
+      input = { ...inputRaw };
+    } catch {
+      return deny("invalid_input");
+    }
     if (!validClock(nowMs) || !inputValid(input, config.networkLayerEnabled)) return deny("invalid_input");
     if (input.spendState === "killed") return deny("killed_spend_cap");
     if (input.accountSuspended) return deny("account_suspended");
@@ -426,6 +489,18 @@ export function createRateLimiter(config: RateLimitConfig, store: RateLimitStore
 
 /** Audit row for abuse_actions (migration 0006): codes+numbers only. */
 export function abuseActionForDecision(
+  decision: AdmissionDecision,
+  input: Pick<AdmissionInput, "accountId" | "deviceId">,
+  nowMs: number,
+): ReturnType<typeof abuseActionForDecisionInner> {
+  try {
+    return abuseActionForDecisionInner(decision, input, nowMs);
+  } catch {
+    return null;
+  }
+}
+
+function abuseActionForDecisionInner(
   decision: AdmissionDecision,
   input: Pick<AdmissionInput, "accountId" | "deviceId">,
   nowMs: number,

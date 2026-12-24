@@ -49,6 +49,12 @@
 // C1/bidi controls outside the sane-id charset) is an operator
 // disable that would silently do nothing: both parsers and the
 // bootstrap var fail closed instead of reporting it disabled.
+// PASS 322 selective hardening (nordicnode0012@gmail.com Space59
+// vs main d805ca5, repo-native): a missing/non-boolean "paused"
+// garbles the whole KV value in this parser too — it previously
+// paused but still reported signups_enabled/disabled routes
+// from the garbled value, disagreeing with runtime-config.ts
+// (fail-closed, signups off) on the same switch.
 import { isSaneProviderId } from "./provider.ts";
 
 export interface KillSwitchConfig {
@@ -227,8 +233,11 @@ function parseKillSwitchOverrideInner(
   }
 
   // Only an explicit false unpauses. A present KV value without a
-  // boolean paused is garbled (runtime-config agrees) and pauses.
-  const paused = pausedValue !== false;
+  // boolean paused is garbled and fails closed ENTIRELY
+  // (runtime-config agrees): signups/routes from a garbled value
+  // must not be reported as live operator intent.
+  if (typeof pausedValue !== "boolean") return FAIL_CLOSED;
+  const paused = pausedValue;
 
   // Present KV wins over bootstrap entirely (header contract):
   // absent signups/routes mean off/none, as runtime-config reads

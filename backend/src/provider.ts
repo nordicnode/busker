@@ -95,6 +95,12 @@
 // Invisible tag/format characters (Unicode tags, interlinear
 // annotation, invisible operators) are unsafe echoed text too:
 // they can hide instructions in a terminal or log.
+// PASS 322 selective hardening (nordicnode0012@gmail.com Space59
+// vs main d805ca5, repo-native): promo shaping is
+// case-insensitive — "x/model:FREE" / "x/PROMO" ran on the paid
+// route (pool spend, no badge/opt-in) while the lowercase
+// spellings were refused; segment boundaries still keep
+// "vendor/promotional-1" an ordinary paid model.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -227,11 +233,14 @@ export function isSaneProviderId(v: unknown, max = 256): v is string {
  * logging/training, with no badge ever shown.
  */
 export function isPromoShapedModel(model: string): boolean {
+  if (typeof model !== "string") return false;
   // Segment-boundary match: "acme/promo/model", "x/promo-y" and
   // a leading "promo/model-x" segment are promo-shaped;
   // "vendor/promotional-1" merely contains
-  // the substring and is an ordinary paid model.
-  return model.endsWith(":free") || /(^|\/)promo($|[-/])/.test(model);
+  // the substring and is an ordinary paid model. Case does not
+  // change the bargain: ":FREE" / "/PROMO" are the same naming.
+  const lower = model.toLowerCase();
+  return lower.endsWith(":free") || /(^|\/)promo($|[-/])/.test(lower);
 }
 
 /**
