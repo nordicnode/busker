@@ -104,12 +104,16 @@ test("nightly: recognised revenue, 20% holdback, credits, infra -> KV pool", asy
     TODAY,
   );
   // $10 * 0.8 + $1.50 credits - $0.333334 infra = $9.166666
-  assert.equal(result.poolUsdMicros, 9_166_666);
+  // computed, capped at the $1/day hard cap every reader
+  // enforces (an uncapped KV record read back as $0).
+  assert.equal(result.uncappedPoolUsdMicros, 9_166_666);
+  assert.equal(result.poolUsdMicros, 1_000_000);
+  assert.equal(result.overCapUsdMicros, 8_166_666);
   assert.equal(result.sponsorGateOpen, true);
   assert.deepEqual(result.providers, ["deepseek-direct"]);
   const record = JSON.parse(kv.store.get("daily-paid-pool") ?? "{}");
   assert.equal(record.day, TODAY);
-  assert.equal(record.daily_paid_pool_usd_micros, 9_166_666);
+  assert.equal(record.daily_paid_pool_usd_micros, 1_000_000);
   assert.equal(record.yesterday_revenue_usd_micros, 10_000_000);
   assert.ok(tables.runs?.some((r) => r.sql.includes("INSERT INTO pool_days")));
 });
@@ -176,7 +180,8 @@ test("nightly: rollover capped at yesterday's base, cannot compound", async () =
   );
   // Unused was $19 but base was $3, so rollover is $3, not $19.
   assert.equal(result.rolloverUsdMicros, 3_000_000);
-  assert.equal(result.poolUsdMicros, 8_000_000 + 3_000_000);
+  assert.equal(result.uncappedPoolUsdMicros, 8_000_000 + 3_000_000);
+  assert.equal(result.poolUsdMicros, 1_000_000);
 });
 
 test("analytics: valid counters accepted, prompt-bearing dropped", async () => {

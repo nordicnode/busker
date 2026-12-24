@@ -115,7 +115,9 @@ test("nightly: hung credits read also fails closed; slow funding ok", async () =
     { dbReadTimeoutMs: 1_000 },
   );
   assert.equal(slow.error, null);
-  assert.equal(slow.poolUsdMicros, 8_000_000);
+  // $8 computed, capped at the $1/day hard cap readers enforce.
+  assert.equal(slow.uncappedPoolUsdMicros, 8_000_000);
+  assert.equal(slow.poolUsdMicros, 1_000_000);
 });
 
 test("nightly: d1 timeout is lower-only, bad values never touch D1", async () => {
