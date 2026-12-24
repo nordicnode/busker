@@ -32,6 +32,7 @@ test("unset/invalid config denies all (params_unset, no defaults)", () => {
   assert.equal(rateLimitConfigValid(overCap), false);
   const env = rateLimitConfigFromEnv({
     ABUSE_DEVICE_REQ_PER_MIN: "10", ABUSE_ACCOUNT_REQ_PER_MIN: "30",
+    ABUSE_NETWORK_LAYER_ENABLED: "false",
     ABUSE_DEVICE_CONCURRENCY: "2", ABUSE_ACCOUNT_CONCURRENCY: "4",
     ABUSE_ACCOUNT_DAILY_COST_MICROS: "100000",
     ABUSE_COHORT_PROBATIONARY_DAILY_MICROS: "25000",
