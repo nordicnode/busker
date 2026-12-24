@@ -13,9 +13,31 @@
 // Share = min($1/day cap, floor(pool / active)); the remainder is
 // unallocated, so share * active <= pool always. A pool above the
 // $1 interim cap is refused, never clamped.
+//
+// PASS 361 selective (nordicnode0012@gmail.com active-users
+// b4df7eb1 D1 bounded, repo-native, not verbatim): the count
+// query awaited D1 unbounded, so a hung D1 wedged every
+// /v1/usage share read behind it. The query now races
+// ACTIVE_FREE_DB_TIMEOUT_MS (lower-only dbTimeoutMs; junk
+// config throws before any D1 call). Timeout/failure throws
+// active_free_count_unavailable: share unknown, never a
+// fabricated denominator. Late results are ignored.
+import { boundedOp } from "./bounded-body.ts";
 
 export const ACTIVE_FREE_WINDOW_DAYS = 30;
 export const POOL_SHARE_MAX_POOL_USD_MICROS = 1_000_000; // $1/day
+/** Hard ceiling for the count query; config may only lower it. */
+export const ACTIVE_FREE_DB_TIMEOUT_MS = 2_000;
+
+/** Lower-only count-query override, else null (fail closed). */
+export function resolveActiveFreeDbTimeoutMs(
+  value: unknown,
+): number | null {
+  if (value === undefined) return ACTIVE_FREE_DB_TIMEOUT_MS;
+  if (!Number.isSafeInteger(value) || (value as number) < 1 ||
+      (value as number) > ACTIVE_FREE_DB_TIMEOUT_MS) return null;
+  return value as number;
+}
 
 export interface ActiveFreeCounter {
   countActiveFreeUsers(today: string): Promise<number>;
@@ -32,22 +54,36 @@ export function activeFreeWindowStart(today: string): string | null {
     .slice(0, 10);
 }
 
-export function createD1ActiveFreeCounter(db: D1Database): ActiveFreeCounter {
+export function createD1ActiveFreeCounter(
+  db: D1Database,
+  opts: { dbTimeoutMs?: unknown } = {},
+): ActiveFreeCounter {
   return {
     async countActiveFreeUsers(today) {
+      const timeoutMs = resolveActiveFreeDbTimeoutMs(opts?.dbTimeoutMs);
+      if (timeoutMs === null) {
+        throw new Error("active_free_count_unavailable");
+      }
       const start = activeFreeWindowStart(today);
       if (start === null) throw new Error("active_free_bad_day");
-      const row = await db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM users
-            WHERE tier = 'free'
-              AND last_seen_at IS NOT NULL
-              AND substr(last_seen_at, 1, 10) >= ?
-              AND substr(last_seen_at, 1, 10) <= ?`,
-        )
-        .bind(start, today)
-        .first<{ n: number }>();
-      if (!row || !Number.isInteger(row.n) || row.n < 0) {
+      let row: { n: number } | null;
+      try {
+        row = await boundedOp(
+          (async () => db
+            .prepare(
+              `SELECT COUNT(*) AS n FROM users
+                WHERE tier = 'free'
+                  AND last_seen_at IS NOT NULL
+                  AND substr(last_seen_at, 1, 10) >= ?
+                  AND substr(last_seen_at, 1, 10) <= ?`,
+            )
+            .bind(start, today)
+            .first<{ n: number }>())(),
+          timeoutMs, "active_free_count_unavailable");
+      } catch {
+        throw new Error("active_free_count_unavailable");
+      }
+      if (!row || !Number.isSafeInteger(row.n) || row.n < 0) {
         throw new Error("active_free_count_unavailable");
       }
       return row.n;
