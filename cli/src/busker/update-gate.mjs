@@ -55,7 +55,37 @@ function compareVersions(a, b) {
   if (a.prerelease === b.prerelease) return 0;
   if (a.prerelease === null) return 1;
   if (b.prerelease === null) return -1;
-  return a.prerelease < b.prerelease ? -1 : 1;
+  return comparePrerelease(a.prerelease, b.prerelease);
+}
+
+// SemVer 2.0.0 section 11: dot-separated identifiers compared one by
+// one; numeric identifiers numerically and below alphanumeric ones;
+// a shorter list ranks lower when all preceding identifiers match.
+// A plain string compare (the previous code) ranked "rc.10" below
+// "rc.9", so rc.10 was refused as not_newer and an rc.9 manifest was
+// offered as an "update" over rc.10, i.e. a downgrade.
+function comparePrerelease(a, b) {
+  const as = a.split(".");
+  const bs = b.split(".");
+  const n = Math.min(as.length, bs.length);
+  for (let i = 0; i < n; i += 1) {
+    const x = as[i];
+    const y = bs[i];
+    if (x === y) continue;
+    const xNum = /^\d+$/.test(x);
+    const yNum = /^\d+$/.test(y);
+    if (xNum && yNum) {
+      const bx = BigInt(x);
+      const by = BigInt(y);
+      if (bx !== by) return bx < by ? -1 : 1;
+      continue;
+    }
+    if (xNum) return -1;
+    if (yNum) return 1;
+    return x < y ? -1 : 1;
+  }
+  if (as.length === bs.length) return 0;
+  return as.length < bs.length ? -1 : 1;
 }
 
 function snapshot(input, fields) {
