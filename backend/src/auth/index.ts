@@ -554,18 +554,23 @@ async function issueSession(
   if (!isBoundedPrintable(jti, 128)) {
     return json({ error: "auth_unavailable" }, 503);
   }
-  if (deps.refreshStore) {
+  const refreshStore = deps.refreshStore;
+  if (refreshStore) {
     const timeoutMs = sessionRpcTimeoutMs(deps);
     if (timeoutMs === null) {
       return json({ error: "auth_unavailable" }, 503);
     }
     try {
+      // PASS 359 selective (auth da976c00 body/auth bounded,
+      // repo-native): hashJti was awaited while building the
+      // boundedSession argument, i.e. outside the race; the
+      // digest now runs inside the session RPC bound.
       await boundedSession(
-        Promise.resolve(deps.refreshStore.record(
+        (async () => refreshStore.record(
           await hashJti(jti),
           user.id,
           now + REFRESH_TTL_SECONDS,
-        )),
+        ))(),
         timeoutMs,
       );
     } catch {
@@ -575,10 +580,18 @@ async function issueSession(
   let sessionToken: string;
   let refreshToken: string;
   try {
-    [sessionToken, refreshToken] = await Promise.all([
-      signJwt(secret, { sub: user.id, tier: user.tier, typ: "session" }, now, SESSION_TTL_SECONDS),
-      signJwt(secret, { sub: user.id, tier: user.tier, typ: "refresh", jti }, now, REFRESH_TTL_SECONDS),
-    ]);
+    // PASS 359: signing crypto races the session RPC bound
+    // (lower-only; junk config fails closed) instead of
+    // awaiting WebCrypto unbounded.
+    const signTimeoutMs = sessionRpcTimeoutMs(deps);
+    if (signTimeoutMs === null) throw new Error("session_bad_rpc_timeout");
+    [sessionToken, refreshToken] = await boundedSession(
+      Promise.all([
+        signJwt(secret, { sub: user.id, tier: user.tier, typ: "session" }, now, SESSION_TTL_SECONDS),
+        signJwt(secret, { sub: user.id, tier: user.tier, typ: "refresh", jti }, now, REFRESH_TTL_SECONDS),
+      ]),
+      signTimeoutMs,
+    );
   } catch {
     return json({ error: "auth_unavailable" }, 503);
   }
@@ -798,12 +811,23 @@ export async function handleRefresh(
       400,
     );
   }
-  const claims = await verifyJwt(
-    deps.jwtSecret as string,
-    refreshToken,
-    deps.nowSeconds(),
-    "refresh",
-  );
+  // PASS 359: verify crypto bounded; timeout/junk config
+  // is an invalid token, fail-closed, never a session.
+  const verifyTimeoutMs = sessionRpcTimeoutMs(deps);
+  let claims: SessionClaims | null = null;
+  if (verifyTimeoutMs !== null) {
+    try {
+      claims = await boundedSession(
+        verifyJwt(
+          deps.jwtSecret as string,
+          refreshToken,
+          deps.nowSeconds(),
+          "refresh",
+        ),
+        verifyTimeoutMs,
+      );
+    } catch { claims = null; }
+  }
   if (pausedResponse && (!claims || !pauseExemptTier(claims.tier))) {
     return pausedResponse;
   }
@@ -814,9 +838,14 @@ export async function handleRefresh(
     if (!claims.jti) {
       return json({ error: "invalid_refresh_token" }, 401);
     }
-    const jtiHash = await hashJti(claims.jti);
     const timeoutMs = sessionRpcTimeoutMs(deps);
     if (timeoutMs === null) {
+      return json({ error: "auth_unavailable" }, 503);
+    }
+    let jtiHash: string;
+    try {
+      jtiHash = await boundedSession(hashJti(claims.jti), timeoutMs);
+    } catch {
       return json({ error: "auth_unavailable" }, 503);
     }
     let active = false;
@@ -876,12 +905,21 @@ export async function authenticate(
       401,
     );
   }
-  const claims = await verifyJwt(
-    deps.jwtSecret as string,
-    match[1] as string,
-    deps.nowSeconds(),
-    "session",
-  );
+  const verifyTimeoutMs = sessionRpcTimeoutMs(deps);
+  let claims: SessionClaims | null = null;
+  if (verifyTimeoutMs !== null) {
+    try {
+      claims = await boundedSession(
+        verifyJwt(
+          deps.jwtSecret as string,
+          match[1] as string,
+          deps.nowSeconds(),
+          "session",
+        ),
+        verifyTimeoutMs,
+      );
+    } catch { claims = null; }
+  }
   if (pausedResponse && (!claims || !pauseExemptTier(claims.tier))) {
     return pausedResponse;
   }
