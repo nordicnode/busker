@@ -21,14 +21,14 @@ import {
 } from "../src/routes.ts";
 
 const TODAY = "2026-12-23";
-const funded = {
+const funded = JSON.stringify({
   day: TODAY,
   daily_paid_pool_usd_micros: 500_000,
   yesterday_revenue_usd_micros: 500_000,
   credits_allotted_usd_micros: 0,
   fixed_infra_usd_micros: 0,
   providers: ["mock"],
-};
+});
 const envWith = (get: unknown) =>
   ({ CONFIG: { get } }) as never;
 

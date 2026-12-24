@@ -262,6 +262,21 @@ export function rolloverUsdMicros(
  * Anything missing, garbled, or for a different day than `today` fails
  * closed to a $0 pool: a stale record must never fund today's spend.
  */
+// PASS 355 selective hardening (nordicnode0012@gmail.com
+// Space59 vs main 23ef369, revenue-pool 5ab18039 body
+// bounded; repo-native, not verbatim): the pool KV record
+// was read as runtime-parsed JSON with no body bound, and
+// parseDailyPaidPool ignored extra fields however large, so
+// a poisoned multi-megabyte record was parsed whole on the
+// request path and still funded the pool. Now the record is
+// read as text under POOL_KV_MAX_BODY_BYTES (oversize reads
+// $0, never parsed), and the parsed body itself is bounded:
+// key count, string lengths, and array shapes are refused
+// whole past the caps, fields snapshotted once.
+export const POOL_KV_MAX_BODY_BYTES = 16_384;
+const POOL_RECORD_MAX_KEYS = 32;
+const POOL_RECORD_MAX_STRING = 1_024;
+
 const SANE_PROVIDER = /^[A-Za-z0-9][A-Za-z0-9._\-/:]*$/;
 function isSafeMicros(v: unknown, max: number): v is number {
   return Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= max;
@@ -275,7 +290,23 @@ export function parseDailyPaidPool(
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       return EMPTY_POOL;
     }
-    const raw = value as Record<string, unknown>;
+    const input = value as Record<string, unknown>;
+    const keys = Object.keys(input);
+    if (keys.length > POOL_RECORD_MAX_KEYS) return EMPTY_POOL;
+    // Single-read snapshot of the whole bounded body.
+    const raw: Record<string, unknown> = {};
+    for (const k of keys) {
+      if (k.length > 128) return EMPTY_POOL;
+      const v = input[k];
+      if (typeof v === "string" && v.length > POOL_RECORD_MAX_STRING) {
+        return EMPTY_POOL;
+      }
+      if (Array.isArray(v) && v.length > 64) return EMPTY_POOL;
+      if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+        return EMPTY_POOL;
+      }
+      raw[k] = v;
+    }
     const day = raw.day;
     const pool = raw.daily_paid_pool_usd_micros;
     const yesterday = raw.yesterday_revenue_usd_micros;
@@ -368,8 +399,8 @@ export async function loadDailyPaidPool(
     const get = config?.get;
     if (typeof get !== "function") return EMPTY_POOL;
     const read = Promise.resolve(
-      (get as (key: string, options: { type: "json"; cacheTtl: number }) => Promise<unknown>).call(config, DAILY_PAID_POOL_KV_KEY, {
-        type: "json",
+      (get as (key: string, options: { type: "text"; cacheTtl: number }) => Promise<unknown>).call(config, DAILY_PAID_POOL_KV_KEY, {
+        type: "text",
         cacheTtl: 30,
       }),
     );
@@ -389,7 +420,18 @@ export async function loadDailyPaidPool(
     if (timer !== undefined) clearTimeout(timer);
   }
   if (stored === null || stored === KV_READ_TIMED_OUT) return EMPTY_POOL;
-  return parseDailyPaidPool(stored, today);
+  // Body bound before parse: oversize/non-text reads $0 and
+  // is never JSON-parsed whole on the request path.
+  if (typeof stored !== "string") return EMPTY_POOL;
+  if (new TextEncoder().encode(stored).length >
+      POOL_KV_MAX_BODY_BYTES) return EMPTY_POOL;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stored);
+  } catch {
+    return EMPTY_POOL;
+  }
+  return parseDailyPaidPool(parsed, today);
 }
 
 /**

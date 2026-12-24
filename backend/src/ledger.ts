@@ -9,6 +9,17 @@
 // Zero-cost BYOK/promo excluded from Busker paid sums; untagged
 // counted paid. Idempotent, order-independent reconciliation.
 //
+// PASS 355 selective hardening (nordicnode0012@gmail.com Space59
+// vs main 23ef369, crosscheck ce1c55ce body bounded,
+// revenue-pool 5ab18039 body bounded; repo-native, not
+// verbatim): validateLedgerEvent previously JSON.stringify'd
+// the whole event body before any key/size check, so a poison
+// row with a multi-megabyte extra field was copied whole on
+// every reconciliation crosscheck. Now the key count/allowlist
+// is checked first, fields are snapshotted once by name, and
+// string lengths are refused before any regex/Date.parse work.
+// reconcileLedger also caps the event array it will walk.
+//
 // PASS 341 selective hardening (nordicnode0012@gmail.com Space59
 // delta 59 tar f195b0bc vs 3c04164, ledger 5553238e D1 bounded;
 // repo-native, not verbatim — Space has no read/download actions):
@@ -92,16 +103,25 @@ function isRealDay(day: string): boolean {
  * settle actual/ceiling above the $10 hard cap is refused;
  * zero-cost audit events are exempt from the bound. */
 export function validateLedgerEvent(input: unknown): LedgerEvent | null {
-  let snap: unknown;
+  let e: Record<string, unknown>;
   try {
-    snap = JSON.parse(JSON.stringify(input));
+    if (typeof input !== "object" || input === null ||
+        Array.isArray(input)) return null;
+    const raw = input as Record<string, unknown>;
+    const keys = Object.keys(raw);
+    // Body bound first: never copy/stringify an oversize or
+    // off-allowlist body to find out it is junk.
+    if (keys.length > KEYS.size) return null;
+    if (keys.some((k) => !KEYS.has(k))) return null;
+    // Single-read snapshot by name: flipping/throwing getters
+    // refuse or ship exactly as first read, never re-read.
+    e = {};
+    for (const k of keys) e[k] = raw[k];
   } catch {
     return null;
   }
-  if (typeof snap !== "object" || snap === null || Array.isArray(snap)) return null;
-  const e = snap as Record<string, unknown>;
-  if (Object.keys(e).some((k) => !KEYS.has(k))) return null;
-  const id = (v: unknown) => typeof v === "string" && ID.test(v);
+  const id = (v: unknown) =>
+    typeof v === "string" && v.length <= 128 && ID.test(v);
   if (!id(e.event_id) || !id(e.request_id)) return null;
   if (e.scope !== "user" && e.scope !== "global") return null;
   if (!["reserve", "settle", "release", "expire", "adjust"].includes(e.kind as string)) return null;
@@ -113,14 +133,17 @@ export function validateLedgerEvent(input: unknown): LedgerEvent | null {
   if (!Number.isInteger(amount) || !Number.isInteger(ceiling) ||
       (ceiling as number) < 0) return null;
   if (actual !== null && (!Number.isInteger(actual) || (actual as number) < 0)) return null;
-  if (typeof e.day !== "string" || !DAY.test(e.day) || !isRealDay(e.day)) return null;
-  if (typeof e.ts !== "string" || Number.isNaN(Date.parse(e.ts))) return null;
+  if (typeof e.day !== "string" || e.day.length !== 10 ||
+      !DAY.test(e.day) || !isRealDay(e.day)) return null;
+  if (typeof e.ts !== "string" || e.ts.length > 64 ||
+      Number.isNaN(Date.parse(e.ts))) return null;
   const providerRequestId = e.provider_request_id ?? null;
   if (providerRequestId !== null && !id(providerRequestId)) return null;
   const model = e.model ?? null;
   if (
     model !== null &&
-    (typeof model !== "string" || !MODEL.test(model) ||
+    (typeof model !== "string" || model.length > 256 ||
+      !MODEL.test(model) ||
       model.includes("//") || model.endsWith("/") || model.endsWith(":"))
   ) return null;
   const reason = e.reason ?? null;
@@ -367,8 +390,16 @@ export interface ReconcileResult {
  * duplicate provider_request_id on settles. Garbage input throws
  * rather than fabricating $0.
  */
+/** Hard bound on events one reconciliation will walk; callers
+ * LIMIT below this, a direct oversize body refuses whole. */
+export const RECONCILE_MAX_EVENTS = 100_000;
+
 export function reconcileLedger(events: unknown[], day: string): ReconcileResult {
-  if (!DAY.test(day) || !isRealDay(day)) throw new Error("invalid_day");
+  if (typeof day !== "string" || day.length !== 10 ||
+      !DAY.test(day) || !isRealDay(day)) throw new Error("invalid_day");
+  if (!Array.isArray(events) || events.length > RECONCILE_MAX_EVENTS) {
+    throw new Error("invalid_ledger_event");
+  }
   const seen = new Set<string>();
   const valid: LedgerEvent[] = [];
   for (const raw of events) {
