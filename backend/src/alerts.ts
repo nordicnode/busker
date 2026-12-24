@@ -320,12 +320,70 @@ export class AlertStore {
   list(): Alert[] {
     return [...this.active.values()];
   }
+
+  /** Additive one-shot raise (over-cap guard): inserts the alert if
+   * its key is not already active, never resolves anything else in
+   * its source. True only when newly raised (sink fires once). */
+  raise(alert: Alert): boolean {
+    const key = `${alert.source}:${alert.kind}:${alert.scope}`;
+    if (this.active.has(key)) return false;
+    this.active.set(key, alert);
+    this.sink?.(alert);
+    return true;
+  }
 }
 
-/** Port the completions route depends on (observe + critical gate). */
+/** Port the completions route depends on (observe + critical gate).
+ * `raise` is the additive, idempotent-per-key insert the over-cap
+ * guard uses (src/over-cap-guard.ts); a port without it cannot
+ * record an over-cap alert and the guard fails closed. */
 export interface AlertPort {
   observe(source: Alert["source"], alerts: Alert[] | null): Promise<void>;
   paidGateBlocked(): Promise<boolean>;
+  raise?(alert: Alert): Promise<boolean>;
+}
+
+/** Webhook delivery for alerts (ALERT_WEBHOOK_URL, CONTRIBUTING.md:
+ * a secret, unset by default). Only an https URL is accepted; any
+ * other value means no delivery (null). The body is the allowlisted
+ * alert only (kind/severity/source/scope/payload: money figures and
+ * ids, never user content). Delivery is best-effort: the durable
+ * record is the D1 alert row, so a failed POST throws to the caller
+ * and never un-pauses anything. */
+export function createWebhookAlertSink(
+  url: unknown,
+  fetchFn: typeof fetch = fetch,
+): ((alert: Alert) => Promise<void>) | null {
+  if (typeof url !== "string" || url.length === 0 || url.length > 2048) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+    return null;
+  }
+  const target = parsed.toString();
+  return async (alert: Alert) => {
+    const body = JSON.stringify({
+      service: "busker",
+      kind: alert.kind,
+      severity: alert.severity,
+      source: alert.source,
+      scope: alert.scope,
+      payload: alert.payload,
+    });
+    const res = await fetchFn(target, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error(`alert webhook ${res.status}`);
+  };
 }
 
 interface AlertDb {
@@ -349,6 +407,7 @@ export function createD1AlertStore(
   db: AlertDb,
   nowMs: () => number = () => Date.now(),
 ): AlertPort & {
+  raise(alert: Alert): Promise<boolean>;
   ack(key: string, by: string, reason: string): Promise<boolean>;
 } {
   return {
@@ -402,6 +461,34 @@ export function createD1AlertStore(
             .run();
         }
       }
+    },
+    async raise(alert) {
+      // Additive and idempotent per alert_key: an existing row (even
+      // resolved or acked) is left exactly as it is, so a replay of
+      // the same request never re-raises or clears an operator ack.
+      const key = `${alert.source}:${alert.kind}:${alert.scope}`;
+      const now = nowMs();
+      const row = await db
+        .prepare(
+          `INSERT INTO alert_state
+             (alert_key, source, kind, scope, severity, payload_json,
+              first_seen_ms, last_seen_ms, resolved_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+           ON CONFLICT(alert_key) DO NOTHING
+           RETURNING alert_key`,
+        )
+        .bind(
+          key,
+          alert.source,
+          alert.kind,
+          alert.scope,
+          alert.severity,
+          JSON.stringify(alert.payload),
+          now,
+          now,
+        )
+        .first<{ alert_key: string }>();
+      return row !== null && row !== undefined;
     },
     async paidGateBlocked() {
       const row = await db

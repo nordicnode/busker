@@ -64,7 +64,7 @@ cd backend && npx wrangler d1 migrations apply busker --local
 | `DEVICE_HMAC_SECRET` | HMAC key for install/machine IDs | not set |
 | `DEEPSEEK_API_KEY` | Model provider | not set |
 | `FIREWORKS_API_KEY` | Model provider | not set |
-| `ALERT_WEBHOOK_URL` | Kill-switch alerts (50/80/100%) | not set |
+| `ALERT_WEBHOOK_URL` | Alert webhook (https only): kill-switch alerts (50/80/100%) and the provider over-cap critical (ADR-0009 amendment) | not set |
 
 Binding IDs in `backend/wrangler.toml` are `REPLACE_ME_*` placeholders until
 the Cloudflare resources are created.

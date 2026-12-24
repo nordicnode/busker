@@ -6,7 +6,17 @@
 // of user data, handles, paths, or free text. Suppression inputs
 // (distinctAccounts, largestPartyShareBps) never publish.
 
-export const OPEN_BOOKS_SCHEMA_VERSION = 1;
+// Schema v2 (2026-12-23, ADR-0009 follow-up): paid inference is
+// split into provider-reported and estimated (worst-case settles:
+// reserved_unknown + provider_over_cap) lines. The totals
+// (paid_inference_cash_micros + paid_inference_credit_micros) are
+// unchanged and still include the estimates. v1 records stay
+// readable (validateDailyRecord); any other version is rejected.
+export const OPEN_BOOKS_SCHEMA_VERSION = 2;
+export const OPEN_BOOKS_LEGACY_SCHEMA_VERSIONS: readonly number[] = [1];
+export const OPEN_BOOKS_READABLE_SCHEMA_VERSIONS: readonly number[] = [
+  ...OPEN_BOOKS_LEGACY_SCHEMA_VERSIONS, OPEN_BOOKS_SCHEMA_VERSION,
+];
 export const METHODOLOGY_VERSION = 1;
 export const SMALL_CELL_K = 25;
 export const DOMINANCE_BPS = 5_000;
@@ -24,6 +34,10 @@ export interface DailyInput {
   received: { adCashMicros: number; sponsorCashMicros: number; creditsReceivedMicros: number };
   obligations: {
     paidInferenceCashMicros: number; paidInferenceCreditMicros: number;
+    /** Part of cash + credit paid inference settled as a worst case
+     * (cost_source reserved_unknown / provider_over_cap): ledger
+     * reconcileLedger().paidEstimatedMicros. <= cash + credit. */
+    paidInferenceEstimatedMicros: number;
     infraAccruedMicros: number; clawbackReserveMicros: number;
     refundsChargebacksMicros: number; feesTaxesReserveMicros: number;
   };
@@ -80,7 +94,11 @@ export function buildDailyRecord(i: DailyInput): Record<string, unknown> | null 
       || i.largestPartyShareBps > 10_000 || typeof i.poolFrozen !== "boolean") return null;
     const money = [...Object.values(i.received ?? {}),
       ...Object.values(i.obligations ?? {}), ...Object.values(i.pool ?? {})];
-    if (money.length !== 13 || !money.every(isInt)) return null;
+    if (money.length !== 14 || !money.every(isInt)) return null;
+    const paidInferenceTotal = i.obligations.paidInferenceCashMicros
+      + i.obligations.paidInferenceCreditMicros;
+    if (!Number.isSafeInteger(paidInferenceTotal)
+      || i.obligations.paidInferenceEstimatedMicros > paidInferenceTotal) return null;
     if (i.pool.dailyPaidPoolMicros > HARD_CAP_MONTH_MICROS) return null;
     if (i.pool.monthlySpentMicros > HARD_CAP_MONTH_MICROS) return null;
     const v = i.volume;
@@ -134,6 +152,10 @@ export function buildDailyRecord(i: DailyInput): Record<string, unknown> | null 
       obligations: {
         paid_inference_cash_micros: i.obligations.paidInferenceCashMicros,
         paid_inference_credit_micros: i.obligations.paidInferenceCreditMicros,
+        // v2: the same total, split by how the cost is known.
+        paid_inference_reported_micros:
+          paidInferenceTotal - i.obligations.paidInferenceEstimatedMicros,
+        paid_inference_estimated_micros: i.obligations.paidInferenceEstimatedMicros,
         infra_accrued_micros: i.obligations.infraAccruedMicros,
         clawback_reserve_micros: i.obligations.clawbackReserveMicros,
         refunds_chargebacks_micros: i.obligations.refundsChargebacksMicros,
@@ -172,7 +194,82 @@ export function buildDailyRecord(i: DailyInput): Record<string, unknown> | null 
   }
 }
 
-/** Lint a publishable record: closed top-level shape, no suppression inputs. */
+const OBLIGATION_KEYS_V1 = [
+  "paid_inference_cash_micros", "paid_inference_credit_micros",
+  "infra_accrued_micros", "clawback_reserve_micros",
+  "refunds_chargebacks_micros", "fees_taxes_reserve_micros",
+] as const;
+const OBLIGATION_KEYS_V2 = [
+  ...OBLIGATION_KEYS_V1,
+  "paid_inference_reported_micros", "paid_inference_estimated_micros",
+] as const;
+
+/** Obligations block for a record version: exact keys, integer
+ * micros, and (v2) reported + estimated == cash + credit. */
+function validObligations(value: unknown, version: number): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const o = value as Record<string, unknown>;
+  const keys: readonly string[] = version === 1 ? OBLIGATION_KEYS_V1 : OBLIGATION_KEYS_V2;
+  const own = Object.keys(o);
+  if (own.length !== keys.length || !keys.every((k) => own.includes(k))) return false;
+  if (!keys.every((k) => isInt(o[k]))) return false;
+  if (version === 1) return true;
+  const total = (o.paid_inference_cash_micros as number)
+    + (o.paid_inference_credit_micros as number);
+  return (o.paid_inference_reported_micros as number)
+    + (o.paid_inference_estimated_micros as number) === total;
+}
+
+/** Paid inference lines of a readable record (v1 or v2). A v1 record
+ * predates the split: its estimate is unknown (null), never 0. */
+export function paidInferenceLines(record: Record<string, unknown>): {
+  schemaVersion: number;
+  totalMicros: number;
+  reportedMicros: number | null;
+  estimatedMicros: number | null;
+} | null {
+  if (!validateDailyRecord(record) || record.suppressed_small_day === true) return null;
+  const o = record.obligations as Record<string, number>;
+  const total = o.paid_inference_cash_micros! + o.paid_inference_credit_micros!;
+  if (record.schema_version === 1) {
+    return { schemaVersion: 1, totalMicros: total, reportedMicros: null, estimatedMicros: null };
+  }
+  return {
+    schemaVersion: record.schema_version as number,
+    totalMicros: total,
+    reportedMicros: o.paid_inference_reported_micros!,
+    estimatedMicros: o.paid_inference_estimated_micros!,
+  };
+}
+
+/** Ledger reconciliation (src/ledger.ts reconcileLedger): a v2 day's
+ * paid inference total must equal the ledger's settled paid spend
+ * and its estimated line the ledger's worst-case settles. Returns
+ * discrepancy codes ([] = reconciled). A v1 record can only be
+ * checked on the total; the split is reported as unknown. */
+export function reconcileDailyRecordWithLedger(
+  record: Record<string, unknown>,
+  ledger: { paidSettledMicros: number; paidEstimatedMicros: number },
+): string[] {
+  const lines = paidInferenceLines(record);
+  if (!lines) return ["record_unreadable_or_suppressed"];
+  if (!isInt(ledger?.paidSettledMicros) || !isInt(ledger?.paidEstimatedMicros)
+    || ledger.paidEstimatedMicros > ledger.paidSettledMicros) {
+    return ["ledger_invalid"];
+  }
+  const out: string[] = [];
+  if (lines.totalMicros !== ledger.paidSettledMicros) out.push("paid_inference_total_mismatch");
+  if (lines.estimatedMicros === null) {
+    out.push("estimated_split_unknown_v1");
+  } else if (lines.estimatedMicros !== ledger.paidEstimatedMicros) {
+    out.push("paid_inference_estimated_mismatch");
+  }
+  return out;
+}
+
+/** Lint a publishable record: closed top-level shape, no suppression
+ * inputs. Reads the current schema and the legacy v1 schema; any
+ * other version is rejected. */
 export function validateDailyRecord(record: Record<string, unknown>): boolean {
   if (!record || typeof record !== "object" || Array.isArray(record)) return false;
   const allowed = new Set([
@@ -183,11 +280,16 @@ export function validateDailyRecord(record: Record<string, unknown>): boolean {
     "funding_mix", "caps_state",
   ]);
   for (const key of Object.keys(record)) if (!allowed.has(key)) return false;
-  if (record.schema_version !== OPEN_BOOKS_SCHEMA_VERSION) return false;
+  const version = record.schema_version;
+  if (typeof version !== "number"
+    || !OPEN_BOOKS_READABLE_SCHEMA_VERSIONS.includes(version)) return false;
   if (!isValidUtcDay(record.day_utc)) return false;
   if (typeof record.suppressed_small_day !== "boolean") return false;
   if (record.suppressed_small_day
     && (record.volume !== null || record.funding_mix !== null)) return false;
+  if (record.suppressed_small_day && "obligations" in record) return false;
+  if (!record.suppressed_small_day
+    && !validObligations(record.obligations, version)) return false;
   const text = canonicalJson(record);
   return !text.includes("distinctAccounts") && !text.includes("largestPartyShareBps");
 }

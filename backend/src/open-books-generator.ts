@@ -14,11 +14,15 @@ import {
   type DailyInput,
 } from "./open-books.ts";
 
-export const GENERATOR_VERSION = 1;
+// v2: emits Open Books schema v2 (estimated paid inference line).
+export const GENERATOR_VERSION = 2;
 export interface PlannedFile { path: string; contents: string }
 export type GenerateFailure =
   | "empty_input" | "invalid_input" | "duplicate_day"
-  | "day_not_closed" | "record_null" | "lint_failed";
+  | "day_not_closed" | "record_null" | "lint_failed"
+  /** v1-shaped input (no paidInferenceEstimatedMicros): the v2
+   * format cannot be produced honestly without the split. */
+  | "legacy_input_missing_estimated";
 export type GenerateResult =
   | { ok: true; files: PlannedFile[]; days: string[] }
   | { ok: false; reasonCode: GenerateFailure; dayUtc: string | null };
@@ -31,7 +35,7 @@ const INPUT_KEYS = [
 const NESTED_INPUT_KEYS: Record<string, readonly string[]> = {
   received: ["adCashMicros", "sponsorCashMicros", "creditsReceivedMicros"],
   obligations: ["paidInferenceCashMicros", "paidInferenceCreditMicros",
-    "infraAccruedMicros", "clawbackReserveMicros", "refundsChargebacksMicros",
+    "paidInferenceEstimatedMicros", "infraAccruedMicros", "clawbackReserveMicros", "refundsChargebacksMicros",
     "feesTaxesReserveMicros"],
   pool: ["spendableStartMicros", "dailyPaidPoolMicros", "spendableEndMicros", "monthlySpentMicros"],
   volume: ["paidCallsDispatched", "byokCallsAttestedBand", "promoZeroCallsDispatched",
@@ -124,6 +128,14 @@ function renderDay(record: Rec): string {
     rows.push(`<tr><th>Sponsor cash received</th><td>${formatMicros(received.sponsor_cash_micros as number)}</td></tr>`);
     rows.push(`<tr><th>Credits received</th><td>${formatMicros(received.credits_received_micros as number)}</td></tr>`);
     rows.push(`<tr><th>Daily paid pool</th><td>${formatMicros(pool.daily_paid_pool_micros as number)}</td></tr>`);
+    const ob = record.obligations as Rec;
+    const paidTotal = (ob.paid_inference_cash_micros as number)
+      + (ob.paid_inference_credit_micros as number);
+    rows.push(`<tr><th>Paid inference (total)</th><td>${formatMicros(paidTotal)}</td></tr>`);
+    if (ob.paid_inference_estimated_micros !== undefined) {
+      rows.push(`<tr><th>of which provider-reported</th><td>${formatMicros(ob.paid_inference_reported_micros as number)}</td></tr>`);
+      rows.push(`<tr><th>of which estimated (worst case, cost unknown or over cap)</th><td>${formatMicros(ob.paid_inference_estimated_micros as number)}</td></tr>`);
+    }
     rows.push(`<tr><th>Monthly spent / cap</th><td>${formatMicros(pool.monthly_spent_micros as number)} / ${formatMicros(pool.monthly_cap_micros as number)}</td></tr>`);
     const mix = record.funding_mix as Rec | null;
     if (mix) {
@@ -156,7 +168,13 @@ export function planStaticSite(inputs: unknown): GenerateResult {
       if (publishedDay <= input.dayUtc && !input.publishedAt.startsWith("+")) {
         return fail("day_not_closed", input.dayUtc);
       }
-      if (!nestedExact) return fail("record_null", input.dayUtc);
+      if (!nestedExact) {
+        const ob = (raw as Rec).obligations;
+        if (isObject(ob) && !("paidInferenceEstimatedMicros" in ob)) {
+          return fail("legacy_input_missing_estimated", input.dayUtc);
+        }
+        return fail("record_null", input.dayUtc);
+      }
       const record = buildDailyRecord(input);
       if (!record) return fail("record_null", input.dayUtc);
       if (!validateDailyRecord(record)) return fail("lint_failed", input.dayUtc);

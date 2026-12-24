@@ -18,6 +18,7 @@ import {
   type AlertPort,
 } from "./alerts.ts";
 import type { SessionTracker } from "./session.ts";
+import type { OverCapGuardPort } from "./over-cap-guard.ts";
 import {
   hasUnsafeControls,
   isPromoModel,
@@ -188,6 +189,15 @@ export interface RouteDeps {
    */
   poolEnabled?: boolean;
   /**
+   * Runtime paid flag (src/runtime-config.ts paidEnabled, KV
+   * paid_enabled; ADR-0009 amendment). Index always sets it from KV
+   * (garbled = false, fail closed); omitted only in unit tests.
+   * False stops EVERY paid provider route regardless of tier (Free,
+   * Guest and Plus) with 503 paid_paused; BYOK and promo are handled
+   * before this gate and never see it. Any non-boolean fails closed.
+   */
+  paidEnabled?: boolean;
+  /**
    * Guest quota (src/guest-quota.ts). Index always sets it (absent
    * DO/secret fails closed inside the port); omitted only in unit
    * tests of the pool logic, where paid guest then fails closed.
@@ -205,6 +215,13 @@ export interface RouteDeps {
    * it; recordTurn stats feed observeCacheAlerts per-session
    * (never aggregate, verdict never changes admission/settle). */
   sessionTracker?: SessionTracker;
+  /**
+   * Over-cap guard (src/over-cap-guard.ts, ADR-0009 amendment).
+   * Index always sets it; omitted only in unit tests. A
+   * provider_over_cap settle raises a critical alert and pauses
+   * paid; a failed write latches paid closed in this isolate.
+   */
+  overCapGuard?: OverCapGuardPort;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -391,6 +408,29 @@ async function observePoolAlerts(
   }
 }
 
+
+/** Run the over-cap guard; never throws. No guard wired (unit tests
+ * of the pool logic only) does nothing; a throwing or junk guard is
+ * contained here and latches nothing it cannot reach. */
+async function guardOverCap(
+  deps: RouteDeps,
+  event: {
+    requestId: string;
+    reservedUsdMicros: number;
+    providerReportedUsdMicros: number;
+  },
+): Promise<void> {
+  try {
+    const guard = deps.overCapGuard;
+    if (!guard) return;
+    const handle = guard.onProviderOverCap;
+    if (typeof handle !== "function") return;
+    await handle.call(guard, event);
+  } catch {
+    // The guard latches itself on its own failures; a guard that
+    // throws past that is a bug and must not turn into a 500 here.
+  }
+}
 
 /** Claims from the auth dep are re-validated before they can admit
  * spend: unknown/banned tiers and refresh tokens fail closed, never
@@ -1087,6 +1127,49 @@ export async function handleCompletions(
     });
   }
 
+  // Paid pause (ADR-0009 amendment, over-cap): every paid provider
+  // route, any tier, Plus included. BYOK and promo returned above,
+  // so they never reach this. Two sources, either one closes paid:
+  // the KV paid_enabled flag (durable, all isolates) and the
+  // over-cap guard's in-isolate latch (a pause/alert write failed).
+  let paidFlag: unknown;
+  try {
+    paidFlag = deps.paidEnabled;
+  } catch {
+    paidFlag = false;
+  }
+  if (paidFlag !== undefined && paidFlag !== true) {
+    return json(
+      {
+        error: "paid_paused",
+        message: "Paid models are paused by the operator; promo and BYOK still work.",
+        fallback: ["promo", "byok"],
+      },
+      503,
+    );
+  }
+  let overCapLatched = false;
+  try {
+    const guard = deps.overCapGuard;
+    if (guard) {
+      const blocked = guard.paidBlocked;
+      if (typeof blocked !== "function") throw new Error("junk guard");
+      overCapLatched = blocked.call(guard) !== false;
+    }
+  } catch {
+    overCapLatched = true;
+  }
+  if (overCapLatched) {
+    return json(
+      {
+        error: "paid_paused_over_cap",
+        message: "Paid models are paused after a provider overspend; promo and BYOK still work.",
+        fallback: ["promo", "byok"],
+      },
+      503,
+    );
+  }
+
   if (claims?.tier === "plus") {
     // Plus pays its own way and never draws the sponsor pool.
     let plusProvider: ProviderPort | null = null;
@@ -1580,9 +1663,15 @@ export async function handleCompletions(
     // whole reservation (zero overshoot, ADR-0008) — at least that
     // much was spent. The excess is outside the pool's control and
     // must be capped by the provider's prepaid limit.
-    if (!(await settleOnce(reserved, "provider_over_cap"))) {
-      return settleFailed();
-    }
+    const settled = await settleOnce(reserved, "provider_over_cap");
+    // Money incident (ADR-0009 amendment): critical alert + paid
+    // pause, whether or not the settle landed. Ids/figures only.
+    await guardOverCap(deps, {
+      requestId: reservationId,
+      reservedUsdMicros: reserved,
+      providerReportedUsdMicros: result.costUsdMicros,
+    });
+    if (!settled) return settleFailed();
     await observePoolAlerts(deps, pool, day);
     return json(
       {
