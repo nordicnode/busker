@@ -49,12 +49,16 @@ test("config: unknown keys / junk routes / getters fail closed in both parsers",
 });
 
 test("provider: promo ids, pins, mock, env junk-safe", async () => {
+  // Fail-closed tightening (promo allowlist wiring e2e): junk/
+  // paid entries garble the WHOLE allowlist off, never dropped.
   const c = parsePromoConfig(
     "a/b:free, a/b:free, https://x/y:free, :free, /promo, x/promo-y, paid/model, a b/c:free",
   );
-  assert.deepEqual(c.models, ["a/b:free", "x/promo-y"]);
+  assert.deepEqual(c.models, []);
   assert.equal(parsePromoConfig(42 as never).models.length, 0);
-  assert.equal(isPromoModel(c, "a/b:free"), true);
+  assert.equal(isPromoModel(c, "a/b:free"), false);
+  assert.equal(isPromoModel(
+    parsePromoConfig("a/b:free, x/promo-y"), "a/b:free"), true);
   assert.equal(isPromoModel(null as never, "a/b:free"), false);
   const pins = new SessionRoutePins(Number.NaN);
   assert.equal(pins.pin("s1", "r1"), "r1");

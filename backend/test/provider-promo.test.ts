@@ -41,10 +41,16 @@ const base = {
   messages: [{ role: "user", content: "hi" }],
 };
 
-test("promo config drops paid models, keeps :free/promo only", () => {
+test("promo config: paid/junk entry garbles whole allowlist off", () => {
+  // Fail-closed tightening: entries were silently dropped, so
+  // operator intent and the live allowlist could disagree.
   const c = parsePromoConfig("a/b:free, paid/model, x/promo-y, ");
-  assert.deepEqual(c.models, ["a/b:free", "x/promo-y"]);
+  assert.deepEqual(c.models, []);
   assert.match(c.badge, /opt-in/i);
+  assert.deepEqual(
+    parsePromoConfig("a/b:free, x/promo-y").models,
+    ["a/b:free", "x/promo-y"],
+  );
   assert.equal(providerFromEnv({}), null);
   assert.ok(providerFromEnv({ BUSKER_MOCK_PROVIDER: "1" }));
 });

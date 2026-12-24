@@ -27,10 +27,11 @@ import {
   godotReadiness,
 } from "./biz-byok-godot-promo.ts";
 import {
-  hasUnsafeControls,
   isPromoModel,
   isPromoShapedModel,
   PROMO_BADGE,
+  PROMO_KILL_SURFACE,
+  validPromoAllowlist,
   type PromoConfig,
 } from "./provider.ts";
 
@@ -122,29 +123,24 @@ export interface PromoWiring {
 
 /** Wiring decision for one promo request against the live
  * config snapshot. `configured` mirrors the route's 501
- * branch (allowlist + badge shape); `offerable` additionally
- * needs the named model allowlisted and opt-in given. The
- * badge must carry the log/train + opt-in warning; the
- * canonical PROMO_BADGE is what parsePromoConfig issues. */
+ * branch: the allowlist snapshot must validate whole (every
+ * entry a $0 promo id, badge carrying the log/train + opt-in
+ * warning) — a hand-built config listing a paid model is not
+ * configured, however good its badge. `offerable` additionally
+ * needs the named model allowlisted and opt-in given. A junk
+ * badge is never echoed; the canonical badge stands in. */
 export function promoWiring(
   config: PromoConfig,
   model: string | null,
   optIn: boolean,
 ): PromoWiring {
-  const badge = typeof config?.badge === "string" ? config.badge : "";
-  const models = Array.isArray(config?.models) ? config.models : [];
-  const badgeOk =
-    badge.length > 0 &&
-    badge.length <= 512 &&
-    !hasUnsafeControls(badge) &&
-    /log\/train/i.test(badge) &&
-    /opt-in/i.test(badge);
-  const configured = models.length > 0 && models.length <= 64 && badgeOk;
+  const valid = validPromoAllowlist(config);
+  const configured = valid !== null;
   const violations: string[] = [];
   if (!configured) violations.push("promo_not_configured");
   if (model !== null && !isPromoShapedModel(model))
     violations.push("model_not_promo_shaped");
-  if (configured && model !== null && !isPromoModel(config, model))
+  if (configured && model !== null && !isPromoModel(valid, model))
     violations.push("model_not_allowlisted");
   if (!optIn) violations.push("opt_in_missing");
   return {
@@ -152,22 +148,81 @@ export function promoWiring(
     offerable: configured && violations.length === 0,
     violations: violations.sort(),
     model,
-    badge,
+    badge: valid?.badge ?? PROMO_BADGE,
     cost_usd_micros: 0,
     opt_in_required: true,
     pool_funded: false,
   };
 }
 
-/** Public promo terms for /v1/config. Empty allowlist = off;
- * models are only listed when the badge carries the warning,
- * so the CLI never offers a promo it cannot badge. */
-export function promoConfigView(config: PromoConfig) {
-  const wiring = promoWiring(config, null, true);
+export interface PromoConfigGate {
+  /** A provider port is actually wired (mock XOR real). */
+  providerConfigured?: unknown;
+  /** Live kill-switch pause state. */
+  paused?: unknown;
+  /** Live disabled routes (array or Set of route names). */
+  disabledRoutes?: unknown;
+}
+
+/** Disabled-route snapshot: null = junk/unreadable (fail
+ * closed), otherwise the route-name set. Absent = none. */
+function disabledRouteSet(value: unknown): Set<string> | null {
+  if (value === undefined) return new Set();
+  try {
+    const entries: unknown[] = Array.isArray(value)
+      ? [...value]
+      : value instanceof Set
+        ? [...value]
+        : (() => { throw new Error("junk"); })();
+    if (entries.length > 128) return null;
+    if (!entries.every((r) => typeof r === "string")) return null;
+    return new Set(entries as string[]);
+  } catch {
+    return null;
+  }
+}
+
+/** Public promo terms for /v1/config. Empty/junk allowlist =
+ * off; models are only listed when promo can actually run —
+ * valid allowlist AND (when the live gate is supplied) a
+ * wired provider, not paused, and the promo_models kill
+ * surface not disabled — so the CLI never offers a promo the
+ * completions route would refuse. Junk gate values fail
+ * closed. Without a gate this is the pure allowlist view. */
+export function promoConfigView(
+  config: PromoConfig,
+  gate?: PromoConfigGate,
+) {
+  const valid = validPromoAllowlist(config);
+  let reason: string | null = valid === null
+    ? "promo_not_configured" : null;
+  if (reason === null && gate !== undefined) {
+    let providerConfigured: unknown;
+    let paused: unknown;
+    let disabledRaw: unknown;
+    try {
+      providerConfigured = gate?.providerConfigured;
+      paused = gate?.paused;
+      disabledRaw = gate?.disabledRoutes;
+    } catch {
+      providerConfigured = undefined;
+      paused = undefined;
+      disabledRaw = null;
+    }
+    const disabled = disabledRouteSet(disabledRaw);
+    if (providerConfigured !== true) reason = "provider_not_configured";
+    else if (paused !== false) reason = "paused";
+    else if (disabled === null || disabled.has(PROMO_KILL_SURFACE)) {
+      reason = "promo_models_disabled";
+    }
+  }
+  const enabled = reason === null;
   return {
-    enabled: wiring.configured,
-    models: wiring.configured ? [...config.models] : [],
-    badge: wiring.configured ? config.badge : PROMO_BADGE,
+    enabled,
+    offerable: enabled,
+    disabled_reason: reason,
+    models: enabled && valid !== null ? [...valid.models] : [],
+    badge: valid?.badge ?? PROMO_BADGE,
     cost_usd_micros: 0 as const,
     opt_in_required: true as const,
     pool_funded: false as const,
@@ -229,22 +284,27 @@ export interface RouterWiringInput {
 
 /** Which completion modes the CLI may offer right now. BYOK is
  * always direct ($0 to Busker, pause-exempt for BYOK tier);
- * promo needs not-paused + configured allowlist; paid needs
+ * promo needs not-paused + configured allowlist + the
+ * promo_models kill surface not disabled; paid needs
  * not-paused + pool flag + paid flag + a positive capped pool
- * (revenue already received — junk/missing money is $0). */
+ * (revenue already received — junk/missing money is $0). A
+ * junk disabled-route list is an unreadable operator disable:
+ * neither promo nor paid is offered. */
 export function routerWiring(input: RouterWiringInput) {
   const paused = input?.paused !== false; // junk pause = paused
   const pool = Math.min(
     safeMicros(input?.poolUsdMicros),
     safeMicros(input?.dailyCapUsdMicros),
   );
-  const paidOfferable = !paused && strictBool(input?.poolEnabled)
+  const disabledSet = disabledRouteSet(input?.disabledRoutes);
+  const paidOfferable = !paused && disabledSet !== null
+    && strictBool(input?.poolEnabled)
     && strictBool(input?.paidEnabled) && pool > 0;
-  const promoOfferable = !paused && strictBool(input?.promoConfigured);
-  const disabled = Array.isArray(input?.disabledRoutes)
-    ? [...new Set(input.disabledRoutes.filter(
-        (r): r is string => typeof r === "string"))].sort()
-    : [];
+  const promoOfferable = !paused && disabledSet !== null
+    && !disabledSet.has(PROMO_KILL_SURFACE)
+    && strictBool(input?.promoConfigured);
+  const disabled = disabledSet === null
+    ? [] : [...disabledSet].sort();
   return {
     modes: {
       byok: { offerable: true, route: "direct_cli_to_provider" as const,
@@ -301,19 +361,25 @@ export function houseWiring(input: HouseWiringInput) {
 export interface KillWiringInput {
   valid: unknown; paused: unknown; signupsEnabled: unknown;
   poolEnabled: unknown; paidEnabled: unknown; adsEnabled: unknown;
+  disabledRoutes?: unknown;
 }
 
 /** Kill-surface view derived from the ONE live KV switch.
  * Junk/invalid config kills every surface; lab_data stays
- * killed (not launched); byok_direct is the only exemption. */
+ * killed (not launched); byok_direct is the only exemption.
+ * The promo_models surface is also killed when the operator
+ * disabled that route name — the same name completions
+ * enforce server-side. */
 export function killWiring(input: KillWiringInput) {
   const valid = strictBool(input?.valid);
   const paused = !valid || input?.paused !== false;
+  const disabledSet = disabledRouteSet(input?.disabledRoutes);
   const killed: Record<(typeof KILL_SURFACES)[number], boolean> = {
     sponsor_line: paused || !strictBool(input?.adsEnabled),
     pool_inference: paused || !strictBool(input?.poolEnabled)
       || !strictBool(input?.paidEnabled),
-    promo_models: paused,
+    promo_models: paused || disabledSet === null
+      || disabledSet.has(PROMO_KILL_SURFACE),
     lab_data: true,
     waitlist_join: paused || !strictBool(input?.signupsEnabled),
   };

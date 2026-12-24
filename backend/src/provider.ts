@@ -101,6 +101,13 @@
 // route (pool spend, no badge/opt-in) while the lowercase
 // spellings were refused; segment boundaries still keep
 // "vendor/promotional-1" an ordinary paid model.
+// Promo allowlist wiring e2e (vs main 3c04164): a junk/paid/
+// empty entry in PROMO_MODELS garbles the WHOLE allowlist off
+// (it was silently dropped, so config and operator intent
+// disagreed), and validPromoAllowlist is the one snapshot
+// every surface (config view, router, kill surface,
+// completions) validates against, so no surface can advertise
+// or run a promo another surface would refuse.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -428,43 +435,66 @@ export interface PromoConfig {
 export const PROMO_BADGE =
   "Promo model: $0, provider may log/train on prompts. Opt-in only.";
 
+/** Kill-switch surface / disabled-route name for the promo
+ * route. An operator disabling "promo_models" in the live KV
+ * switch stops promo completions and config advertising;
+ * completions enforce it server-side, never trusting the
+ * client-supplied route name to name the surface. */
+export const PROMO_KILL_SURFACE = "promo_models" as const;
+
+function isPromoAllowlistEntry(entry: unknown): entry is string {
+  return (
+    typeof entry === "string" &&
+    entry.length >= 3 &&
+    entry.includes("/") &&
+    isSaneProviderId(entry) &&
+    isPromoShapedModel(entry)
+  );
+}
+
 /**
- * Parse PROMO_MODELS (comma-separated). Only ids ending :free or
- * containing /promo are accepted; anything else is dropped so a
- * paid model can never slip into the $0 route by config typo.
+ * Parse PROMO_MODELS (comma-separated). Empty = promo off.
+ * Every entry must be a $0 promo id (:free or /promo segment):
+ * a paid/junk/empty entry garbles the WHOLE allowlist off,
+ * never silently dropped — a config typo must not leave the
+ * operator believing one allowlist is live while another is,
+ * and a paid model must never slip into the $0 route.
  */
 export function parsePromoConfig(raw: string | undefined): PromoConfig {
   if (typeof raw !== "string" || raw.length > 16_384) {
     return { models: [], badge: PROMO_BADGE };
   }
+  if (raw.trim() === "") return { models: [], badge: PROMO_BADGE };
   const parts = raw.split(",");
   // Over-bound config is garbled, not truncated into validity.
   if (parts.length > 64) return { models: [], badge: PROMO_BADGE };
-  const models = [
-    ...new Set(
-      parts
-        .map((s) => s.trim())
-        .filter(
-          (s) =>
-            s.length >= 3 &&
-            s.includes("/") &&
-            isSaneProviderId(s) &&
-            isPromoShapedModel(s),
-        ),
-    ),
-  ];
-  return { models, badge: PROMO_BADGE };
+  const entries = parts.map((s) => s.trim());
+  if (!entries.every(isPromoAllowlistEntry)) {
+    return { models: [], badge: PROMO_BADGE };
+  }
+  return { models: [...new Set(entries)], badge: PROMO_BADGE };
 }
 
-export function isPromoModel(config: PromoConfig, model: string): boolean {
+/**
+ * The one allowlist snapshot every promo surface validates
+ * against: 1..64 entries, every entry re-validated at use (a
+ * hand-built config with a paid/junk entry is not a $0
+ * allowlist at all), and the badge carrying the log/train +
+ * opt-in warning (a hidden/junk badge is off, never echoed).
+ * Fields are read once; anything junk/throwing is null.
+ */
+export function validPromoAllowlist(
+  config: PromoConfig | null | undefined,
+): PromoConfig | null {
   try {
-    if (!config || !Array.isArray(config.models)) return false;
-    if (config.models.length > 64) return false;
-    const models = [...config.models];
-    // The badge is part of the $0 bargain, never hidden: a
-    // config whose badge does not carry the log/train + opt-in
-    // warning (or is junk/oversized/control-bearing) is off.
+    if (!config || typeof config !== "object") return null;
+    const modelsRaw: unknown = config.models;
     const badge: unknown = config.badge;
+    if (!Array.isArray(modelsRaw) || modelsRaw.length > 64) return null;
+    const models: unknown[] = [...modelsRaw];
+    if (models.length < 1 || !models.every(isPromoAllowlistEntry)) {
+      return null;
+    }
     if (
       typeof badge !== "string" ||
       badge.length === 0 ||
@@ -473,27 +503,21 @@ export function isPromoModel(config: PromoConfig, model: string): boolean {
       !/log\/train/i.test(badge) ||
       !/opt-in/i.test(badge)
     ) {
-      return false;
+      return null;
     }
-    return (
-      models.length >= 1 &&
-      models.length <= 64 &&
-      // Every entry re-validated at use: a hand-built config with
-      // a paid/junk entry is not a $0 allowlist at all.
-      models.every(
-        (m) =>
-          typeof m === "string" &&
-          m.length >= 3 &&
-          m.includes("/") &&
-          isSaneProviderId(m) &&
-          isPromoShapedModel(m),
-      ) &&
-      isSaneProviderId(model) &&
-      models.includes(model)
-    );
+    return { models: models as string[], badge };
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function isPromoModel(config: PromoConfig, model: string): boolean {
+  const valid = validPromoAllowlist(config);
+  return (
+    valid !== null &&
+    isSaneProviderId(model) &&
+    valid.models.includes(model)
+  );
 }
 
 /**
