@@ -35,6 +35,7 @@ import {
 } from "./provider.ts";
 import { byokWiring, promoWiring } from "./biz-wiring.ts";
 import type { UsageLedgerPort } from "./usage-ledger.ts";
+import type { ProviderCapPort } from "./provider-cap-source.ts";
 import type { AbuseLimiterPort } from "./abuse-limiter.ts";
 import {
   buildReserveEvent,
@@ -557,6 +558,18 @@ export interface RouteDeps {
    */
   prepaid?: PrepaidAdmissionPort | null;
   /**
+   * Provider-cap alert caller/source (src/provider-cap-source.ts).
+   * Index wires it only with a configured real provider whose id
+   * has an alert source (deepseek/fireworks); omitted in unit
+   * tests and whenever no real provider is configured, in which
+   * case nothing is observed and standing alerts stay untouched.
+   * Observed alongside pool alerts with today's live holds as
+   * reserved; failure is contained like pool alerts and never
+   * changes admission/settle/response — the unacked-critical
+   * gate is the fail-closed path.
+   */
+  providerCap?: ProviderCapPort | null;
+  /**
    * Transcript HMAC for the server-owned agent envelope
    * (src/agent/envelope.ts). Index sets it from SESSION_JWT_SECRET
    * (domain-separated); absent = a per-isolate random key, which can
@@ -806,6 +819,28 @@ async function observePoolAlerts(
         postAdmissionRpcTimeoutMs(deps),
       ),
     );
+    // Provider-cap caller: same cadence and bound as pool
+    // alerts, reserved = today's live holds from the status
+    // just read (unknown status = 0 reserved, spent still
+    // observed). Absent port (no real provider configured)
+    // observes nothing.
+    let providerCap: RouteDeps["providerCap"];
+    try { providerCap = deps.providerCap; } catch { providerCap = null; }
+    if (providerCap && typeof providerCap.observe === "function") {
+      const reserved = status && status.day === day
+        ? Object.values(status.reservations).reduce((a, b) => a + b, 0)
+        : 0;
+      await boundedAdmission(
+        Promise.resolve(providerCap.observe.call(providerCap, {
+          day,
+          reservedUsdMicros: reserved,
+        })),
+        Math.min(
+          admissionRpcTimeoutMs(deps),
+          postAdmissionRpcTimeoutMs(deps),
+        ),
+      );
+    }
   } catch {
     // Alert observation is not admission authority; the critical
     // gate check below is the fail-closed path.
