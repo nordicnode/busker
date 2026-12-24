@@ -21,6 +21,7 @@ import {
   validateAdCreative,
   validateApiBase,
 } from "./env-config-ad.mjs";
+import { formatAbuseParams } from "./abuse-params.mjs";
 
 export const HOUSE_AD_DAILY_CAP = 6;
 // Per-ad frequency cap (Space165 cap6 selective, backend parity):
@@ -190,7 +191,11 @@ function transparencyLines(body, t) {
 
 // Plain rendering of /v1/usage. Nulls stay honest: share is unknown
 // until the server has active-user counts, never faked client-side.
-export function formatUsage(body = {}, transparency = null) {
+// abuseParams is the /v1/config abuse_params payload (names/reasons
+// only, values never shown; abuse-params.mjs re-validates it), or
+// { unavailable: true } when that fetch failed. Null = caller did
+// not ask (legacy rendering, no line).
+export function formatUsage(body = {}, transparency = null, abuseParams = null) {
   const b = body && typeof body === "object" && !Array.isArray(body)
     ? body : {};
   const read = (key) => { try { return b[key]; } catch { return undefined; } };
@@ -225,6 +230,9 @@ export function formatUsage(body = {}, transparency = null) {
     ? [...new Set(rawProviders.map((p) => safeLabel(p)).filter(Boolean))].slice(0, 16)
     : [];
   lines.push(...transparencyLines(b, transparency));
+  if (abuseParams !== null && abuseParams !== undefined) {
+    lines.push(formatAbuseParams(abuseParams));
+  }
   lines.push(
     providers.length
       ? `Paid providers: ${providers.join(", ")}`

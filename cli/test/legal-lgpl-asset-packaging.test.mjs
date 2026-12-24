@@ -73,9 +73,11 @@ test("deps-prune: variant parsing", () => {
   assert.equal(variantOf("react"), null);
 });
 
-test("deps-prune: linux-x64 plan prunes sharp + other variants, flags UNKNOWN", () => {
+test("deps-prune: linux-x64 plan prunes sharp + other variants, no UNKNOWN left", () => {
   const plan = planPrune(sbom.packages, { platform: "linux", arch: "x64" });
-  assert.equal(plan.flagged.filter((f) => f.reason === "unknown-licence").length, 3);
+  // The 3 former UNKNOWN workspace packages now carry the upstream
+  // root MIT licence with provenance, so nothing is unknown-flagged.
+  assert.equal(plan.flagged.filter((f) => f.reason === "unknown-licence").length, 0);
   assert.equal(plan.flagged.filter((f) => f.reason === "duplicate-row").length, 11);
   assert.ok(plan.prune.some((p) => p.name === "sharp"));
   assert.ok(plan.prune.every((p) => p.name !== "@opentui/core-linux-x64"));
