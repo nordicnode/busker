@@ -745,17 +745,39 @@ export default {
 
   // Nightly pool job (cron in wrangler.toml): recognised revenue,
   // 20% holdback, one-shot credits, capped rollover, fail-closed $0.
+  // PASS 370 selective (index ab583d2f handler fail-closed vs
+  // main deaf605; repo-native, not verbatim): every exported
+  // handler fails closed, not just fetch. A throwing binding
+  // getter escaping scheduled/queue wedged the cron/consumer
+  // slot; now scheduled swallows (yesterday's pool record is
+  // stale-dated and reads $0) and queue ack-drops a batch it
+  // cannot even read bindings for, storing nothing. Database
+  // failures inside consumeAnalyticsBatch still retry per
+  // message exactly as before.
   async scheduled(
     _controller: ScheduledController,
     env: Env,
   ): Promise<void> {
-    await runNightlyPool(env);
+    try {
+      await runNightlyPool(env);
+    } catch {
+      // Fail closed: no fresh record, stale record reads $0.
+    }
   },
 
   // Validated analytics ingestion: aggregate counters only.
   // Malformed/prompt-bearing messages are ack-dropped; database
   // failures retry (src/analytics.ts).
   async queue(batch: MessageBatch, env: Env): Promise<void> {
-    await consumeAnalyticsBatch(batch.messages, env.DB);
+    let messages: MessageBatch["messages"];
+    let db: Env["DB"];
+    try {
+      messages = batch.messages;
+      db = env.DB;
+    } catch {
+      return;
+    }
+    if (!Array.isArray(messages) || !db) return;
+    await consumeAnalyticsBatch(messages, db);
   },
 } satisfies ExportedHandler<Env>;

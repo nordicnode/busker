@@ -37,6 +37,19 @@ import {
 // row sets are LIMIT-capped: past the cap the ledger is not
 // partially counted, the pool is $0.
 //
+// PASS 370 selective hardening (nordicnode0012@gmail.com
+// Space index ab583d2f handler fail-closed, funding
+// 7b21732a totals frozen vs main deaf605; repo-native, not
+// verbatim): funding rows are snapshotted once and strictly
+// validated before any total is computed. D1 is typeless, so
+// a TEXT amount previously coerced through subtraction: a
+// junk credits row funded the pool and a junk sponsor row
+// opened the gate. Any junk funding row now fails the whole
+// computation closed to a fresh $0 record (never partially
+// counted), credit totals are BigInt-summed past float
+// precision, rollover figures must be safe integers, and
+// the result totals are frozen for callers.
+//
 // PASS 328 selective hardening (nordicnode0012@gmail.com Space59
 // PASS 328 tar 0bb78086 vs 8987c83, nightly 3a469ee5, repo-native):
 // nightly write ops are bounded in time. A hung CONFIG.put or
@@ -148,6 +161,81 @@ async function boundedD1<T>(
   return raced;
 }
 
+function isMicros(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+function isDayPrefix(value: unknown): value is string {
+  if (typeof value !== "string" || value.length < 10) return false;
+  const day = value.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const ms = Date.parse(`${day}T00:00:00Z`);
+  return Number.isFinite(ms) &&
+    new Date(ms).toISOString().slice(0, 10) === day;
+}
+
+/** Snapshot one revenue row once, strictly. Null = junk row:
+ * the caller fails the whole pool closed, never counts the
+ * rest around it. */
+function snapshotRevenueRow(row: unknown): RevenueRow | null {
+  try {
+    const r = row as Record<string, unknown> | null;
+    if (!r || typeof r !== "object") return null;
+    const source = r.source;
+    const amount = r.amount_usd_micros;
+    const refunded = r.refunded_usd_micros;
+    const receivedAt = r.received_at;
+    const periodStart = r.period_start;
+    const periodEnd = r.period_end;
+    if (typeof source !== "string" ||
+        !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(source)) return null;
+    if (!isMicros(amount)) return null;
+    if (refunded !== null && refunded !== undefined &&
+        !isMicros(refunded)) return null;
+    if (!isDayPrefix(receivedAt)) return null;
+    for (const period of [periodStart, periodEnd]) {
+      if (period !== null && period !== undefined &&
+          !isDayPrefix(period)) return null;
+    }
+    return {
+      source,
+      amount_usd_micros: amount,
+      refunded_usd_micros: refunded ?? null,
+      received_at: receivedAt,
+      period_start: (periodStart as string | null) ?? null,
+      period_end: (periodEnd as string | null) ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function snapshotCreditRow(row: unknown): CreditRow | null {
+  try {
+    const r = row as Record<string, unknown> | null;
+    if (!r || typeof r !== "object") return null;
+    const amount = r.amount_usd_micros;
+    const spent = r.spent_usd_micros;
+    const receivedAt = r.received_at;
+    const expiresAt = r.expires_at;
+    if (!isMicros(amount)) return null;
+    if (spent !== null && spent !== undefined && !isMicros(spent)) {
+      return null;
+    }
+    if (!isDayPrefix(receivedAt)) return null;
+    if (expiresAt !== null && expiresAt !== undefined &&
+        !isDayPrefix(expiresAt)) return null;
+    return {
+      amount_usd_micros: amount,
+      spent_usd_micros: spent ?? null,
+      received_at: receivedAt,
+      expires_at: (expiresAt as string | null) ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function fundingRows<T>(value: unknown): T[] {
   const results = (value as { results?: unknown } | null)?.results;
   if (!Array.isArray(results) || results.length > NIGHTLY_MAX_FUNDING_ROWS) {
@@ -223,7 +311,7 @@ function parseProviders(value: string | undefined): string[] {
 }
 
 function zeroResult(day: string, error: string | null): NightlyResult {
-  return {
+  return Object.freeze({
     day,
     poolUsdMicros: 0,
     uncappedPoolUsdMicros: 0,
@@ -236,7 +324,7 @@ function zeroResult(day: string, error: string | null): NightlyResult {
     providers: [],
     ok: error === null,
     error,
-  };
+  }) as NightlyResult;
 }
 
 async function writePoolRecord(
@@ -334,7 +422,16 @@ export async function runNightlyPool(
       timeoutMs,
     ));
 
-    const entries: RevenueEntry[] = revenueRows.map((row) => ({
+    const revenueSnapshot = revenueRows.map(snapshotRevenueRow);
+    const creditSnapshot = creditRows.map(snapshotCreditRow);
+    if (revenueSnapshot.some((row) => row === null) ||
+        creditSnapshot.some((row) => row === null)) {
+      throw new Error("nightly_funding_row_invalid");
+    }
+    const revenue = revenueSnapshot as RevenueRow[];
+    const credits = creditSnapshot as CreditRow[];
+
+    const entries: RevenueEntry[] = revenue.map((row) => ({
       amountUsdMicros: row.amount_usd_micros,
       refundedUsdMicros: row.refunded_usd_micros ?? 0,
       receivedDay: String(row.received_at).slice(0, 10),
@@ -345,23 +442,25 @@ export async function runNightlyPool(
 
     // Sponsor-first gate: a direct sponsor or ad network must actually
     // have paid (net of refunds) before paid Free models turn on.
-    const sponsorGateOpen = revenueRows.some(
+    const sponsorGateOpen = revenue.some(
       (row) =>
         (row.source === "sponsor" || row.source === "ads") &&
         row.amount_usd_micros - (row.refunded_usd_micros ?? 0) > 0,
     );
 
-    let creditsAllotted = 0;
-    for (const row of creditRows) {
-      if (row.expires_at && String(row.expires_at).slice(0, 10) < today) {
+    let creditsTotal = 0n;
+    for (const row of credits) {
+      if (row.expires_at && row.expires_at.slice(0, 10) < today) {
         continue;
       }
       const unspent =
         row.amount_usd_micros - (row.spent_usd_micros ?? 0);
-      if (Number.isFinite(unspent) && unspent > 0) {
-        creditsAllotted += Math.floor(unspent);
-      }
+      if (unspent > 0) creditsTotal += BigInt(unspent);
     }
+    if (creditsTotal > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error("nightly_funding_row_invalid");
+    }
+    const creditsAllotted = Number(creditsTotal);
 
     // Rollover: yesterday's unused pool, capped at yesterday's base
     // funding so it cannot compound. Missing pool_days (first run, or
@@ -374,16 +473,19 @@ export async function runNightlyPool(
       )
         .bind(yesterday)
         .first<PoolDayRow>(), timeoutMs);
-      if (prior) {
+      if (prior && isMicros(prior.pool_usd_micros) &&
+          isMicros(prior.base_pool_usd_micros)) {
         const spentRow = await boundedD1(env.DB.prepare(
           "SELECT COALESCE(SUM(cost_usd_micros), 0) AS spent" +
             " FROM usage_ledger WHERE substr(ts, 1, 10) = ?",
         )
           .bind(yesterday)
           .first<{ spent: number }>(), timeoutMs);
-        const spent = Math.max(0, Math.floor(spentRow?.spent ?? 0) || 0);
-        const unused = Math.max(0, prior.pool_usd_micros - spent);
-        rollover = Math.min(unused, Math.max(0, prior.base_pool_usd_micros));
+        if (isMicros(spentRow?.spent)) {
+          const unused = Math.max(
+            0, prior.pool_usd_micros - spentRow.spent);
+          rollover = Math.min(unused, prior.base_pool_usd_micros);
+        }
       }
     } catch {
       rollover = 0;
@@ -413,7 +515,7 @@ export async function runNightlyPool(
     const basePool = Math.min(
       uncappedBase, DAILY_POOL_HARD_CAP_USD_MICROS);
 
-    result = {
+    result = Object.freeze({
       day: today,
       poolUsdMicros: pool,
       uncappedPoolUsdMicros: uncappedPool,
@@ -423,10 +525,12 @@ export async function runNightlyPool(
       fixedInfraUsdMicros: fixedInfra,
       rolloverUsdMicros: rollover,
       sponsorGateOpen,
-      providers: pool > 0 ? parseProviders(env.PAID_PROVIDERS) : [],
+      providers: Object.freeze(
+        pool > 0 ? parseProviders(env.PAID_PROVIDERS) : [],
+      ) as unknown as string[],
       ok: true,
       error: null,
-    };
+    }) as NightlyResult;
 
     await writePoolRecord(env, result, opTimeoutMs);
 

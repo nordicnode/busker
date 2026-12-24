@@ -77,8 +77,8 @@ export function settlementToRevenueLedgerRow(
           period_end: raw.period_end as string,
         }
       : null;
-  return {
-    row,
+  return Object.freeze({
+    row: row === null ? null : Object.freeze(row),
     sponsor_gate_open: row !== null,
     net_received_cents: s.net_received_cents,
     clawback_reserve_cents: s.clawback_reserve_cents,
@@ -86,14 +86,14 @@ export function settlementToRevenueLedgerRow(
     preview_only: true,
     record_authorized: false,
     spend_authorized: false,
-  };
+  }) as SettlementLedgerPreview;
 }
 
 /** Public terms for /v1/config: how sponsor money may fund
  * the pool, stated without claiming any sponsor exists.
  * Aggregates only; no sponsor identity, no amounts owed. */
 export function sponsorPoolConfigView() {
-  return {
+  return Object.freeze({
     funding: "received_cleared_only",
     house_is_revenue: false,
     clawback_holdback_bps: 2000,
@@ -101,5 +101,5 @@ export function sponsorPoolConfigView() {
     over_cap_spendable: false,
     empty_pool_fallback: "promo_or_byok",
     record_authorized: false,
-  } as const;
+  } as const);
 }
