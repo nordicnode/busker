@@ -152,11 +152,11 @@ test("runtime config beta seed and garbled fail-closed", () => {
   assert.equal(preFlag.poolEnabled, false);
 });
 
-test("waitlist collects nothing and paused promises nothing", () => {
+test("waitlist collects nothing, inert join route, paused promises nothing", () => {
   const paused = waitlistView(parseRuntimeConfig(BETA_CONFIG_SEED));
   assert.equal(paused.state, "paused");
   assert.deepEqual(paused.collects, []);
-  assert.equal(paused.join_route, null);
+  assert.equal(paused.join_route, "/v1/waitlist/join");
   const open = waitlistView(
     parseRuntimeConfig({ paused: false, signups_enabled: true }),
   );

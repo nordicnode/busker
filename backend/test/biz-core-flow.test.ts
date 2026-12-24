@@ -125,7 +125,7 @@ test("waitlist preview: position shown, nobody joined", () => {
   assert.equal(r.outcome, "waitlist_preview_only");
   assert.equal(r.position_preview, 42);
   assert.equal(r.joined, false);
-  assert.equal(r.join_route, null);
+  assert.equal(r.join_route, "/v1/waitlist/join");
   assert.deepEqual(r.collects, []);
 });
 
