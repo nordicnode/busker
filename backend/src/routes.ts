@@ -52,6 +52,7 @@ import {
   finishTurn,
   parseAgentEnvelope,
   providerMessages,
+  transcriptCompactionEpoch,
   REJECTION_MESSAGES,
   verifyTranscript,
   type AgentEnvelope,
@@ -1761,8 +1762,17 @@ export async function handleCompletions(
     try { alertsDep = deps.alerts; } catch { return; }
     if (!sessionTracker || !alertsDep) return;
     try {
+      // Label the turn with the signed transcript's compaction
+      // epoch (docs/CACHING.md rule 4): an ordinary turn after
+      // compaction carries the new epoch, the compaction turn
+      // itself the old epoch it ran against. The epoch comes
+      // from the MAC-verified history, never a client field.
       const rec = sessionTracker.recordUsage(
         parsed.sessionId, inputTokens, cachedTokens, pinOwner, Date.now(),
+        {
+          compactionEpoch: transcriptCompactionEpoch(agentEnvelope.history),
+          compactionTurn: agentEnvelope.kind === "compact",
+        },
       );
       if (rec.ok) {
         await observeCacheAlerts({
