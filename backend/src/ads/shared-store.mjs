@@ -138,7 +138,8 @@ export function createSharedHouseStore({
   // A backend failure is 503 shared_store_unavailable, counted
   // false — never a guessed count.
   async function recordEvent(rawEvent = {}, options = {}) {
-    if (backend === "memory") return endpoint.handle(rawEvent);
+    if (backend === "memory")
+      return endpoint.handle(rawEvent, { nowMs: options?.nowMs ?? null });
     let result;
     try {
       result = await counters.recordEvent(rawEvent, options ?? {});
@@ -315,6 +316,16 @@ export function createSharedAdsHandlers(deps = {}) {
   const creatives = config.creatives ?? store?.creatives ??
     PLACEHOLDER_HOUSE_CREATIVES;
   const descriptor = store ? store.descriptor : null;
+  // Host clock only (value or function), never request/query/body:
+  // without it expiry-bearing creatives are unprovable and the
+  // next/impression/usage surfaces fail closed on them.
+  const hostNowMs = () => {
+    try {
+      const v = typeof config.nowMs === "function"
+        ? config.nowMs() : config.nowMs;
+      return Number.isSafeInteger(v) && v >= 0 ? v : null;
+    } catch { return null; }
+  };
 
   const bucketOf = (request) => ({
     installDayHash: request.installDayHash,
@@ -381,6 +392,7 @@ export function createSharedAdsHandlers(deps = {}) {
       index: req.index,
       after: req.after,
       tags: req.tags,
+      nowMs: hostNowMs(),
     });
   }
 
@@ -427,6 +439,7 @@ export function createSharedAdsHandlers(deps = {}) {
     }
     const result = await store.recordEvent(req.body ?? {}, {
       now: req.now,
+      nowMs: hostNowMs(),
     });
     return {
       status: result.status,
@@ -451,6 +464,7 @@ export function createSharedAdsHandlers(deps = {}) {
       turnCount: req.turnCount,
       localDate: req.localDate,
       counters,
+      nowMs: hostNowMs(),
     });
     if (reply.status === 200)
       reply.body = {

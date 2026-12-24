@@ -127,14 +127,14 @@ function isPlaceholderCreative(creative) {
 // under main overlay rules, no suppression markers, AND
 // non-placeholder, so shipped placeholders report servable false
 // whatever their status field claims.
-export function summarizeCreative(input) {
+export function summarizeCreative(input, nowMs = null) {
   const c = input && typeof input === "object" ? input : {};
   const placeholder = isPlaceholderCreative(c);
   const approved = c.status === "approved" &&
     typeof c.approvedBy === "string" && c.approvedBy.trim() !== "" &&
     c.approvedAt !== null && c.approvedAt !== undefined;
   const renderable = renderableHouseAd(
-    c.type === undefined ? { ...c, type: "house" } : c) !== null;
+    c.type === undefined ? { ...c, type: "house" } : c, nowMs) !== null;
   return Object.freeze({
     id: cleanText(c.id),
     advertiser: cleanText(c.advertiser),
@@ -186,7 +186,8 @@ export function buildAdsUsageReport(state = {}) {
       (Number.isInteger(suppliedCap) && suppliedCap >= 0));
   const creatives = (Array.isArray(s.creatives)
     ? s.creatives
-    : PLACEHOLDER_HOUSE_CREATIVES).map(summarizeCreative);
+    : PLACEHOLDER_HOUSE_CREATIVES)
+    .map((c) => summarizeCreative(c, s.nowMs ?? null));
   const plan = cleanText(s.plan, 32);
   const turnCount = Number.isInteger(s.turnCount) && s.turnCount >= 0
     ? s.turnCount : null;

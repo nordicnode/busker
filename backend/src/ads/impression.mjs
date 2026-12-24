@@ -48,6 +48,7 @@ import {
   isEligiblePlan,
   isViewable,
   PLAN_REASON,
+  creativeExpiryReason,
   PLACEHOLDER_HOUSE_CREATIVES,
   routeAdsReason,
   turnCountReason,
@@ -94,6 +95,7 @@ export function sanitizeImpressionEvent(body = {}) {
 export function validateImpressionEvent(
   event = {},
   creatives = PLACEHOLDER_HOUSE_CREATIVES,
+  nowMs = null,
 ) {
   const errors = [];
   if (event === null || typeof event !== "object" || Array.isArray(event))
@@ -101,6 +103,16 @@ export function validateImpressionEvent(
   if (!IMPRESSION_EVENT_TYPES.includes(event.type)) errors.push("type_invalid");
   if (!isToken(event.impressionId)) errors.push("impression_id_invalid");
   if (!knownIds(creatives).has(event.creativeId)) errors.push("creative_unknown");
+  else {
+    // Expiry remainder: events for an expired / junk-expiry /
+    // unprovable-expiry creative count nothing (dedupe/cap
+    // unconsumed), so a dead creative cannot consume cap or
+    // inflate served/viewable/clicked after its flight ends.
+    const creative = (Array.isArray(creatives) ? creatives : [])
+      .find((c) => c?.id === event.creativeId);
+    const expiry = creativeExpiryReason(creative, nowMs);
+    if (expiry) errors.push(expiry);
+  }
   if (!isLocalDate(event.localDate)) errors.push("local_date_invalid");
   if (!isToken(event.installDayHash)) errors.push("install_day_hash_invalid");
   if (event.type === "viewable" && !isViewable(event))
@@ -124,12 +136,12 @@ export function createImpressionEndpoint({
     return counters.get(key);
   };
 
-  function handle(rawEvent = {}) {
+  function handle(rawEvent = {}, { nowMs = null } = {}) {
     if (rawEvent === null || typeof rawEvent !== "object" ||
         Array.isArray(rawEvent))
       return { status: 422, counted: false, errors: ["event_invalid"] };
     const event = sanitizeImpressionEvent(rawEvent);
-    const errors = validateImpressionEvent(event, creatives);
+    const errors = validateImpressionEvent(event, creatives, nowMs);
     if (errors.length) return { status: 422, counted: false, errors };
     const key = `${event.installDayHash}:${event.localDate}`;
     const counts = bucket(key);
@@ -188,6 +200,7 @@ export function handleAdsImpressionRequest({
   turnCount = undefined,
   creatives = PLACEHOLDER_HOUSE_CREATIVES,
   endpoint = null,
+  nowMs = null,
 } = {}) {
   const headers = {
     "content-type": "application/json",
@@ -215,7 +228,7 @@ export function handleAdsImpressionRequest({
   if (!Array.isArray(creatives))
     return reply(422, { counted: false, errors: ["invalid_creatives"] });
   const ep = endpoint ?? createImpressionEndpoint({ creatives });
-  const result = ep.handle(body);
+  const result = ep.handle(body, { nowMs });
   return reply(result.status, result);
 }
 

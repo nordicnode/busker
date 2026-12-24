@@ -268,7 +268,7 @@ export function guardedNextAd(input = {}) {
   }
   const renderable = [];
   for (const creative of guard.allowed) {
-    if (renderableHouseAd(creative))
+    if (renderableHouseAd(creative, read("nowMs") ?? null))
       renderable.push(creative);
     else
       rejected.push({
@@ -296,6 +296,7 @@ export function guardedNextAd(input = {}) {
   const row = renderHouseAd(creative, {
     link: read("linkMode") ? read("linkMode") === "osc8" : link,
     width: read("width"),
+    nowMs: read("nowMs") ?? null,
   });
   return {
     eligible: row !== null,

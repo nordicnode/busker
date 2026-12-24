@@ -82,6 +82,7 @@ describe("eligibility and cap 6", () => {
       displayDomain: "busker.example",
       destinationUrl: "https://busker.example/plus",
       impressionId: null,
+      expiresAt: null,
     });
     assert.equal(d.cap.houseViewablePerDay, 6);
   });

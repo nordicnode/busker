@@ -150,7 +150,7 @@ export function adsNext(input = {}) {
       }
       const errors = validateCreative(creative);
       const expiry = creativeExpiryReason(creative, nowMs);
-      if (expiry) errors.push(expiry);
+      if (expiry && !errors.includes(expiry)) errors.push(expiry);
       if (errors.length) {
         rejected.push({ id: safeId(creative), errors });
         continue;
@@ -223,6 +223,10 @@ export function adsNext(input = {}) {
       displayDomain: creative.displayDomain,
       destinationUrl: creative.destinationUrl,
       impressionId,
+      // Carry the (earliest) expiry so the client can drop the
+      // creative the moment it expires while shown; without it
+      // the CLI could never enforce expiry after serve.
+      expiresAt: creative.expiresAt ?? null,
     },
   });
 }
