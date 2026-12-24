@@ -50,6 +50,34 @@ export const RETENTION_REASONS = Object.freeze([
 
 const DAY_MS = 86_400_000;
 
+/** Hard ceiling for one retention dry-run COUNT; callers may
+ * only lower it. PASS 368 selective (nordicnode0012@gmail.com
+ * Space delta 67 tar 4e32b42e, crosscheck 78cf07fa
+ * ads/telemetry bounded, repo-native, not verbatim): a hung
+ * D1 previously hung the dry-run forever; now each COUNT
+ * races the bound and a timeout fails closed
+ * retention_unavailable with no partial counts, a late
+ * landing is ignored and a late rejection is swallowed. */
+export const RETENTION_DB_TIMEOUT_MS = 2_000;
+const RETENTION_TIMED_OUT = Symbol("retention_db_timed_out");
+
+async function boundedRetentionOp(work, dbTimeoutMs) {
+  const op = Promise.resolve(work);
+  void op.catch(() => {});
+  const signal = globalThis.AbortSignal.timeout(dbTimeoutMs);
+  const raced = await Promise.race([
+    op,
+    new Promise((resolve) => {
+      if (signal.aborted) resolve(RETENTION_TIMED_OUT);
+      else signal.addEventListener("abort",
+        () => resolve(RETENTION_TIMED_OUT), { once: true });
+    }),
+  ]);
+  if (raced === RETENTION_TIMED_OUT)
+    throw new Error("retention_db_timed_out");
+  return raced;
+}
+
 // Provisional horizons (days). Operational horizons mirror the
 // windows their modules already prune to; event/counter
 // horizons are proposals only.
@@ -168,9 +196,16 @@ export function planRetentionPurge({ nowMs, policy, legalHold } = {}) {
 // Read-only by construction: every statement is a COUNT with a
 // bound cutoff; table/column names come only from the frozen
 // inventory above, never from caller input.
-export async function dryRunRetentionCounts({ db, nowMs, policy, legalHold } = {}) {
+export async function dryRunRetentionCounts(
+  { db, nowMs, policy, legalHold, dbTimeoutMs } = {},
+) {
   const plan = planRetentionPurge({ nowMs, policy, legalHold });
   if (!plan.ok) return plan;
+  if (dbTimeoutMs !== undefined &&
+      (!Number.isSafeInteger(dbTimeoutMs) || dbTimeoutMs < 1 ||
+       dbTimeoutMs > RETENTION_DB_TIMEOUT_MS))
+    return Object.freeze({ ...plan, ok: false, reason: "retention_unavailable", counts: null });
+  const opTimeoutMs = dbTimeoutMs ?? RETENTION_DB_TIMEOUT_MS;
   if (!db || typeof db.prepare !== "function") {
     return Object.freeze({ ...plan, ok: false, reason: "retention_unavailable", counts: null });
   }
@@ -179,7 +214,8 @@ export async function dryRunRetentionCounts({ db, nowMs, policy, legalHold } = {
     for (const t of plan.tables) {
       if (t.cutoff === null) { counts[t.table] = null; continue; }
       const sql = `SELECT COUNT(*) AS n FROM ${t.table} WHERE ${t.dateColumn} < ?`;
-      const row = await db.prepare(sql).bind(t.cutoff).first();
+      const row = await boundedRetentionOp(
+        db.prepare(sql).bind(t.cutoff).first(), opTimeoutMs);
       const n = row?.n;
       if (!Number.isInteger(n) || n < 0) throw new Error("junk count");
       counts[t.table] = n;
