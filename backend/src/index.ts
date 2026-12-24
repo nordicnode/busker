@@ -38,6 +38,11 @@ import {
   providerRetryConfigView,
 } from "./biz-first-retry-compaction.ts";
 import {
+  configPersistenceConfigView,
+  headlessCheckConfigView,
+  sessionResumeConfigView,
+} from "./biz-config-resume-headless.ts";
+import {
   authenticate,
   createD1RefreshStore,
   createD1UserStore,
@@ -382,6 +387,13 @@ export default {
           first_run: firstRunConfigView(),
           provider_retry: providerRetryConfigView(),
           compaction: compactionConfigView(),
+          // BIZ config/resume/headless (config36/
+          // resume30/headless37 selective): persisted
+          // choices only, hash-chain resume, coarse
+          // Godot headless-check result terms.
+          config_persistence: configPersistenceConfigView(),
+          session_resume: sessionResumeConfigView(),
+          godot_headless_check: headlessCheckConfigView(),
           // Entitlement grant writer terms: mock/operator-comp
           // only, writer hard-disabled, no payment/spend.
           entitlement_grant: entitlementGrantConfigView(),
