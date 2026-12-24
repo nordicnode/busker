@@ -77,8 +77,14 @@ not a provider flag. Every rule below protects the prefix.
   tool calls and proven gain (refused at parse, before any spend),
   exact prefix reuse plus one fixed final instruction, signed
   summary epoch retaining the most recent 8 items / 200k chars.
-  Cache-turn recording does not yet label the epoch separately;
-  that measurement split is still owed before beta.
+  Cache-turn recording labels every turn with the signed
+  transcript's compaction epoch (`backend/src/session.ts`): stats
+  keep a current-epoch bucket beside the cumulative totals, reset
+  when the epoch advances, compaction turns are counted under the
+  old epoch they ran against, branched older-epoch turns never
+  pollute the current bucket, and cross-session aggregates split
+  buckets by epoch label instead of summing across epochs. Cache
+  alerts carry the epoch label when present.
 
 ### 5. Pin the route for the session
 

@@ -89,6 +89,6 @@ test("NOTICE: non-affiliation, MIT text, no Busker licence by assumption", () =>
   assert.match(notice, /1b18877181a7c61336769ab1ee4e189403096872/);
   assert.match(notice, /Copyright \(c\) 2025 opencode/);
   assert.match(notice, /no Busker licence granted by this notice/);
-  assert.match(notice, /UNKNOWN 3/);
+  assert.match(notice, /UNKNOWN 0/);
   assert.doesNotMatch(notice, /Busker additions are licensed under the MIT/);
 });

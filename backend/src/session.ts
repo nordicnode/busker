@@ -37,6 +37,18 @@
 // vs main 4e3d83f, repo-native): recording a turn is activity and
 // refreshes LRU order, so an active session is not evicted ahead
 // of idle newer ones, losing its pin/cache stats mid-session.
+//
+// Compaction-epoch labelling (PR #222 named limit, docs/CACHING.md
+// rule 4): a turn may carry the signed transcript's compaction
+// epoch. Stats keep a current-epoch bucket beside the cumulative
+// totals, reset when the epoch advances, so the mostly-cold first
+// post-compaction turn is measured in its own epoch instead of
+// averaged away. The compaction turn itself is labelled with the
+// old epoch it ran against and counted in compaction_turns. A
+// branched older-epoch turn still counts cumulatively but never
+// pollutes the current epoch bucket. Unlabelled legacy turns keep
+// the current bucket. Aggregate stats split epoch buckets by
+// epoch label across sessions, never summed across epochs.
 
 export const SESSION_TTL_CAP_MS = 86_400_000;
 export const SESSION_DEFAULT_TTL_MS = 3_600_000;
@@ -49,9 +61,28 @@ export interface SessionPin {
   expires_at_ms: number;
 }
 
-export interface AggregateSessionStats extends SessionStats {
+export interface EpochSessionStats {
+  compaction_epoch: number;
+  sessions: number;
+  turns: number;
+  input_tokens: number;
+  cached_tokens: number;
+  hit_rate_bps: number;
+}
+
+export interface AggregateSessionStats
+  extends Omit<
+    SessionStats,
+    | "compaction_epoch"
+    | "epoch_turns"
+    | "epoch_input_tokens"
+    | "epoch_cached_tokens"
+    | "epoch_hit_rate_bps"
+  > {
   sessions: number;
   route: string;
+  /** Current-epoch buckets split by epoch label, ascending. */
+  epoch_stats: EpochSessionStats[];
 }
 
 export interface SessionStats {
@@ -61,7 +92,18 @@ export interface SessionStats {
   window_input_tokens: number;
   window_cached_tokens: number;
   hit_rate_bps: number;
+  /** Signed transcript compaction epoch of the current bucket
+   * (0 = never compacted, or no labelled turn seen yet). */
+  compaction_epoch: number;
+  epoch_turns: number;
+  epoch_input_tokens: number;
+  epoch_cached_tokens: number;
+  epoch_hit_rate_bps: number;
+  /** Compaction turns recorded (labelled with the old epoch). */
+  compaction_turns: number;
 }
+
+export const COMPACTION_EPOCH_CAP = 1_000_000;
 
 interface SessionState {
   pin: SessionPin;
@@ -70,9 +112,16 @@ interface SessionState {
   cached: number;
   windowInput: number;
   windowCached: number;
+  compactionEpoch: number;
+  epochTurns: number;
+  epochInput: number;
+  epochCached: number;
+  compactionTurns: number;
   lastTurn: number;
   lastInput: number;
   lastCached: number;
+  lastEpoch: number | null;
+  lastCompactionTurn: boolean;
 }
 
 function exactKeys(v: unknown, keys: string[]): Record<string, unknown> | null {
@@ -212,28 +261,41 @@ export class SessionTracker {
     this.sessions.set(key, {
       pin, turns: 0, input: 0, cached: 0,
       windowInput: 0, windowCached: 0,
+      compactionEpoch: 0, epochTurns: 0, epochInput: 0, epochCached: 0,
+      compactionTurns: 0,
       lastTurn: 0, lastInput: 0, lastCached: 0,
+      lastEpoch: null, lastCompactionTurn: false,
     });
     return { ok: true, pin: { ...pin } };
   }
 
   /** Record one turn's token counts (metadata only). Exact keys:
-   * session_id, turn, input_tokens, cached_tokens. */
+   * session_id, turn, input_tokens, cached_tokens, plus optional
+   * compaction_epoch / compaction_turn labels. */
   recordTurn(args: unknown):
     | { ok: true; replay: boolean; stats: SessionStats }
     | { ok: false; status: number; error: string } {
     const a = exactKeys(args, [
       "session_id", "turn", "input_tokens", "cached_tokens", "owner", "now",
+      "compaction_epoch", "compaction_turn",
     ]);
     if (!a) return { ok: false, status: 400, error: "invalid_turn" };
     const turn = posInt(a.turn);
     const input = posInt(a.input_tokens);
     const cached = nonNegInt(a.cached_tokens);
+    const epoch = a.compaction_epoch === undefined
+      ? null
+      : nonNegInt(a.compaction_epoch);
     if (!saneId(a.session_id) || turn === null ||
         input === null || cached === null || cached > input ||
-        input > 10_000_000) {
+        input > 10_000_000 ||
+        (a.compaction_epoch !== undefined &&
+          (epoch === null || epoch > COMPACTION_EPOCH_CAP)) ||
+        (a.compaction_turn !== undefined &&
+          typeof a.compaction_turn !== "boolean")) {
       return { ok: false, status: 400, error: "invalid_turn" };
     }
+    const compactionTurn = a.compaction_turn === true;
     const key = sessionKey(a.session_id, a.owner);
     if (key === null) {
       return { ok: false, status: 400, error: "invalid_turn" };
@@ -256,25 +318,46 @@ export class SessionTracker {
     this.sessions.set(key, st);
     if (turn <= st.lastTurn) {
       if (turn === st.lastTurn && input === st.lastInput &&
-          cached === st.lastCached) {
+          cached === st.lastCached && epoch === st.lastEpoch &&
+          compactionTurn === st.lastCompactionTurn) {
         return { ok: true, replay: true, stats: this.stats(st) };
       }
       return { ok: false, status: 409, error: "turn_already_recorded" };
     }
     if (!Number.isSafeInteger(st.input + input) ||
         !Number.isSafeInteger(st.cached + cached) ||
-        !Number.isSafeInteger(st.windowInput + input)) {
+        !Number.isSafeInteger(st.windowInput + input) ||
+        !Number.isSafeInteger(st.epochInput + input) ||
+        !Number.isSafeInteger(st.epochCached + cached)) {
       return { ok: false, status: 400, error: "invalid_turn" };
     }
     st.lastTurn = turn;
     st.lastInput = input;
     st.lastCached = cached;
+    st.lastEpoch = epoch;
+    st.lastCompactionTurn = compactionTurn;
     st.turns += 1;
     st.input += input;
     st.cached += cached;
     if (turn >= 5 && turn <= 20) {
       st.windowInput += input;
       st.windowCached += cached;
+    }
+    if (compactionTurn) st.compactionTurns += 1;
+    // Epoch bucket: advancing to a new signed epoch resets it, so
+    // post-compaction turns measure separately. A branched
+    // older-epoch turn counts cumulatively only; an unlabelled
+    // legacy turn keeps the current bucket.
+    if (epoch !== null && epoch > st.compactionEpoch) {
+      st.compactionEpoch = epoch;
+      st.epochTurns = 0;
+      st.epochInput = 0;
+      st.epochCached = 0;
+    }
+    if (epoch === null || epoch === st.compactionEpoch) {
+      st.epochTurns += 1;
+      st.epochInput += input;
+      st.epochCached += cached;
     }
     return { ok: true, replay: false, stats: this.stats(st) };
   }
@@ -286,6 +369,7 @@ export class SessionTracker {
     cachedTokens: number,
     owner?: string,
     now?: number,
+    label?: { compactionEpoch?: number; compactionTurn?: boolean },
   ) {
     const key = sessionKey(sessionId, owner);
     const st = key === null ? undefined : this.sessions.get(key);
@@ -300,6 +384,12 @@ export class SessionTracker {
       cached_tokens: cachedTokens,
       ...(owner !== undefined ? { owner } : {}),
       ...(now !== undefined ? { now } : {}),
+      ...(label?.compactionEpoch !== undefined
+        ? { compaction_epoch: label.compactionEpoch }
+        : {}),
+      ...(label?.compactionTurn !== undefined
+        ? { compaction_turn: label.compactionTurn }
+        : {}),
     });
   }
 
@@ -335,6 +425,8 @@ export class SessionTracker {
     let cached = 0;
     let windowInput = 0;
     let windowCached = 0;
+    let compactionTurns = 0;
+    const byEpoch = new Map<number, EpochSessionStats>();
     for (const [key, st] of this.sessions) {
       if (now !== undefined && st.pin.expires_at_ms <= now) {
         this.sessions.delete(key);
@@ -347,12 +439,50 @@ export class SessionTracker {
       cached += st.cached;
       windowInput += st.windowInput;
       windowCached += st.windowCached;
+      compactionTurns += st.compactionTurns;
+      // Epoch buckets split by label: sessions in different
+      // compaction epochs never sum into one rate. Sessions with
+      // no recorded epoch turn contribute no bucket.
       if (!Number.isSafeInteger(turns) || !Number.isSafeInteger(input) ||
           !Number.isSafeInteger(cached) ||
           !Number.isSafeInteger(windowInput) ||
-          !Number.isSafeInteger(windowCached)) {
+          !Number.isSafeInteger(windowCached) ||
+          !Number.isSafeInteger(compactionTurns)) {
         return null;
       }
+      if (st.epochTurns === 0) continue;
+      let bucket = byEpoch.get(st.compactionEpoch);
+      if (!bucket) {
+        bucket = {
+          compaction_epoch: st.compactionEpoch, sessions: 0, turns: 0,
+          input_tokens: 0, cached_tokens: 0, hit_rate_bps: 10_000,
+        };
+        byEpoch.set(st.compactionEpoch, bucket);
+      }
+      bucket.sessions += 1;
+      bucket.turns += st.epochTurns;
+      bucket.input_tokens += st.epochInput;
+      bucket.cached_tokens += st.epochCached;
+      if (!Number.isSafeInteger(turns) || !Number.isSafeInteger(input) ||
+          !Number.isSafeInteger(cached) ||
+          !Number.isSafeInteger(windowInput) ||
+          !Number.isSafeInteger(windowCached) ||
+          !Number.isSafeInteger(compactionTurns) ||
+          !Number.isSafeInteger(bucket.turns) ||
+          !Number.isSafeInteger(bucket.input_tokens) ||
+          !Number.isSafeInteger(bucket.cached_tokens)) {
+        return null;
+      }
+    }
+    const epochStats = [...byEpoch.values()]
+      .sort((x, y) => x.compaction_epoch - y.compaction_epoch);
+    for (const bucket of epochStats) {
+      bucket.hit_rate_bps = bucket.input_tokens === 0
+        ? 10_000
+        : Number(
+          (BigInt(bucket.cached_tokens) * 10_000n) /
+            BigInt(bucket.input_tokens),
+        );
     }
     return {
       sessions,
@@ -365,6 +495,8 @@ export class SessionTracker {
       hit_rate_bps: input === 0
         ? 10_000
         : Number((BigInt(cached) * 10_000n) / BigInt(input)),
+      compaction_turns: compactionTurns,
+      epoch_stats: epochStats,
     };
   }
 
@@ -378,6 +510,14 @@ export class SessionTracker {
       hit_rate_bps: st.input === 0
         ? 10_000
         : Number((BigInt(st.cached) * 10_000n) / BigInt(st.input)),
+      compaction_epoch: st.compactionEpoch,
+      epoch_turns: st.epochTurns,
+      epoch_input_tokens: st.epochInput,
+      epoch_cached_tokens: st.epochCached,
+      epoch_hit_rate_bps: st.epochInput === 0
+        ? 10_000
+        : Number((BigInt(st.epochCached) * 10_000n) / BigInt(st.epochInput)),
+      compaction_turns: st.compactionTurns,
     };
   }
 }

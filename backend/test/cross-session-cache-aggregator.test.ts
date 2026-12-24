@@ -58,6 +58,12 @@ test("aggregateStats sums live sessions on the route, any owner", () => {
     window_input_tokens: 400, // turns 5-6 of s1+s2
     window_cached_tokens: 200,
     hit_rate_bps: 5000,
+    compaction_turns: 0,
+    // Unlabelled turns bucket under epoch 0, split by label.
+    epoch_stats: [{
+      compaction_epoch: 0, sessions: 2, turns: 12,
+      input_tokens: 1200, cached_tokens: 600, hit_rate_bps: 5000,
+    }],
   });
   assert.equal(t.size, 3); // expired lease purged by the aggregate
   assert.equal(t.aggregateStats("route-a", Number.NaN), null);

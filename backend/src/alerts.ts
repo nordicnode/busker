@@ -207,6 +207,41 @@ export function alertsFromCacheStats(
     const expected = input === 0 ? 10_000 : Math.floor((cached * 10_000) / input);
     if (bps === null || bps !== expected) return null;
   }
+  // Compaction-epoch label (docs/CACHING.md rule 4): when present
+  // it must be internally consistent, never a forged split that
+  // hides a cold post-compaction turn inside the cumulative rate.
+  let epochLabel: Record<string, number> = {};
+  if (s.compaction_epoch !== undefined) {
+    const epoch = intField(s.compaction_epoch);
+    const eTurns = intField(s.epoch_turns ?? 0);
+    const eInput = intField(s.epoch_input_tokens ?? 0);
+    const eCached = intField(s.epoch_cached_tokens ?? 0);
+    if (epoch === null || epoch > 1_000_000 || eTurns === null ||
+        eInput === null || eCached === null ||
+        eCached > eInput || eInput > input || eCached > cached ||
+        eTurns > turns) {
+      return null;
+    }
+    if (s.epoch_hit_rate_bps !== undefined) {
+      const eBps = intField(s.epoch_hit_rate_bps);
+      const expected = eInput === 0
+        ? 10_000
+        : Math.floor((eCached * 10_000) / eInput);
+      if (eBps === null || eBps !== expected) return null;
+    }
+    epochLabel = {
+      compaction_epoch: epoch,
+      epoch_turns: eTurns,
+      epoch_hit_rate_bps: eInput === 0
+        ? 10_000
+        : Math.floor((eCached * 10_000) / eInput),
+    };
+  }
+  if (s.compaction_turns !== undefined) {
+    const cTurns = intField(s.compaction_turns);
+    if (cTurns === null || cTurns > turns) return null;
+    epochLabel = { ...epochLabel, compaction_turns: cTurns };
+  }
   if (turns < CACHE_ALERT_MIN_TURNS || input === 0) return [];
   const below = (c: number, i: number) =>
     i > 0 && BigInt(c) * 10_000n < BigInt(i) * BigInt(CACHE_ALERT_FLOOR_BPS);
@@ -224,6 +259,7 @@ export function alertsFromCacheStats(
       input_tokens: input, cached_tokens: cached,
       hit_rate_bps: bps(cached, input),
       window_hit_rate_bps: bps(wCached, wInput),
+      ...epochLabel,
     },
   }];
 }

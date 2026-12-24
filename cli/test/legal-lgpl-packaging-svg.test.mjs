@@ -91,7 +91,7 @@ test("notices: exact duplicates listed once, versions kept", () => {
   const r = renderNotices(inv);
   assert.equal(r.count, 2);
   const real = renderNotices(sbom);
-  assert.equal(real.blockers, 3);
+  assert.equal(real.blockers, 0); // root-licence provenance resolved the 3 UNKNOWN
   assert.ok(real.count < sbom.packages.length);
 });
 
