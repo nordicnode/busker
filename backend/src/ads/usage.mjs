@@ -61,6 +61,12 @@ export const HOUSE_REVENUE = Object.freeze({
 });
 
 const MAX_COUNTER = 1_000_000;
+// $1/day hard cap (runtime-config DAILY_CAP_HARD_USD_MICROS): a
+// larger claimed daily pool is junk, never funded (Space159).
+export const POOL_DAILY_CAP_USD_MICROS = 1_000_000;
+const validPoolMicros = (v) =>
+  Number.isSafeInteger(v) && v >= 0 && v <= POOL_DAILY_CAP_USD_MICROS
+    ? v : null;
 const LOCAL_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
@@ -139,8 +145,13 @@ export function adsUsage({
   localDate = null,
   counters = null,
   creatives = PLACEHOLDER_HOUSE_CREATIVES,
+  poolUsdMicros = null,
+  dailyPaidPoolUsdMicros = null,
 } = {}) {
-  const paused = killSwitch === true;
+  // Junk kill-switch shape pauses (Space159): only explicit
+  // false/null/undefined reads live; "paused"/1/{} never serve.
+  const paused = !(killSwitch === false || killSwitch === null ||
+    killSwitch === undefined);
   const summary = summarizeCreatives(creatives);
 
   // Counters: host-supplied daily totals for this user. Missing or
@@ -158,8 +169,31 @@ export function adsUsage({
   } else {
     countersValid = false;
   }
-  const capReached = viewable >= DAILY_VIEWABLE_CAP;
-  const remaining = Math.max(0, DAILY_VIEWABLE_CAP - viewable);
+  // Inconsistent counters (clicked>viewable or viewable>served)
+  // are flagged, and the cap counter fails closed to the larger
+  // of viewable/clicked so junk can never reopen the cap.
+  if (countersValid && (clicked > viewable || viewable > served))
+    countersValid = false;
+  const capViewable = Math.max(viewable, clicked);
+  const capReached = capViewable >= DAILY_VIEWABLE_CAP;
+  const remaining = Math.max(0, DAILY_VIEWABLE_CAP - capViewable);
+  // Pool fail-closed (Space159): missing/junk/negative/fractional/
+  // over-$1-day-cap pool is $0 and unfunded; funded only when a
+  // valid positive pool, ads enabled, and not paused. House
+  // revenue below stays $0 regardless — pool is sponsor money
+  // for inference, never ad revenue.
+  const poolMicros = validPoolMicros(
+    poolUsdMicros ?? dailyPaidPoolUsdMicros);
+  const pool = {
+    dailyPaidPoolUsdMicros: poolMicros ?? 0,
+    valid: poolMicros !== null,
+    funded: poolMicros !== null && poolMicros > 0 &&
+      enabled === true && !paused,
+    reason: poolMicros === null ? "pool_unknown_fail_closed"
+      : poolMicros === 0 ? "pool_empty"
+      : paused ? "kill_switch"
+      : enabled !== true ? "ads_disabled" : null,
+  };
 
   // Same normalization as eligibility (house.normalizePlan):
   // "Free"/" guest " serve in /next, so they must not read
@@ -198,9 +232,10 @@ export function adsUsage({
     localDate: isRealLocalDate(localDate) ? localDate : null,
     today: { served, viewable, clicked },
     countersValid,
+    pool,
     cap: {
       houseViewablePerDay: DAILY_VIEWABLE_CAP,
-      viewableToday: viewable,
+      viewableToday: capViewable,
       remaining,
       reached: capReached,
       counting: `viewable = >=${VIEWABLE_FOCUS_MS}ms continuous focus or user action`,
@@ -223,20 +258,30 @@ export function adsUsage({
 // no destination/headline, revenue stated as $0.00 explicitly —
 // an explicit zero, never an omitted line.
 export function formatAdsUsage(report) {
-  const r = report ?? adsUsage();
+  const r = report && typeof report === "object" &&
+    report.today && report.cap && report.creatives
+    ? report : adsUsage();
+  const safeWord = (v) => typeof v === "string" &&
+    /^[a-z_]{1,32}$/.test(v) ? v : "unknown";
+  const safeCount = (v) => isCount(v) ? v : 0;
+  const poolMicros = validPoolMicros(r.pool?.dailyPaidPoolUsdMicros);
   const lines = [
     // The disclosure label is a module constant, never report data:
     // a forged/localized report label cannot replace [Ad] here.
     `${LABEL} House ads — usage`,
-    `State: ${r.state}${r.reason ? ` (${r.reason})` : ""}`,
-    `Today: served ${r.today.served}, viewable ${r.today.viewable}, ` +
-      `clicked ${r.today.clicked}`,
-    `Cap: ${r.cap.viewableToday}/${r.cap.houseViewablePerDay} viewable ` +
-      `today, ${r.cap.remaining} remaining`,
-    `Creatives: ${r.creatives.servable} servable of ` +
-      `${r.creatives.house} house` +
-      (r.creatives.suppressed
-        ? `, ${r.creatives.suppressed} direct/affiliate suppressed` : ""),
+    `State: ${safeWord(r.state)}${r.reason ? ` (${safeWord(r.reason)})` : ""}`,
+    `Today: served ${safeCount(r.today.served)}, viewable ${safeCount(r.today.viewable)}, ` +
+      `clicked ${safeCount(r.today.clicked)}`,
+    `Cap: ${safeCount(r.cap.viewableToday)}/${DAILY_VIEWABLE_CAP} viewable ` +
+      `today, ${safeCount(r.cap.remaining)} remaining`,
+    `Daily paid pool: $${((poolMicros ?? 0) / 1_000_000).toFixed(2)}` +
+      (r.pool?.funded === true && poolMicros > 0
+        ? " (funded by received sponsor revenue/credits)"
+        : " (fail-closed: paid Free off until a sponsor has actually paid)"),
+    `Creatives: ${safeCount(r.creatives.servable)} servable of ` +
+      `${safeCount(r.creatives.house)} house` +
+      (safeCount(r.creatives.suppressed)
+        ? `, ${safeCount(r.creatives.suppressed)} direct/affiliate suppressed` : ""),
     `Revenue from ads: $0.00 (house ads only, not billable)`,
   ];
   if (!r.countersValid) lines.push("Counters: unavailable (reported as 0)");

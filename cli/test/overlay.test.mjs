@@ -91,7 +91,7 @@ test("formatUsage: tier/pool/share, null share stays unknown, $0 pool honest", (
   assert.match(text, /Daily paid pool: \$0\.00/);
   assert.match(text, /Your share \/ daily cap: unknown/);
   assert.match(text, /Paid providers: none/);
-  const paid = formatUsage({ ...USAGE, your_share_usd_micros: 55_000, active_free_users: 100, paid_providers: ["deepseek"] });
+  const paid = formatUsage({ ...USAGE, daily_paid_pool_usd_micros: 550_000, your_share_usd_micros: 55_000, active_free_users: 100, paid_providers: ["deepseek"] });
   assert.match(paid, /Your share \/ daily cap: \$0\.0550|\$0\.06/);
   assert.match(paid, /Active free users \(server count\): 100/);
   assert.match(formatUsage({}), /Tier: unknown \(not signed in\)/);
