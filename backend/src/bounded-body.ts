@@ -57,7 +57,7 @@ export async function readBoundedText(
     }
   }
   if (!body) throw new Error(error);
-  const read = (async (): Promise<unknown> => {
+  const read = (async (): Promise<string> => {
     const reader = body.getReader();
     const chunks: Uint8Array[] = [];
     let total = 0;
