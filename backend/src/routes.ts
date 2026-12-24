@@ -1254,6 +1254,42 @@ export async function handleCompletions(
     } catch {
       return json({ error: "provider_error", fallback: ["byok"] }, 502);
     }
+    if (result && result.costUsdMicros > parsed.maxCostUsdMicros) {
+      // Provider overspend on a Plus request is the same money
+      // incident as on Free/Guest (ADR-0009 amendment: over-cap
+      // raises a critical alert and pauses EVERY paid tier, Plus
+      // included). Plus is comp-only today, so this is Busker's
+      // money with no pool or settle behind it; it used to be a
+      // silent 502 with no alert and no pause.
+      // Plus takes no reservation; a fresh server id names the
+      // request. A junk id is refused by the guard, which then
+      // latches paid closed in this isolate (fail closed).
+      let plusRequestId = "";
+      try {
+        const newId = deps.newReservationId;
+        if (typeof newId === "function") {
+          const id: unknown = newId.call(deps);
+          if (typeof id === "string") plusRequestId = id;
+        }
+      } catch {
+        plusRequestId = "";
+      }
+      await guardOverCap(deps, {
+        requestId: plusRequestId,
+        reservedUsdMicros: parsed.maxCostUsdMicros,
+        providerReportedUsdMicros: result.costUsdMicros,
+      });
+      return json(
+        {
+          error: "provider_error",
+          message:
+            "The provider reported a cost above this request's limit; the completion was refused and paid models are paused.",
+          cost_source: "provider_over_cap",
+          fallback: ["byok"],
+        },
+        502,
+      );
+    }
     if (
       !result || result.costUsdMicros > parsed.maxCostUsdMicros ||
       // PASS309: promo-shaped result on the paid route ran on
