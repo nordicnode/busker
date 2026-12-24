@@ -317,7 +317,7 @@ export default {
           abuse: {
             wired: true,
             params_set: rateLimitConfigValid(
-              rateLimitConfigFromEnv(env),
+              rateLimitConfigFromEnv(env as unknown as Record<string, string | undefined>),
             ),
             network_layer_enabled:
               env.ABUSE_NETWORK_LAYER_ENABLED === "true",
