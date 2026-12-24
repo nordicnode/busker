@@ -237,5 +237,8 @@ test("settle attempted exactly once; failed settle never retries as $0", async (
     },
   });
   assert.equal((await handleCompletions(req(), failing.deps)).status, 502);
-  assert.deepEqual(settled2, [["res1", 0]]);
+  // POLICY CHANGE: a provider throw after dispatch is unknown cost,
+  // so the one settle attempt is the FULL reservation (was $0). A
+  // failed settle is still never retried, as $0 or otherwise.
+  assert.deepEqual(settled2, [["res1", 10_000]]);
 });

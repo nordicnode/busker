@@ -127,6 +127,7 @@ export function buildLicenceIndex(sbom, registryResults) {
   }
   const licenceUnknown = byLicence.UNKNOWN ?? 0;
   const workspace = packages.filter((p) => p.source === "workspace").length;
+  const registry = packages.filter((p) => p.source === "registry").length;
 
   return {
     generatedBy: "cli/scripts/sbom-licences.mjs",
@@ -138,7 +139,8 @@ export function buildLicenceIndex(sbom, registryResults) {
       uniqueNameVersions: new Set(packages.map((p) => `${p.name}@${p.version}`))
         .size,
       workspace,
-      registry: packages.length - workspace,
+      registry,
+      other: packages.length - workspace - registry,
       licenceKnown: packages.length - licenceUnknown,
       licenceUnknown,
       byLicence: sortedByLicence,
@@ -202,7 +204,15 @@ async function fetchRegistryLicence(name, version, fetchImpl) {
       lastError = new Error(`registry HTTP ${response.status} for ${url}`);
       break;
     }
-    const doc = await response.json();
+    let doc;
+    try {
+      doc = await response.json();
+    } catch (error) {
+      // Unparseable registry body: not checked, retry next run;
+      // never crash the whole scan (and its resume cache) for one pkg.
+      lastError = error;
+      continue;
+    }
     // Paranoia: only trust the document if it is the version asked for.
     if (doc.name !== name || doc.version !== version) {
       return { licence: null, deprecated: null, checked: true };
