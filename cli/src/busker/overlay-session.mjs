@@ -38,6 +38,7 @@ import {
   HOUSE_AD_DAILY_CAP,
   HOUSE_AD_PER_AD_CAP,
   HOUSE_AD_PER_AD_CAP_REASON,
+  creativeExpiryReason,
   houseAdEligibility,
   perAdViewableCount,
   noColorRequested,
@@ -126,6 +127,8 @@ export function createOverlaySession({
   let shown = 0;
   let nextRotationAtMs = Number.isFinite(nowMs)
     ? nowMs + OVERLAY_ROTATE_MS : null;
+  let lastNowMs = Number.isSafeInteger(nowMs) && nowMs >= 0
+    ? nowMs : null;
   let frozen = false;
   let frozenAtMs = null;
   let freezeExemptNext = false;
@@ -269,11 +272,21 @@ export function createOverlaySession({
       if (stored && !gateNow().eligible) clearStored();
     },
     recordTurn() {
-      if (isCount(context.turnCount))
-        context = { ...context, turnCount: context.turnCount + 1 };
+      // First-turns remainder (Space171): a junk/negative/string
+      // turnCount never recovered (stuck suppressed forever, or a
+      // string silently kept). A recorded turn is a real turn:
+      // count from 0 conservatively so first-3 suppression still
+      // applies in full before any slot can show.
+      context = { ...context,
+        turnCount: isCount(context.turnCount)
+          ? context.turnCount + 1 : 1 };
       return context.turnCount;
     },
-    render() {
+    render(opts = {}) {
+      try {
+        const n = opts?.nowMs;
+        if (Number.isSafeInteger(n) && n >= 0) lastNowMs = n;
+      } catch { /* junk clock: keep last known */ }
       if (isPausedNow()) {
         clearStored();
         return {
@@ -295,6 +308,7 @@ export function createOverlaySession({
         index: rotationIndex,
         enabled: context.enabled === true,
         killSwitch: false,
+        nowMs: lastNowMs,
       });
       if (!decision.eligible || decision.row === null) {
         clearStored();
@@ -337,6 +351,20 @@ export function createOverlaySession({
     tick({ nowMs: now, lastActivityMs } = {}) {
       if (!Number.isFinite(now) || !Number.isFinite(lastActivityMs))
         return { rotated: false, frozen };
+      if (Number.isSafeInteger(now) && now >= 0) lastNowMs = now;
+      // House expiry: a stored creative that expired while shown
+      // is dropped at the next tick, never counted or opened.
+      if (stored && creativeExpiryReason(stored, lastNowMs))
+        clearStored();
+      // Rotation enforcement (Space171): while paused/disabled/
+      // ineligible the slot is hidden, so rotation must not
+      // advance unseen and skip creatives; the boundary is
+      // pushed out so resume does not burst-rotate either.
+      if (isPausedNow() || !gateNow().eligible) {
+        if (nextRotationAtMs !== null && now >= nextRotationAtMs)
+          nextRotationAtMs = now + OVERLAY_ROTATE_MS;
+        return { rotated: false, frozen };
+      }
       if (nextRotationAtMs === null) {
         nextRotationAtMs = now + OVERLAY_ROTATE_MS;
         return { rotated: false, frozen };
@@ -379,6 +407,8 @@ export function createOverlaySession({
     // Manual rotation (host-driven): next render picks the next
     // approved creative; the live impression is dropped.
     rotate() {
+      if (isPausedNow() || !gateNow().eligible)
+        return session.snapshot();
       rotationIndex += 1;
       clearStored();
       return session.snapshot();
@@ -391,6 +421,8 @@ export function createOverlaySession({
         clearStored();
         return { counted: false, reasons: [KILL_SWITCH_REASON] };
       }
+      if (stored && creativeExpiryReason(stored, lastNowMs))
+        clearStored();
       if (!stored) return { counted: false, reasons: ["no_stored_ad"] };
       const viewable = userAction === true ||
         (Number.isFinite(focusedContinuousMs) &&
@@ -411,6 +443,8 @@ export function createOverlaySession({
           creativeId: null, destinationUrl: null,
         };
       }
+      if (stored && creativeExpiryReason(stored, lastNowMs))
+        clearStored();
       if (input !== "/ad" || !stored)
         return {
           handled: input === "/ad", opened: false, duplicate: false,
@@ -433,7 +467,20 @@ export function createOverlaySession({
       // viewable (cap permitting) and counts clicked once.
       // Clicked itself never caps, so the open proceeds even if
       // the viewable count was refused at cap.
-      countViewable();
+      const countReason = countViewable();
+      // Cap refusals still open (clicked never caps); an
+      // eligibility refusal (plan/route/first-turns/kill-pool
+      // facts changed since render) must not open at all.
+      if (countReason && countReason !== "already_counted" &&
+          countReason !== "daily_cap_reached" &&
+          countReason !== HOUSE_AD_PER_AD_CAP_REASON) {
+        clearStored();
+        return {
+          handled: true, opened: false, duplicate: false,
+          reasons: [countReason], creativeId: null,
+          destinationUrl: null,
+        };
+      }
       const destinationUrl = stored.destinationUrl;
       opened = true;
       counters.clicked += 1;

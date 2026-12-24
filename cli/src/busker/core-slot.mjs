@@ -10,6 +10,25 @@ export const CORE_SLOT_VIEWABLE_FOCUS_MS = 1000;
 export const CORE_SLOT_TTL_MS = 60000; // provisional: matches 60s rotation
 const TOKEN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const TIERS = new Set(["free", "guest"]);
+// Space171 slot/rotation/kill-pool: a supplied kill signal must be
+// explicit false to be live (junk pauses, absent keeps legacy);
+// a supplied route must be pool/promo (BYOK/junk never carries
+// ads); a supplied pool figure must be a sane safe-integer micros
+// amount ($0 is allowed: house ads are what funds the pool, junk
+// or over-$1/day figures fail closed).
+const killReason = (v) =>
+  v === undefined || v === false ? null : "kill_switch";
+const routeReason = (v) => {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "string") return "route_unknown_no_ads";
+  const r = v.trim().toLowerCase();
+  if (r === "byok") return "byok_route_no_ads";
+  return r === "pool" || r === "promo" ? null : "route_unknown_no_ads";
+};
+const poolReason = (v) =>
+  v === undefined || v === null ||
+  (Number.isSafeInteger(v) && v >= 0 && v <= 1_000_000)
+    ? null : "pool_invalid";
 
 const read = (o, k) => { try { return o?.[k]; } catch { return undefined; } };
 const isObj = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
@@ -43,8 +62,14 @@ export function createCoreSlot() {
       const nowMs = int(read(input, "nowMs"));
       expireIfStale(nowMs);
       if (state === "reserved" || state === "rendered") return result(state, slot, "slot_busy");
-      if (read(input, "killSwitch") === true) return result(state, slot, "kill_switch");
+      const kr = killReason(read(input, "killSwitch"));
+      if (kr) return result(state, slot, kr);
       if (read(input, "enabled") !== true) return result(state, slot, "ads_disabled");
+      const rr = routeReason(read(input, "route"));
+      if (rr) return result(state, slot, rr);
+      const pr = poolReason(read(input, "poolUsdMicros") ??
+        read(input, "pool_usd_micros"));
+      if (pr) return result(state, slot, pr);
       const tier = read(input, "tier");
       if (typeof tier !== "string" || !TIERS.has(tier.trim().toLowerCase()))
         return result(state, slot, "plan_not_free_or_guest");
@@ -66,6 +91,17 @@ export function createCoreSlot() {
     },
     render(input) {
       if (!isObj(input)) return result(state, slot, "invalid_input");
+      // Kill/enabled/route/pool rechecked at render: a flip after
+      // reserve must not let the reserved slot render.
+      const kr = killReason(read(input, "killSwitch"));
+      if (kr) return result(state, slot, kr);
+      if (read(input, "enabled") === false)
+        return result(state, slot, "ads_disabled");
+      const rr = routeReason(read(input, "route"));
+      if (rr) return result(state, slot, rr);
+      const pr = poolReason(read(input, "poolUsdMicros") ??
+        read(input, "pool_usd_micros"));
+      if (pr) return result(state, slot, pr);
       expireIfStale(int(read(input, "nowMs")));
       if (state === "expired") return result(state, slot, "slot_expired");
       if (state !== "reserved") return result(state, slot, "slot_not_reserved");
@@ -75,6 +111,15 @@ export function createCoreSlot() {
     },
     viewable(input) {
       if (!isObj(input)) return result(state, slot, "invalid_input", { counted: false });
+      const kr = killReason(read(input, "killSwitch"));
+      if (kr) return result(state, slot, kr, { counted: false });
+      if (read(input, "enabled") === false)
+        return result(state, slot, "ads_disabled", { counted: false });
+      const rr = routeReason(read(input, "route"));
+      if (rr) return result(state, slot, rr, { counted: false });
+      const pr = poolReason(read(input, "poolUsdMicros") ??
+        read(input, "pool_usd_micros"));
+      if (pr) return result(state, slot, pr, { counted: false });
       expireIfStale(int(read(input, "nowMs")));
       if (state === "viewable" && slot?.counted)
         return result(state, slot, "already_counted", { counted: false });
