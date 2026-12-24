@@ -90,6 +90,11 @@ import {
   createPrepaidAdmission,
   parsePrepaidCaps,
 } from "./prepaid.ts";
+import {
+  createD1PrepaidTopupWriter,
+  handlePrepaidTopup,
+  prepaidTopupConfigView,
+} from "./prepaid-topup.ts";
 
 // House ads stay disabled until HAL flips this on approved
 // destinations/approver (Mikey's call). Placeholder creatives are
@@ -154,7 +159,9 @@ export { AbuseLimiter } from "./abuse-limiter.ts";
 // Prepaid/active/config (src/prepaid.ts, src/active-free.ts,
 // src/runtime-config.ts, migration 0009): prepaid manual-only
 // caps ($1/day, $10/mo, auto-recharge unstoreable, frozen on
-// auto/bad rows; no topup writer, but completions admission is
+// auto/bad rows; topup writer (src/prepaid-topup.ts) is wired
+// inert: POST /v1/prepaid/topup validates + previews only,
+// writer hard-disabled, nothing stored. Completions admission is
 // wired — paid Free/Guest spendable pool shrinks to the prepaid
 // ceiling and Plus paid is bounded per request, so an empty
 // prepaid table admits no paid dispatch), server-counted active
@@ -450,6 +457,9 @@ export default {
           // Entitlement grant writer terms: mock/operator-comp
           // only, writer hard-disabled, no payment/spend.
           entitlement_grant: entitlementGrantConfigView(),
+          // Prepaid topup writer terms: manual-only, writer
+          // hard-disabled, no auto-recharge/payment/spend.
+          prepaid_topup: prepaidTopupConfigView(),
           // External alert sink terms: wired, inert unless
           // ALERT_WEBHOOK_URL is a public https URL; the URL
           // itself is a secret and never echoed here.
@@ -508,6 +518,16 @@ export default {
         authenticate: (req) => authenticate(req, authDeps(env)),
         loadKillSwitch: () => loadKillSwitchConfig(env),
         nowSeconds: () => Math.floor(Date.now() / 1000),
+      });
+    }
+    if (url.pathname === "/v1/prepaid/topup") {
+      // Inert topup preview (src/prepaid-topup.ts): writer
+      // hard-disabled, validates + previews, stores nothing.
+      return handlePrepaidTopup(request, {
+        writer: createD1PrepaidTopupWriter(env.DB),
+        authenticate: (req) => authenticate(req, authDeps(env)),
+        loadKillSwitch: () => loadKillSwitchConfig(env),
+        nowMs: () => Date.now(),
       });
     }
     if (url.pathname === "/v1/entitlement/plus/signup") {
