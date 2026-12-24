@@ -53,14 +53,21 @@ export interface DailyPaidPool {
   providers: string[];
 }
 
-export const EMPTY_POOL: DailyPaidPool = {
+// PASS 370 selective hardening (nordicnode0012@gmail.com
+// Space index ab583d2f handler fail-closed, funding
+// 7b21732a totals frozen vs main deaf605; repo-native, not
+// verbatim): the shared $0 pool is frozen. Every fail-closed
+// read returns this one object, so a caller mutating it (or
+// its providers) would have poisoned every later $0 read
+// into a funded pool.
+export const EMPTY_POOL: DailyPaidPool = Object.freeze({
   day: "",
   poolUsdMicros: 0,
   yesterdayRevenueUsdMicros: null,
   creditsAllottedUsdMicros: null,
   fixedInfraUsdMicros: null,
-  providers: [],
-};
+  providers: Object.freeze([]) as unknown as string[],
+});
 
 // PASS 275 selective hardening (nordicnode0012@gmail.com Space 52
 // files PASS 275 tar 9c6c92d5 vs 82dcd9a; Space publishes no

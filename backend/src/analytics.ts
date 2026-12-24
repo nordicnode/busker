@@ -163,10 +163,32 @@ export async function consumeAnalyticsBatch(
 ): Promise<AnalyticsBatchResult> {
   const dbTimeoutMs = resolveAnalyticsDbTimeoutMs(options?.dbTimeoutMs);
   const result: AnalyticsBatchResult = { accepted: 0, dropped: 0, retried: 0 };
+  // PASS 370 selective (index ab583d2f handler fail-closed vs
+  // main deaf605; repo-native, not verbatim): a batch/binding
+  // the consumer cannot even read is ack-dropped whole,
+  // storing nothing, instead of throwing and wedging the
+  // queue slot on a poison batch. A present DB that fails
+  // still retries per message below, exactly as before.
+  if (!Array.isArray(messages)) return result;
+  let dbReady = false;
+  try {
+    dbReady = typeof db?.prepare === "function";
+  } catch {
+    dbReady = false;
+  }
   for (const message of messages) {
-    const counter = parseAnalyticsMessage(message.body, today);
+    let body: unknown;
+    try {
+      body = message.body;
+    } catch {
+      result.dropped++;
+      continue;
+    }
+    const counter = dbReady ? parseAnalyticsMessage(body, today) : null;
     if (!counter) {
-      message.ack();
+      try {
+        message.ack();
+      } catch { /* poison ack must not wedge the batch */ }
       result.dropped++;
       continue;
     }
@@ -206,10 +228,14 @@ export async function consumeAnalyticsBatch(
       } finally {
         if (timer !== undefined) clearTimeout(timer);
       }
-      message.ack();
+      try {
+        message.ack();
+      } catch { /* stored; a poison ack must not wedge the batch */ }
       result.accepted++;
     } catch {
-      message.retry();
+      try {
+        message.retry();
+      } catch { /* poison retry must not wedge the batch */ }
       result.retried++;
     }
   }
