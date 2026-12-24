@@ -102,6 +102,19 @@ export const PLACEHOLDER_HOUSE_CREATIVES = Object.freeze([
   { id: "sponsor", headline: "Sponsor Busker to reach terminal-first developers", displayDomain: "busker.example", destinationUrl: "https://busker.example/sponsor", advertiser: "Busker", status: "pending", approvedBy: null, approvedAt: null, impressionId: null },
 ].map(Object.freeze));
 
+// Earliest of expiresAt/expires_at, preserving a junk spelling
+// verbatim so validateCreative still rejects it (never laundered
+// away by a valid twin field).
+function normalizedExpiry(c) {
+  const fields = expiryFields(c);
+  if (!fields.present) return null;
+  if (fields.invalid) {
+    try { return c.expiresAt ?? c.expires_at ?? null; }
+    catch { return "invalid"; }
+  }
+  return fields.expiryMs;
+}
+
 // Accept camelCase or Python snake_case fields; apply Python defaults.
 export function normalizeCreative(c = {}) {
   if (!c || typeof c !== "object" || Array.isArray(c)) c = {};
@@ -115,7 +128,7 @@ export function normalizeCreative(c = {}) {
     approvedBy: c.approvedBy ?? c.approved_by ?? null,
     approvedAt: c.approvedAt ?? c.approved_at ?? null,
     impressionId: c.impressionId ?? c.impression_id ?? null,
-    expiresAt: c.expiresAt ?? c.expires_at ?? null,
+    expiresAt: normalizedExpiry(c),
   };
 }
 
@@ -141,24 +154,66 @@ const codePointLength = (text) => [...String(text)].length;
 // no expiry known (legacy). Present-but-junk, or present with no
 // host clock to prove it unexpired, fails closed; at/after the
 // expiry instant the creative is dead and rotation must skip it.
-export function creativeExpiryReason(creative, nowMs) {
-  let raw;
-  try {
-    raw = creative?.expiresAt ?? creative?.expires_at ?? null;
-  } catch { return "creative_expiry_invalid"; }
-  if (raw === null || raw === undefined) return null;
-  let expiryMs = null;
-  if (Number.isSafeInteger(raw) && raw > 0) expiryMs = raw;
-  else if (typeof raw === "string" &&
-      /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})?)?$/
-        .test(raw.trim())) {
-    const parsed = Date.parse(raw.trim());
-    if (Number.isFinite(parsed)) expiryMs = parsed;
+
+// Strict expiry parse (Space171 expiry remainder): epoch ms safe
+// integer > 0, an ISO date (UTC midnight), or an ISO datetime WITH
+// timezone. Calendar dates are real (2026-02-31 is junk, not
+// 2026-03-03), times/offsets are in range, and a timezone-less
+// datetime is junk: its instant depends on the host zone, so it
+// cannot prove a creative unexpired. Returns epoch ms or null.
+const EXPIRY_ISO =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:?\d{2}))?$/;
+function parseExpiryMs(raw) {
+  if (Number.isSafeInteger(raw) && raw > 0) return raw;
+  if (typeof raw !== "string") return null;
+  const m = EXPIRY_ISO.exec(raw.trim());
+  if (!m) return null;
+  const [, y, mo, d, hh, mm, ss, frac, tz] = m;
+  const year = +y, month = +mo, day = +d;
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (probe.getUTCFullYear() !== year ||
+      probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day)
+    return null;
+  if (hh === undefined) return probe.getTime();
+  const hour = +hh, minute = +mm, second = ss === undefined ? 0 : +ss;
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  let offsetMs = 0;
+  if (tz !== "Z") {
+    const digits = tz.slice(1).replace(":", "");
+    const oh = +digits.slice(0, 2), om = +digits.slice(2);
+    if (oh > 14 || om > 59 || (oh === 14 && om !== 0)) return null;
+    offsetMs = (tz[0] === "-" ? -1 : 1) * (oh * 60 + om) * 60_000;
   }
-  if (expiryMs === null) return "creative_expiry_invalid";
+  const ms = frac === undefined ? 0 : +frac.padEnd(3, "0");
+  return Date.UTC(year, month - 1, day, hour, minute, second, ms) - offsetMs;
+}
+// Both spellings may be present: the earliest expiry governs and
+// a junk spelling is never hidden by a valid one. Returns
+// {present, invalid, expiryMs} with expiryMs the earliest parsed.
+function expiryFields(creative) {
+  let camel, snake;
+  try {
+    camel = creative?.expiresAt;
+    snake = creative?.expires_at;
+  } catch { return { present: true, invalid: true, expiryMs: null }; }
+  const raws = [camel, snake].filter((v) => v !== null && v !== undefined);
+  if (!raws.length) return { present: false, invalid: false, expiryMs: null };
+  let expiryMs = null;
+  for (const raw of raws) {
+    const parsed = parseExpiryMs(raw);
+    if (parsed === null) return { present: true, invalid: true, expiryMs: null };
+    expiryMs = expiryMs === null ? parsed : Math.min(expiryMs, parsed);
+  }
+  return { present: true, invalid: false, expiryMs };
+}
+
+export function creativeExpiryReason(creative, nowMs) {
+  const fields = expiryFields(creative);
+  if (!fields.present) return null;
+  if (fields.invalid) return "creative_expiry_invalid";
   if (!Number.isSafeInteger(nowMs) || nowMs < 0)
     return "creative_expiry_unknown";
-  return nowMs >= expiryMs ? "creative_expired" : null;
+  return nowMs >= fields.expiryMs ? "creative_expired" : null;
 }
 
 export function validateCreative(input) {
@@ -198,6 +253,7 @@ export function validateCreative(input) {
   // URLs keep the domain_mismatch taxonomy).
   else if (parsed.username || parsed.password)
     errors.push("destination_not_https");
+  if (expiryFields(c).invalid) errors.push("creative_expiry_invalid");
   if (c.impressionId !== null &&
       (typeof c.impressionId !== "string" || !c.impressionId ||
        hasControls(c.impressionId) || c.impressionId.includes(";")))
@@ -221,6 +277,8 @@ export function isEligible(input = {}) {
   const hasEligiblePaid = read("has_eligible_paid") ??
     read("hasEligiblePaid") ?? false;
   const creative = read("creative") ?? null;
+  let nowMs = read("nowMs");
+  nowMs ??= read("now_ms");
   const reasons = [];
   const routeReason = routeAdsReason(route);
   if (routeReason) reasons.push(routeReason);
@@ -236,8 +294,11 @@ export function isEligible(input = {}) {
       (!Number.isFinite(width) || width < MIN_WIDTH))
     reasons.push(ELIGIBILITY_REASONS.width);
   if (hasEligiblePaid) reasons.push(ELIGIBILITY_REASONS.paidPrecedence);
-  if (creative !== null && creative !== undefined)
+  if (creative !== null && creative !== undefined) {
     reasons.push(...validateCreative(creative));
+    const expiry = creativeExpiryReason(creative, nowMs);
+    if (expiry && !reasons.includes(expiry)) reasons.push(expiry);
+  }
   return { eligible: reasons.length === 0, reasons };
 }
 
@@ -305,10 +366,11 @@ function truncateCells(text, cells) {
   return out + "…";
 }
 
-export function renderSlot(input, { width, linkMode = "plain", link_mode } = {}) {
+export function renderSlot(input, { width, linkMode = "plain", link_mode, nowMs, now_ms } = {}) {
   const c = normalizeCreative(input);
   linkMode = link_mode ?? linkMode;
-  if (!Number.isFinite(width) || width < MIN_WIDTH || validateCreative(c).length) return null;
+  if (!Number.isFinite(width) || width < MIN_WIDTH || validateCreative(c).length ||
+      creativeExpiryReason(c, nowMs ?? now_ms)) return null;
   if (linkMode !== "plain" && linkMode !== "osc8")
     throw new Error(`unknown link_mode: ${JSON.stringify(linkMode)}`);
   const prefix = `${LABEL} ${c.advertiser}: `;

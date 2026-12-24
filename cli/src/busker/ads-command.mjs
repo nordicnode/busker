@@ -152,9 +152,10 @@ function creativeErrors(creative, nowMs) {
         (typeof creative.approvedAt === "number" &&
           Number.isFinite(creative.approvedAt))))
     return ["approved_without_approver"];
-  if (!renderableHouseAd(creative)) return ["invalid_creative"];
   const expiry = creativeExpiryReason(creative, nowMs);
-  return expiry ? [expiry] : [];
+  if (expiry) return [expiry];
+  if (!renderableHouseAd(creative, nowMs)) return ["invalid_creative"];
+  return [];
 }
 
 // Pure decision: no I/O. `creatives` defaults to the placeholders.
@@ -274,6 +275,7 @@ export function nextAd(opts = {}) {
   const row = renderHouseAd(creative, {
     link: linkMode === "osc8",
     width,
+    nowMs,
   });
   return {
     eligible: row !== null,

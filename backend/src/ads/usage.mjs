@@ -42,6 +42,7 @@ import {
   turnCountReason,
   PLACEHOLDER_HOUSE_CREATIVES,
   VIEWABLE_FOCUS_MS,
+  creativeExpiryReason,
   validateCreative,
 } from "./house.mjs";
 
@@ -102,7 +103,8 @@ function isPlaceholderDestination(creative) {
 
 // Creative transparency summary: ids + status + servable only.
 // Destinations, headlines, and commercial terms never leave here.
-export function summarizeCreatives(creatives = PLACEHOLDER_HOUSE_CREATIVES) {
+export function summarizeCreatives(
+  creatives = PLACEHOLDER_HOUSE_CREATIVES, nowMs = null) {
   if (!Array.isArray(creatives))
     return { valid: false, total: 0, house: 0, suppressed: 0,
              servable: 0, creatives: [] };
@@ -119,7 +121,8 @@ export function summarizeCreatives(creatives = PLACEHOLDER_HOUSE_CREATIVES) {
     }
     house += 1;
     const ok = !isPlaceholderDestination(creative) &&
-      validateCreative(creative).length === 0;
+      validateCreative(creative).length === 0 &&
+      creativeExpiryReason(creative, nowMs) === null;
     if (ok) servable += 1;
     rows.push({
       id,
@@ -147,12 +150,13 @@ export function adsUsage({
   creatives = PLACEHOLDER_HOUSE_CREATIVES,
   poolUsdMicros = null,
   dailyPaidPoolUsdMicros = null,
+  nowMs = null,
 } = {}) {
   // Junk kill-switch shape pauses (Space159): only explicit
   // false/null/undefined reads live; "paused"/1/{} never serve.
   const paused = !(killSwitch === false || killSwitch === null ||
     killSwitch === undefined);
-  const summary = summarizeCreatives(creatives);
+  const summary = summarizeCreatives(creatives, nowMs);
 
   // Counters: host-supplied daily totals for this user. Missing or
   // corrupt counters fail closed to zeros + dataQuality flag —

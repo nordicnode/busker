@@ -318,12 +318,12 @@ export function createD1HouseCounters(
     return counts;
   }
 
-  async function recordEvent(rawEvent = {}, { now = 0 } = {}) {
+  async function recordEvent(rawEvent = {}, { now = 0, nowMs = null } = {}) {
     if (rawEvent === null || typeof rawEvent !== "object" ||
         Array.isArray(rawEvent))
       return { status: 422, counted: false, errors: ["event_invalid"] };
     const event = sanitizeImpressionEvent(rawEvent);
-    const errors = validateImpressionEvent(event, creatives);
+    const errors = validateImpressionEvent(event, creatives, nowMs);
     if (errors.length) return { status: 422, counted: false, errors };
     const bucket = {
       installDayHash: event.installDayHash,

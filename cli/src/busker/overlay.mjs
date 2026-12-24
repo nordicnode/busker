@@ -276,24 +276,66 @@ export const turnCountReason = (turnCount) =>
 // House expiry (Space171, backend house.mjs mirror): expiresAt/
 // expires_at epoch ms or ISO; absent = no expiry known, junk or
 // unprovable (no host clock) fails closed, at/after expiry dead.
-export function creativeExpiryReason(creative, nowMs) {
-  let raw;
-  try {
-    raw = creative?.expiresAt ?? creative?.expires_at ?? null;
-  } catch { return "creative_expiry_invalid"; }
-  if (raw === null || raw === undefined) return null;
-  let expiryMs = null;
-  if (Number.isSafeInteger(raw) && raw > 0) expiryMs = raw;
-  else if (typeof raw === "string" &&
-      /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})?)?$/
-        .test(raw.trim())) {
-    const parsed = Date.parse(raw.trim());
-    if (Number.isFinite(parsed)) expiryMs = parsed;
+
+// Strict expiry parse (Space171 expiry remainder): epoch ms safe
+// integer > 0, an ISO date (UTC midnight), or an ISO datetime WITH
+// timezone. Calendar dates are real (2026-02-31 is junk, not
+// 2026-03-03), times/offsets are in range, and a timezone-less
+// datetime is junk: its instant depends on the host zone, so it
+// cannot prove a creative unexpired. Returns epoch ms or null.
+const EXPIRY_ISO =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:?\d{2}))?$/;
+function parseExpiryMs(raw) {
+  if (Number.isSafeInteger(raw) && raw > 0) return raw;
+  if (typeof raw !== "string") return null;
+  const m = EXPIRY_ISO.exec(raw.trim());
+  if (!m) return null;
+  const [, y, mo, d, hh, mm, ss, frac, tz] = m;
+  const year = +y, month = +mo, day = +d;
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (probe.getUTCFullYear() !== year ||
+      probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day)
+    return null;
+  if (hh === undefined) return probe.getTime();
+  const hour = +hh, minute = +mm, second = ss === undefined ? 0 : +ss;
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  let offsetMs = 0;
+  if (tz !== "Z") {
+    const digits = tz.slice(1).replace(":", "");
+    const oh = +digits.slice(0, 2), om = +digits.slice(2);
+    if (oh > 14 || om > 59 || (oh === 14 && om !== 0)) return null;
+    offsetMs = (tz[0] === "-" ? -1 : 1) * (oh * 60 + om) * 60_000;
   }
-  if (expiryMs === null) return "creative_expiry_invalid";
+  const ms = frac === undefined ? 0 : +frac.padEnd(3, "0");
+  return Date.UTC(year, month - 1, day, hour, minute, second, ms) - offsetMs;
+}
+// Both spellings may be present: the earliest expiry governs and
+// a junk spelling is never hidden by a valid one. Returns
+// {present, invalid, expiryMs} with expiryMs the earliest parsed.
+function expiryFields(creative) {
+  let camel, snake;
+  try {
+    camel = creative?.expiresAt;
+    snake = creative?.expires_at;
+  } catch { return { present: true, invalid: true, expiryMs: null }; }
+  const raws = [camel, snake].filter((v) => v !== null && v !== undefined);
+  if (!raws.length) return { present: false, invalid: false, expiryMs: null };
+  let expiryMs = null;
+  for (const raw of raws) {
+    const parsed = parseExpiryMs(raw);
+    if (parsed === null) return { present: true, invalid: true, expiryMs: null };
+    expiryMs = expiryMs === null ? parsed : Math.min(expiryMs, parsed);
+  }
+  return { present: true, invalid: false, expiryMs };
+}
+
+export function creativeExpiryReason(creative, nowMs) {
+  const fields = expiryFields(creative);
+  if (!fields.present) return null;
+  if (fields.invalid) return "creative_expiry_invalid";
   if (!Number.isSafeInteger(nowMs) || nowMs < 0)
     return "creative_expiry_unknown";
-  return nowMs >= expiryMs ? "creative_expired" : null;
+  return nowMs >= fields.expiryMs ? "creative_expired" : null;
 }
 
 export function houseAdEligibility({
@@ -341,7 +383,8 @@ export function noColorRequested(env) {
 // (Space135 parity, merged main); the backend validateCreative
 // rejects them outright, so a format-carrying creative never
 // reaches the CLI from the server in the first place.
-export function renderableHouseAd(ad) {
+export function renderableHouseAd(ad, nowMs = null) {
+  if (creativeExpiryReason(ad, nowMs)) return null;
   return validateAdCreative(ad);
 }
 
@@ -396,8 +439,8 @@ function truncateCells(text, cells) {
   return out + "…";
 }
 
-export function renderHouseAd(ad, { link = true, width, env } = {}) {
-  const c = renderableHouseAd(ad);
+export function renderHouseAd(ad, { link = true, width, env, nowMs = null } = {}) {
+  const c = renderableHouseAd(ad, nowMs);
   if (!c) return null;
   const prefix = `[Ad] ${HOUSE_AD_LABEL} — ${c.advertiser}: `;
   const suffix = ` (${c.displayDomain})`;
@@ -428,6 +471,7 @@ export async function fetchHouseAdLine({
   tags,
   link = true,
   width,
+  nowMs = null,
 } = {}) {
   // Strict switches: junk ads flag stays off, junk kill-switch
   // value pauses (fail closed, env-config-ad.mjs).
@@ -448,5 +492,5 @@ export async function fetchHouseAdLine({
   if (!q) return null;
   const { body, error } = await getJson(`/v1/ads/next?${q}`, { env, fetchFn, readFile });
   if (error || !body?.ad) return null;
-  return renderHouseAd(body.ad, { link, width, env });
+  return renderHouseAd(body.ad, { link, width, env, nowMs });
 }

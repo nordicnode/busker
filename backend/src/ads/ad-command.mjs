@@ -13,7 +13,9 @@
 // performs no network I/O and launches nothing by default; the host
 // supplies the real platform opener on landing.
 
-import { LABEL, normalizeCreative, validateCreative } from "./house.mjs";
+import {
+  LABEL, creativeExpiryReason, normalizeCreative, validateCreative,
+} from "./house.mjs";
 
 export const AD_COMMAND = "/ad";
 
@@ -51,9 +53,14 @@ export function resolveAdOpen(stored, { now = null } = {}) {
   if (errors.length)
     return { ok: false, reasons: errors,
              creativeId: creative.id || null, destinationUrl: null };
-  const expiresAt = stored.expiresAt ?? stored.expires_at ?? null;
-  if (expiresAt !== null && now !== null && now >= expiresAt)
-    return { ok: false, reasons: ["stored_creative_expired"],
+  // Expiry remainder: junk expiry, an ISO expiry, or an expiry
+  // with no host clock to prove it unexpired never opens (the
+  // old numeric-only check opened all three).
+  const expiry = creativeExpiryReason(stored, now);
+  if (expiry)
+    return { ok: false,
+             reasons: [expiry === "creative_expired"
+               ? "stored_creative_expired" : expiry],
              creativeId: creative.id, destinationUrl: null };
   return {
     ok: true,
