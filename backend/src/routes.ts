@@ -166,6 +166,19 @@ import type { UsageLedgerPort } from "./usage-ledger.ts";
 //   not_dispatched so no stranded hold outlives the refusal.
 //   A guest-quota reserve landing late still burns quota
 //   (complete/release never refund, by design).
+// - PASS 331 selective hardening (nordicnode0012@gmail.com
+//   Space59 PASS 331 tar 8be214ea vs 0edd2d7, completions
+//   9aa74013, repo-native): every post-admission RPC is
+//   bounded in time — budget settle, pool-alert status /
+//   observe, cache-alert observe, usage-ledger record,
+//   over-cap guard and the hold-heartbeat poke each race
+//   POST_ADMISSION_RPC_TIMEOUT_MS (lower-only override). A
+//   hung post-admission dep previously hung the response
+//   forever after money had already moved; now settle
+//   timeout is a failed settle (never retried, reservation
+//   expiry charges the full hold), the contained observers
+//   fail into their existing swallow, a late landing is
+//   ignored and a late rejection is swallowed.
 
 /** Reserve TTL the heartbeat cadence is derived from. */
 export const RESERVE_TTL_MS = 600_000;
@@ -218,6 +231,30 @@ export function resolveAdmissionRpcTimeoutMs(value: unknown): number {
   return value as number;
 }
 
+/** Hard ceiling for one post-admission RPC; deps may only
+ * lower it. */
+export const POST_ADMISSION_RPC_TIMEOUT_MS = 2_000;
+const POST_ADMISSION_TIMED_OUT =
+  Symbol("busker.routes.post_admission_timed_out");
+
+/** Lower-only post-admission override:
+ * 1..POST_ADMISSION_RPC_TIMEOUT_MS, else the dep is not
+ * accepted (a slower bound could hang a settled response, or
+ * a hold, past every other guard). */
+export function resolvePostAdmissionRpcTimeoutMs(
+  value: unknown,
+): number {
+  if (value === undefined) return POST_ADMISSION_RPC_TIMEOUT_MS;
+  if (
+    !Number.isSafeInteger(value) ||
+    (value as number) < 1 ||
+    (value as number) > POST_ADMISSION_RPC_TIMEOUT_MS
+  ) {
+    throw new Error("completions_dep_not_accepted");
+  }
+  return value as number;
+}
+
 function admissionRpcTimeoutMs(deps: RouteDeps): number {
   return resolveAdmissionRpcTimeoutMs(deps.admissionRpcTimeoutMs);
 }
@@ -253,6 +290,44 @@ async function boundedAdmission<T>(
         );
       }
       throw new Error("admission_rpc_timed_out");
+    }
+    return raced;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function postAdmissionRpcTimeoutMs(deps: RouteDeps): number {
+  return resolvePostAdmissionRpcTimeoutMs(
+    deps.postAdmissionRpcTimeoutMs,
+  );
+}
+
+/** Race one post-admission RPC against its bound. Timeout
+ * throws post_admission_rpc_timed_out into the caller's
+ * existing contained/fail-closed catch; a late landing is
+ * ignored and a late rejection is swallowed, never
+ * unhandled. */
+async function boundedPostAdmission<T>(
+  op: Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  const tracked = Promise.resolve(op);
+  tracked.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raced = await Promise.race([
+      tracked,
+      new Promise<typeof POST_ADMISSION_TIMED_OUT>((resolve) => {
+        timer = setTimeout(
+          () => resolve(POST_ADMISSION_TIMED_OUT),
+          timeoutMs,
+        );
+        (timer as { unref?: () => void }).unref?.();
+      }),
+    ]);
+    if (raced === POST_ADMISSION_TIMED_OUT) {
+      throw new Error("post_admission_rpc_timed_out");
     }
     return raced;
   } finally {
@@ -375,6 +450,13 @@ export interface RouteDeps {
   holdHeartbeat?: () => Promise<unknown>;
   /** Lower-only heartbeat period, 1..HEARTBEAT_MS. */
   heartbeatMs?: number;
+  /** PASS 331: lower-only bound for each post-admission RPC
+   * (settle, pool/cache alert observe, usage-ledger record,
+   * over-cap guard, heartbeat poke),
+   * 1..POST_ADMISSION_RPC_TIMEOUT_MS. A junk value fails
+   * settle closed and the contained observers into their
+   * existing swallow. */
+  postAdmissionRpcTimeoutMs?: number;
   /**
    * usage_ledger writer (src/usage-ledger.ts). Index always sets
    * the D1 store; omitted only in unit tests. One row per
@@ -556,7 +638,10 @@ function parseCompletionRequestInner(value: unknown): CompletionRequest | null {
 
 /** Observe pool alerts from real budget state only. Unknown state
  * observes null (reconciles nothing); a $0 pool is exhausted
- * regardless of settled/reserved. Observe failure never spends. */
+ * regardless of settled/reserved. Observe failure never spends.
+ * Both RPCs race the lower of the admission (PASS 328) and
+ * post-admission (PASS 331) bounds: this runs on both sides of
+ * admission, so either lower-only override must bind it. */
 async function observePoolAlerts(
   deps: RouteDeps,
   pool: DailyPaidPool,
@@ -576,7 +661,10 @@ async function observePoolAlerts(
     const status = typeof statusFn === "function"
       ? await boundedAdmission(
           Promise.resolve(statusFn.call(budget)),
-          admissionRpcTimeoutMs(deps),
+          Math.min(
+            admissionRpcTimeoutMs(deps),
+            postAdmissionRpcTimeoutMs(deps),
+          ),
         )
       : null;
     const alerts =
@@ -600,7 +688,10 @@ async function observePoolAlerts(
           : null;
     await boundedAdmission(
       Promise.resolve(alertPort.observe("pool_status", alerts)),
-      admissionRpcTimeoutMs(deps),
+      Math.min(
+        admissionRpcTimeoutMs(deps),
+        postAdmissionRpcTimeoutMs(deps),
+      ),
     );
   } catch {
     // Alert observation is not admission authority; the critical
@@ -625,7 +716,10 @@ async function guardOverCap(
     if (!guard) return;
     const handle = guard.onProviderOverCap;
     if (typeof handle !== "function") return;
-    await handle.call(guard, event);
+    await boundedPostAdmission(
+      Promise.resolve(handle.call(guard, event)),
+      postAdmissionRpcTimeoutMs(deps),
+    );
   } catch {
     // The guard latches itself on its own failures; a guard that
     // throws past that is a bug and must not turn into a 500 here.
@@ -1273,7 +1367,11 @@ export async function handleCompletions(
         parsed.sessionId, inputTokens, cachedTokens, pinOwner, Date.now(),
       );
       if (rec.ok) {
-        await observeCacheAlerts({ alerts: alertsDep, stats: rec.stats });
+        await observeCacheAlerts({
+          alerts: alertsDep,
+          stats: rec.stats,
+          observeTimeoutMs: deps.postAdmissionRpcTimeoutMs,
+        });
       }
     } catch {
       // Cache alert verdict never changes admission/settle.
@@ -1302,17 +1400,20 @@ export async function handleCompletions(
     try {
       const record = ledger.record;
       if (typeof record !== "function") return;
-      await record.call(ledger, {
-        id,
-        userId: claims.sub,
-        ts: new Date().toISOString(),
-        route: pinnedRoute,
-        model: result?.model ?? parsed.model ?? "unknown",
-        inputTokens: result?.inputTokens ?? 0,
-        cachedTokens: result?.cachedTokens ?? 0,
-        outputTokens: result?.outputTokens ?? 0,
-        costUsdMicros,
-      });
+      await boundedPostAdmission(
+        Promise.resolve(record.call(ledger, {
+          id,
+          userId: claims.sub,
+          ts: new Date().toISOString(),
+          route: pinnedRoute,
+          model: result?.model ?? parsed.model ?? "unknown",
+          inputTokens: result?.inputTokens ?? 0,
+          cachedTokens: result?.cachedTokens ?? 0,
+          outputTokens: result?.outputTokens ?? 0,
+          costUsdMicros,
+        })),
+        postAdmissionRpcTimeoutMs(deps),
+      );
     } catch {
       // Metrics write never changes admission/settle/response.
     }
@@ -1738,7 +1839,15 @@ export async function handleCompletions(
     settleAttempted = true;
     try {
       if (!budgetSettle) return false;
-      await budgetSettle(reservationId, amount, { costSource });
+      // PASS 331: a hung settle is a failed settle — never
+      // retried (settleAttempted already latched), reservation
+      // expiry charges the full hold, same worst case.
+      await boundedPostAdmission(
+        Promise.resolve(
+          budgetSettle(reservationId, amount, { costSource }),
+        ),
+        postAdmissionRpcTimeoutMs(deps),
+      );
       return true;
     } catch {
       return false;
@@ -1973,8 +2082,10 @@ export async function handleCompletions(
     const poke = holdHeartbeat;
     heartbeatTimer = setInterval(() => {
       if (!attemptActive || leaseCode !== null) return;
-      Promise.resolve()
-        .then(() => poke.call(deps))
+      boundedPostAdmission(
+        Promise.resolve().then(() => poke.call(deps)),
+        postAdmissionRpcTimeoutMs(deps),
+      )
         .then((verdict) => {
           const code = definitiveHoldLossCode(verdict);
           if (code !== null && attemptActive && leaseCode === null) {
