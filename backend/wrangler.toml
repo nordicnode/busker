@@ -33,6 +33,15 @@ PROMO_MODELS = ""
 # Prepaid caps lower-only vs $1/day + $10/mo hard caps (src/prepaid.ts).
 PREPAID_DAILY_CAP_USD_MICROS = "1000000"
 PREPAID_MONTHLY_CAP_USD_MICROS = "10000000"
+# Abuse limits (src/abuse-limiter.ts) are HAL-SET secrets/vars with
+# NO defaults in code: ABUSE_DEVICE_REQ_PER_MIN,
+# ABUSE_ACCOUNT_REQ_PER_MIN, ABUSE_DEVICE_CONCURRENCY,
+# ABUSE_ACCOUNT_CONCURRENCY, ABUSE_ACCOUNT_DAILY_COST_MICROS,
+# ABUSE_COHORT_{PROBATIONARY,ESTABLISHED,RESTRICTED}_DAILY_MICROS,
+# ABUSE_TIGHTEN_BPS_{THROTTLED,DEGRADED}, ABUSE_WATCH_BPS,
+# ABUSE_LEASE_TTL_MS. Until every one is set, paid Free/Guest is
+# denied abuse_params_unset (fail closed). ABUSE_NETWORK_LAYER_ENABLED
+# must stay unset/"false": no coarse network-bucket source exists yet.
 
 [triggers]
 crons = ["5 0 * * *"]
@@ -52,6 +61,7 @@ bindings = [
   { name = "USER_BUDGET", class_name = "UserBudget" },
   { name = "GLOBAL_BUDGET", class_name = "GlobalBudget" },
   { name = "GUEST_QUOTA", class_name = "GuestQuota" },
+  { name = "ABUSE_LIMITER", class_name = "AbuseLimiter" },
 ]
 
 [[migrations]]
@@ -65,6 +75,10 @@ new_sqlite_classes = ["GlobalBudget"]
 [[migrations]]
 tag = "v3"
 new_sqlite_classes = ["GuestQuota"]
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["AbuseLimiter"]
 
 [[queues.producers]]
 binding = "ANALYTICS_QUEUE"
@@ -171,6 +185,7 @@ bindings = [
   { name = "USER_BUDGET", class_name = "UserBudget" },
   { name = "GLOBAL_BUDGET", class_name = "GlobalBudget" },
   { name = "GUEST_QUOTA", class_name = "GuestQuota" },
+  { name = "ABUSE_LIMITER", class_name = "AbuseLimiter" },
 ]
 
 [[env.prod.queues.producers]]

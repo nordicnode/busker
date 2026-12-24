@@ -66,6 +66,11 @@ import { createKvPaidPauseWriter, OverCapGuard } from "./over-cap-guard.ts";
 import { SessionTracker } from "./session.ts";
 import { createD1UsageLedger } from "./usage-ledger.ts";
 import { sponsorPoolConfigView } from "./sponsor-pool-usage.ts";
+import { createAbuseLimiterPort } from "./abuse-limiter.ts";
+import {
+  rateLimitConfigFromEnv,
+  rateLimitConfigValid,
+} from "./abuse/rate-limit.ts";
 
 // House ads stay disabled until HAL flips this on approved
 // destinations/approver (Mikey's call). Placeholder creatives are
@@ -92,6 +97,7 @@ function overCapGuardFor(env: Env): OverCapGuard {
 export { UserBudget } from "./budget/user-budget.ts";
 export { GlobalBudget } from "./budget/global-budget.ts";
 export { GuestQuota } from "./guest-quota.ts";
+export { AbuseLimiter } from "./abuse-limiter.ts";
 
 // Backend Worker. Wired: /health, /v1/config, /v1/usage,
 // /v1/transparency (public aggregates), nightly pool cron,
@@ -131,10 +137,12 @@ export { GuestQuota } from "./guest-quota.ts";
 // joined always false, identity fields refused, state
 // server-derived from kill-switch + runtime, both signup
 // switches required for the open preview).
-// DATA lane modules landed, not yet traffic-wired: abuse rate
-// limits (src/abuse/, HAL-SET env, params_unset denies all; needs
-// DO serialisation before gating), telemetry rollup/retention
-// (src/telemetry-rollup.ts, migration 0006). Open Books daily
+// Abuse rate limits (src/abuse/ + src/abuse-limiter.ts) gate
+// paid Free/Guest completions through a singleton DO: HAL-SET
+// ABUSE_* env, no defaults, params_unset (or absent binding/
+// secret) denies paid traffic fail-closed; BYOK/promo/Plus
+// exempt. Telemetry rollup/retention (src/telemetry-rollup.ts,
+// migration 0006) is landed, not yet traffic-wired. Open Books daily
 // aggregate (src/open-books-daily.ts) is wired inert into
 // transparency as a provisional preview (published/hosting hard
 // false, record null with blockers when unprovable); the static
@@ -212,6 +220,12 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
     overCapGuard: overCapGuardFor(env),
     // usage_ledger writer feeding transparency cache metrics.
     usageLedger: createD1UsageLedger(env.DB),
+    // Abuse limiter DO port; absent binding/secret or unset
+    // HAL-SET limits deny paid Free/Guest fail-closed.
+    abuseLimiter: createAbuseLimiterPort({
+      namespace: env.ABUSE_LIMITER,
+      hmacSecret: env.SESSION_JWT_SECRET || undefined,
+    }),
     // Hold heartbeat coordinator (PASS 324 production wiring):
     // the GlobalBudget DO renews this request's reservation
     // lease while its paid attempt runs; definitive loss
@@ -324,6 +338,19 @@ export default {
           // cleared only, house never revenue, $1/day hard
           // cap, over-cap unspendable. No sponsor claimed.
           sponsor_pool: sponsorPoolConfigView(),
+          // Abuse limiter terms: wired into paid Free/Guest,
+          // HAL-SET limits only. params_set false = paid
+          // denied abuse_params_unset until HAL sets ABUSE_*.
+          abuse: {
+            wired: true,
+            params_set: rateLimitConfigValid(
+              rateLimitConfigFromEnv(env as unknown as Record<string, string | undefined>),
+            ),
+            network_layer_enabled:
+              env.ABUSE_NETWORK_LAYER_ENABLED === "true",
+            applies_to: ["free", "guest"],
+            exempt: ["byok", "promo", "plus"],
+          },
           // BIZ first-run/retry/compaction (first25/
           // retry41/compaction41 selective): no-account
           // route choice, coarse same-route retry with

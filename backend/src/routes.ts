@@ -33,6 +33,7 @@ import {
 } from "./provider.ts";
 import { byokWiring, promoWiring } from "./biz-wiring.ts";
 import type { UsageLedgerPort } from "./usage-ledger.ts";
+import type { AbuseLimiterPort } from "./abuse-limiter.ts";
 
 // Request handlers for the first wired backend slice. Kept free of
 // Cloudflare imports so they unit-test under Node; index.ts injects the
@@ -475,6 +476,15 @@ export interface RouteDeps {
    * admission, settle, or the completion already paid for.
    */
   usageLedger?: UsageLedgerPort;
+  /**
+   * Abuse limiter (src/abuse-limiter.ts, plan 9). Index always
+   * sets the DO port (absent binding/secret/HAL-SET limits fail
+   * closed inside it); omitted only in unit tests of the pool
+   * logic. Gates paid Free/Guest before any pool/guest reserve,
+   * so a denial burns neither; the lease settles at the actual
+   * settled amount. BYOK/promo/Plus never reach it.
+   */
+  abuseLimiter?: AbuseLimiterPort;
   /** PASS 328: lower-only bound for each admission RPC (auth,
    * kill-switch, pool, alert gate, budget reserve, guest
    * quota), 1..ADMISSION_RPC_TIMEOUT_MS. A junk value fails
@@ -1848,6 +1858,32 @@ export async function handleCompletions(
   // Settle is attempted exactly once per reservation: a failed
   // settle is never retried as $0 (that could release real spend).
   let settleAttempted = false;
+  // Abuse lease (gate below): settled by settleOnce at the same
+  // amount on budget-settle success, or $0 by abuseSettleOnce
+  // on a pre-dispatch refusal. Declared here so settleOnce can
+  // close over it.
+  let abuseLeaseId: string | null = null;
+  let abuseSettle: AbuseLimiterPort["settle"] | null = null;
+  let abuseSettled = false;
+  const abuseSettleOnce = async (amount: number): Promise<void> => {
+    if (!abuseLeaseId || !abuseSettle || abuseSettled) return;
+    abuseSettled = true;
+    try {
+      // PASS 331 bound applies here too: a hung abuse settle
+      // must not wedge a completion whose budget already
+      // settled; the reservation stays counting until expiry.
+      await boundedPostAdmission(
+        Promise.resolve(
+          abuseSettle({ leaseId: abuseLeaseId, actualCostMicros: amount }),
+        ),
+        postAdmissionRpcTimeoutMs(deps),
+      );
+    } catch {
+      // Reservation stays counting until lease expiry; a settle
+      // failure never turns a refusal into an admission or
+      // blocks a completion already paid for.
+    }
+  };
   const settleOnce = async (
     amount: number,
     costSource: CostSource,
@@ -1858,18 +1894,115 @@ export async function handleCompletions(
       if (!budgetSettle) return false;
       // PASS 331: a hung settle is a failed settle — never
       // retried (settleAttempted already latched), reservation
-      // expiry charges the full hold, same worst case.
+      // expiry charges the full hold, same worst case. On
+      // success fall through to settle the abuse lease below.
       await boundedPostAdmission(
         Promise.resolve(
           budgetSettle(reservationId, amount, { costSource }),
         ),
         postAdmissionRpcTimeoutMs(deps),
       );
-      return true;
     } catch {
+      // Budget settle failed: money state unknown, so the
+      // abuse reservation stays counting (conservative).
       return false;
     }
+    await abuseSettleOnce(amount);
+    return true;
   };
+  // Abuse limiter (plan 9): admit before pool/guest reserve so
+  // a denial burns neither pool hold nor guest quota. The
+  // lease reserves the estimate in the daily counters and a
+  // concurrency slot; it settles at the actual settled amount
+  // inside settleOnce, or $0 on a pre-dispatch refusal below.
+  // A failed budget settle leaves the abuse reservation
+  // counting (conservative) rather than refunding on trust.
+  let abuseDep: RouteDeps["abuseLimiter"];
+  let abuseDepBroken = false;
+  try { abuseDep = deps.abuseLimiter; } catch { abuseDepBroken = true; }
+  if (abuseDepBroken || abuseDep !== undefined) {
+    let abuseAdmit: AbuseLimiterPort["admit"] | null = null;
+    try {
+      const admitFn: unknown = abuseDep?.admit;
+      const settleFn: unknown = abuseDep?.settle;
+      if (typeof admitFn === "function" && typeof settleFn === "function") {
+        abuseAdmit = (admitFn as AbuseLimiterPort["admit"]).bind(abuseDep);
+        abuseSettle = (settleFn as AbuseLimiterPort["settle"]).bind(abuseDep);
+      }
+    } catch { abuseAdmit = null; abuseSettle = null; }
+    // No identity = no admission: an unauthenticated paid
+    // request must not slip past per-account limits.
+    let admission: Awaited<ReturnType<AbuseLimiterPort["admit"]>> | null = null;
+    if (abuseAdmit && claims?.sub) {
+      const admit = abuseAdmit;
+      const subject = claims.sub;
+      try {
+        admission = await boundedAdmission(
+          Promise.resolve(admit({
+            subject,
+            estimatedCostMicros: parsed.maxCostUsdMicros,
+          })),
+          admissionRpcTimeoutMs(deps),
+          (late) => {
+            const raw = late as unknown as Record<string, unknown> | null;
+            if (raw?.allowed === true && typeof raw.leaseId === "string" &&
+                abuseSettle) {
+              void abuseSettle({
+                leaseId: raw.leaseId, actualCostMicros: 0,
+              }).catch(() => undefined);
+            }
+          },
+        );
+      } catch { admission = null; }
+    }
+    // Single-read snapshot of the decision shape.
+    let admitted = false;
+    let denyReason: unknown;
+    let denyRetry: unknown;
+    try {
+      const raw = admission as unknown as Record<string, unknown> | null;
+      if (raw?.allowed === true && typeof raw.leaseId === "string" &&
+          /^[A-Za-z0-9_-]{1,128}$/.test(raw.leaseId)) {
+        admitted = true;
+        abuseLeaseId = raw.leaseId;
+      } else {
+        denyReason = raw?.reason;
+        denyRetry = raw?.retryAfterSeconds;
+      }
+    } catch { admitted = false; }
+    if (!admitted) {
+      const reason =
+        typeof denyReason === "string" &&
+        [
+          "params_unset", "invalid_input", "killed_spend_cap",
+          "account_suspended", "store_unavailable", "device_velocity",
+          "account_velocity", "network_velocity", "device_concurrency",
+          "account_concurrency", "account_daily_cost", "cohort_daily_cost",
+        ].includes(denyReason)
+          ? denyReason
+          : "abuse_unavailable";
+      const unavailable =
+        reason === "params_unset" || reason === "store_unavailable" ||
+        reason === "invalid_input" || reason === "abuse_unavailable" ||
+        reason === "killed_spend_cap" || reason === "account_suspended";
+      return json(
+        {
+          error: reason === "params_unset"
+            ? "abuse_params_unset"
+            : unavailable ? "abuse_unavailable" : "abuse_rate_limited",
+          reason,
+          retry_after_seconds:
+            Number.isSafeInteger(denyRetry) && (denyRetry as number) >= 0
+              ? denyRetry : null,
+          message: unavailable
+            ? "Paid models are paused; promo and BYOK still work."
+            : "Too many paid requests; promo and BYOK still work.",
+          fallback: ["promo", "byok"],
+        },
+        unavailable ? 503 : 429,
+      );
+    }
+  }
   const reservePool = async (): Promise<ReserveDecision> => {
     if (!budgetReserve) {
       throw new Error("junk budget");
@@ -1946,6 +2079,7 @@ export async function handleCompletions(
         },
       });
     } catch {
+      await abuseSettleOnce(0);
       return json(
         { error: "budget_unavailable", fallback: ["promo", "byok"] },
         503,
@@ -1971,12 +2105,17 @@ export async function handleCompletions(
       authzAllowed = undefined;
     }
     if (typeof authzAllowed !== "boolean") {
+      await abuseSettleOnce(0);
       return json(
         { error: "budget_unavailable", fallback: ["promo", "byok"] },
         503,
       );
     }
     if (!authzAllowed) {
+      // Pool hold already released at $0 inside authz when one
+      // existed (which settled the abuse lease); this covers
+      // the pool-denied path where no settle ran. Idempotent.
+      await abuseSettleOnce(0);
       const poolDecision = decisionBox.current;
       return json(
         {
@@ -2008,6 +2147,7 @@ export async function handleCompletions(
     try {
       freeDecision = await reservePool();
     } catch {
+      await abuseSettleOnce(0);
       return json(
         { error: "budget_unavailable", fallback: ["promo", "byok"] },
         503,
@@ -2015,6 +2155,7 @@ export async function handleCompletions(
     }
     await observePoolAlerts(deps, pool, day);
     if (!freeDecision.allowed) {
+      await abuseSettleOnce(0);
       return json(
         {
           error: freeDecision.reason,
@@ -2029,6 +2170,7 @@ export async function handleCompletions(
   const decision = decisionBox.current;
   if (!decision || !decision.allowed) {
     // Unreachable: both branches return on refusal. Fail closed.
+    await abuseSettleOnce(0);
     return json({ error: "paid_pool_exhausted", fallback: ["promo", "byok"] }, 402);
   }
   const guestField =
