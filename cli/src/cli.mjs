@@ -35,7 +35,10 @@ export const BYOK_PROVIDERS = [
   { id: "anthropic", env: "ANTHROPIC_API_KEY", label: "Anthropic (direct user key)" },
   { id: "deepseek", env: "DEEPSEEK_API_KEY", label: "DeepSeek (direct user key)" },
   { id: "openai", env: "OPENAI_API_KEY", label: "OpenAI (paid)" },
-  { id: "google", env: "GOOGLE_API_KEY", label: "Google (paid)" },
+  // Aliases: AI Studio exports GEMINI_API_KEY, the AI SDK reads
+  // GOOGLE_GENERATIVE_AI_API_KEY; forkEnv maps either onto
+  // GOOGLE_API_KEY, so doctor must count them as configured.
+  { id: "google", env: "GOOGLE_API_KEY", aliases: ["GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"], label: "Google (paid)" },
   { id: "openrouter", env: "OPENROUTER_API_KEY", label: "OpenRouter (pinned routes)" },
 ];
 
@@ -43,20 +46,33 @@ export function byokStatus(env = process.env) {
   return BYOK_PROVIDERS.map((p) => ({
     ...p,
     // Presence only. The key value is never returned, printed or logged.
-    configured: typeof env[p.env] === "string" && env[p.env].trim().length > 0,
+    configured: [p.env, ...(p.aliases ?? [])].some(
+      (name) => typeof env[name] === "string" && env[name].trim().length > 0,
+    ),
   }));
 }
 
 export { detectGodotProject };
 
+const COMMAND_USAGE = {
+  doctor: "Usage: busker doctor — Node/Bun, BYOK key presence (names only), Godot detection, fork state.",
+  prewarm: "Usage: busker prewarm [--model provider/model] — pay first-run fork bootstrap cost up front.",
+  godot: "Usage: busker godot — Godot launch-wedge pack status for this directory (or a parent project).",
+  usage: "Usage: busker usage — tier / daily pool / your share from the backend (BUSKER_API_URL).",
+  run: "Usage: busker run [--model provider/model] <msg> — agent run via the OpenCode fork (BYOK).",
+  mini: "Usage: busker mini — interactive TUI via the OpenCode fork.",
+};
+
 export async function run(argv, { env = process.env, cwd = process.cwd(), out = console.log, err = console.error, fork = runFork, fetchFn = fetch, readiness = null } = {}) {
   const [cmd, ...rest] = argv;
+  const wantsHelp = rest[0] === "--help" || rest[0] === "-h" || rest[0] === "help";
   // Fork readiness gate: a clean checkout has upstream source but no
   // node_modules, and the first run used to die inside bun with a raw
   // module-not-found. Fail fast with the exact fix instead. Injected
   // forks (tests) skip the gate unless readiness is passed explicitly.
+  const forkState = () => readiness ?? (fork === runFork ? forkReadiness() : { ready: true });
   const forkGate = () => {
-    const state = readiness ?? (fork === runFork ? forkReadiness() : { ready: true });
+    const state = forkState();
     if (state.ready) return true;
     if (!state.installed) {
       out("OpenCode fork not installed: cli/upstream missing. See cli/README.md.");
@@ -75,6 +91,15 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     return 0;
   }
   if (FORK_COMMANDS.includes(cmd)) {
+    // `busker run --help` before deps are installed used to get the
+    // install gate instead of help. When the fork can start, its own
+    // full help wins (pass through); when it cannot, print the
+    // overlay usage plus the gate fix and exit 0 like any --help.
+    if (wantsHelp && !forkState().ready) {
+      out(COMMAND_USAGE[cmd] ?? `Usage: busker ${cmd} — OpenCode fork command (BYOK overlay).`);
+      forkGate();
+      return 0;
+    }
     if (!forkGate()) return 1;
     if (!isPrewarmed(env)) err(FIRST_RUN_NOTICE);
     const code = await fork(argv, { env, cwd });
@@ -86,6 +111,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     return code;
   }
   if (cmd === "usage") {
+    if (wantsHelp) { out(COMMAND_USAGE.usage); return 0; }
     // Tier/pool/share from the backend. JWT by env/file reference
     // only, never printed. House ad (disabled by default) renders
     // on stderr as labelled CLI chrome, separate from model output.
@@ -115,11 +141,26 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     // this only bootstraps (`models`); with --model provider/model it
     // also makes one tiny BYOK call from a temp dir so the provider
     // package installs too. Your key goes direct to the provider.
+    if (wantsHelp) { out(COMMAND_USAGE.prewarm); return 0; }
+    // Strict args: `busker prewarm --help` / junk args used to start
+    // a real bootstrap (and with --model, a paid BYOK call) instead
+    // of saying the invocation was wrong. Validate before the gate
+    // and before any spawn; never echo the offending arg back.
     const modelIdx = rest.indexOf("--model");
     const model = modelIdx >= 0 ? rest[modelIdx + 1] : null;
-    if (modelIdx >= 0 && !model) {
-      out("Usage: busker prewarm [--model provider/model]");
+    const argsOk =
+      rest.length === 0 ||
+      (rest.length === 2 && modelIdx === 0 && typeof model === "string");
+    if (!argsOk) {
+      out(COMMAND_USAGE.prewarm);
       return 1;
+    }
+    if (model) {
+      const { normalizeRoute } = await import("./busker/route-pin.mjs");
+      if (!normalizeRoute(model)) {
+        out("busker: invalid --model route (expected provider/model); not starting prewarm.");
+        return 1;
+      }
     }
     if (!forkGate()) return 1;
     out("Prewarming the Busker fork (first-run bootstrap can take a few minutes)...");
@@ -140,6 +181,10 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
       out(`Prewarm did not complete (fork exit ${code}); first run may still be slow.`);
     }
     return code;
+  }
+  if (cmd === "help" && rest[0] && COMMAND_USAGE[rest[0]]) {
+    out(COMMAND_USAGE[rest[0]]);
+    return 0;
   }
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
     out(
@@ -162,13 +207,16 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     return 0;
   }
   if (cmd === "doctor") {
+    if (wantsHelp) { out(COMMAND_USAGE.doctor); return 0; }
+    if (rest.length > 0) { out(COMMAND_USAGE.doctor); return 1; }
     for (const line of formatRuntimeStatus(runtimeStatus(env))) out(line);
     out("BYOK providers (launch allowlist; presence only, keys never shown):");
     for (const p of byokStatus(env)) {
-      out(`  ${p.configured ? "configured" : "not set   "}  ${p.label}  (${p.env})`);
+      const names = p.aliases?.length ? `${p.env} or ${p.aliases[0]}` : p.env;
+      out(`  ${p.configured ? "configured" : "not set   "}  ${p.label}  (${names})`);
     }
     const godot = detectGodotProject(cwd);
-    out(godot.isGodot ? `Godot project: yes${godot.name ? ` (${godot.name})` : ""}` : "Godot project: no (no project.godot here)");
+    out(godot.isGodot ? `Godot project: yes${godot.name ? ` (${godot.name})` : ""}` : "Godot project: no (no project.godot here or in a parent directory)");
     const { doctorCacheGate, formatCacheGate } = await import("./busker/route-pin.mjs");
     out(formatCacheGate(doctorCacheGate(env)));
     const state = readiness ?? forkReadiness();
@@ -186,8 +234,11 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     return 0;
   }
   if (cmd === "godot") {
+    if (wantsHelp) { out(COMMAND_USAGE.godot); return 0; }
+    if (rest.length > 0) { out(COMMAND_USAGE.godot); return 1; }
     const godot = detectGodotProject(cwd);
-    out(godot.isGodot ? `Godot project detected${godot.name ? `: ${godot.name}` : ""}` : "No project.godot in this directory.");
+    out(godot.isGodot ? `Godot project detected${godot.name ? `: ${godot.name}` : ""}` : "No project.godot in this directory or any parent.");
+    if (godot.isGodot && godot.root && godot.root !== cwd) out(`Project root: ${godot.root}`);
     out("Godot pack (B-035 launch wedge): cli/godot/pack.md — GDScript guidance + headless test awareness.");
     out("Headless check: godot --headless --path . --quit (run by you; Busker never uploads your project).");
     return 0;

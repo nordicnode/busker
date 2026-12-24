@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   resolveBuskerConfig,
@@ -113,6 +113,20 @@ export function forkEnv(env = process.env, { cwd = process.cwd() } = {}) {
     OPENCODE_DISABLE_AUTOUPDATE: disableFlag(scrubbed.OPENCODE_DISABLE_AUTOUPDATE),
     OPENCODE_DISABLE_MODELS_FETCH: disableFlag(scrubbed.OPENCODE_DISABLE_MODELS_FETCH),
   };
+  // Google BYOK alias: AI Studio users have GEMINI_API_KEY set (the
+  // AI SDK name is GOOGLE_GENERATIVE_AI_API_KEY), but the injected
+  // config references GOOGLE_API_KEY, so doctor said "no key" and
+  // the fork got an empty reference. Map the alias onto the
+  // canonical name when that is unset/blank; an explicit
+  // GOOGLE_API_KEY always wins. Value never logged.
+  if (!(typeof out.GOOGLE_API_KEY === "string" && out.GOOGLE_API_KEY.trim().length > 0)) {
+    for (const alias of ["GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"]) {
+      if (typeof out[alias] === "string" && out[alias].trim().length > 0) {
+        out.GOOGLE_API_KEY = out[alias];
+        break;
+      }
+    }
+  }
   const content = buskerConfigContent(env, cwd);
   if (content !== undefined) out.OPENCODE_CONFIG_CONTENT = content;
   // Zen/router bugfix (nordicnode008@gmail.com): a user config that
@@ -134,13 +148,30 @@ export function forkEnv(env = process.env, { cwd = process.cwd() } = {}) {
 }
 
 /**
- * Godot auto-detect: project.godot in the working directory enables
- * the Godot pack (cli/godot/pack.md) as fork instructions. Absent =
- * no-op, nothing injected. Name read for display only.
+ * Godot auto-detect: project.godot in the working directory or any
+ * parent enables the Godot pack (cli/godot/pack.md) as fork
+ * instructions. Users run busker from scripts/ and other subdirs,
+ * not only the project root; cwd-only detection made doctor say
+ * "no" and silently dropped the pack there. Nearest ancestor wins
+ * (nested projects). Absent = no-op, nothing injected. Name read
+ * for display only; root is the directory holding project.godot.
  */
 export function detectGodotProject(cwd = process.cwd()) {
-  const projectFile = join(cwd, "project.godot");
-  if (!existsSync(projectFile)) return { isGodot: false };
+  let dir = resolve(cwd);
+  let projectFile = null;
+  // Bounded walk to the filesystem root (existsSync per level).
+  for (let depth = 0; depth < 64; depth++) {
+    const candidate = join(dir, "project.godot");
+    if (existsSync(candidate)) {
+      projectFile = candidate;
+      break;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  if (!projectFile) return { isGodot: false };
+  const root = dir;
   let name = null;
   try {
     // Bounded read: project.godot is untrusted repo content on the
@@ -166,7 +197,7 @@ export function detectGodotProject(cwd = process.cwd()) {
   } catch {
     // Unreadable project file still counts as a Godot project.
   }
-  return { isGodot: true, name };
+  return { isGodot: true, name, root };
 }
 
 export function godotPackPath() {

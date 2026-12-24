@@ -58,6 +58,11 @@ export const BYOK_ENV_VARS = Object.freeze([
   "DEEPSEEK_API_KEY",
   "OPENAI_API_KEY",
   "GOOGLE_API_KEY",
+  // Google key aliases users actually have set (AI Studio exports
+  // GEMINI_API_KEY; the AI SDK reads GOOGLE_GENERATIVE_AI_API_KEY).
+  // Same direct user key, mapped to GOOGLE_API_KEY in forkEnv.
+  "GEMINI_API_KEY",
+  "GOOGLE_GENERATIVE_AI_API_KEY",
   "OPENROUTER_API_KEY",
 ]);
 
