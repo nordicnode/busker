@@ -147,7 +147,8 @@ The worst-case settles are tracked separately:
 - `reconcileLedger` reports `paidEstimatedMicros`.
 
 Alerts see worst-case spend as used. Open Books' paid-inference
-totals include it, which is the conservative direction. Publishing it
-as its own Open Books line needs a schema version bump (follow-up).
+totals include it, which is the conservative direction. Since
+Open Books format v2 (2026-12-23, docs/TRANSPARENCY.md) it is also
+published as its own estimated line; totals are unchanged.
 This mirrors ADR-0008's leaked-reservation rule: a request that might
 have run is never treated as free.

@@ -25,8 +25,18 @@ export const LEDGER_HEADER = [
 export type LedgerField = (typeof LEDGER_HEADER)[number];
 export type LedgerRow = Record<LedgerField, string>;
 
+/** Ledger CSV format version. v2 (2026-12-23, ADR-0009 follow-up)
+ * adds kind `pool_spend_estimated`: paid pool spend settled as a
+ * worst case (cost_source reserved_unknown / provider_over_cap),
+ * published as its own line. It counts toward pool spend exactly
+ * like `pool_spend` (totals and zero-loss checks unchanged). The
+ * header is unchanged, so a v1 file (no estimated rows) still
+ * validates as-is. */
+export const LEDGER_FORMAT_VERSION = 2;
+export const LEDGER_ESTIMATED_SPEND_KIND = "pool_spend_estimated";
 export const LEDGER_KINDS = new Set([
   "revenue", "cost", "pool_allocation", "pool_spend", "reserve",
+  LEDGER_ESTIMATED_SPEND_KIND,
 ]);
 export const LEDGER_COUNTERPARTY_CLASSES = new Set([
   "sponsor", "lab", "processor", "infra", "entity", "other_aggregate",
@@ -54,7 +64,11 @@ export interface LedgerSummary {
   netCents: number;
   reserveCents: number;
   poolAllocatedCents: number;
+  /** Total pool spend, estimates included (unchanged meaning). */
   poolSpentCents: number;
+  /** v2 split of poolSpentCents: provider-reported vs estimated. */
+  poolSpentReportedCents: number;
+  poolSpentEstimatedCents: number;
   poolAvailableCents: number;
   headHash: string;
 }
@@ -142,7 +156,8 @@ export function validateLedger(rows: readonly LedgerRow[]): LedgerSummary {
       }
     } else if (row.kind === "reserve") {
       cumReserve += amount;
-    } else if (row.kind === "pool_spend") {
+    } else if (row.kind === "pool_spend"
+      || row.kind === LEDGER_ESTIMATED_SPEND_KIND) {
       cumPoolSpend += amount;
       const available = cumRevenue - cumCost - cumReserve;
       if (cumPoolSpend > Math.max(0, available)) {
@@ -161,7 +176,9 @@ export function validateLedger(rows: readonly LedgerRow[]): LedgerSummary {
   }
   const revenue = totals.get("revenue") ?? 0;
   const costs = totals.get("cost") ?? 0;
-  const poolSpent = totals.get("pool_spend") ?? 0;
+  const poolSpentReported = totals.get("pool_spend") ?? 0;
+  const poolSpentEstimated = totals.get(LEDGER_ESTIMATED_SPEND_KIND) ?? 0;
+  const poolSpent = poolSpentReported + poolSpentEstimated;
   return {
     entries: rows.length,
     revenueCents: revenue,
@@ -170,6 +187,8 @@ export function validateLedger(rows: readonly LedgerRow[]): LedgerSummary {
     reserveCents: totals.get("reserve") ?? 0,
     poolAllocatedCents: poolAllocated,
     poolSpentCents: poolSpent,
+    poolSpentReportedCents: poolSpentReported,
+    poolSpentEstimatedCents: poolSpentEstimated,
     poolAvailableCents: poolAllocated - poolSpent,
     headHash: prevHash,
   };
