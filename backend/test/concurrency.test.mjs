@@ -101,8 +101,15 @@ const ev = (over = {}) => ({
   installDayHash: HASH,
   ...over,
 });
-const viewable = (id, over = {}) =>
-  ev({ type: "viewable", impressionId: id, focusedContinuousMs: 1000, ...over });
+// Spread across creatives (Space165 per-ad cap 3): the total-cap
+// races below must not trip the per-ad cap first. Explicit
+// creativeId in `over` still wins.
+const viewable = (id, over = {}) => {
+  const n = Number.parseInt(String(id).match(/(\d+)$/)?.[1] ?? "0", 10);
+  return ev({ type: "viewable", impressionId: id,
+    creativeId: CREATIVE_IDS[n % CREATIVE_IDS.length],
+    focusedContinuousMs: 1000, ...over });
+};
 
 const byStatus = (results) => {
   const counts = {};
@@ -236,6 +243,14 @@ test("race: concurrent next decisions at viewable=5 all serve; recording enforce
     advertiser: "Busker", status: "approved",
     approvedBy: "test-approver", approvedAt: "2026-12-23T00:00:00Z",
     impressionId: null,
+  }, {
+    id: "github", type: "house",
+    headline: "Star Busker on GitHub",
+    displayDomain: "busker.example",
+    destinationUrl: "https://busker.example/github",
+    advertiser: "Busker", status: "approved",
+    approvedBy: "test-approver", approvedAt: "2026-12-23T00:00:00Z",
+    impressionId: null,
   }];
   const decisions = await race(10, () => adsNext({
     enabled: true, plan: "guest", turnCount: 4,
@@ -245,10 +260,14 @@ test("race: concurrent next decisions at viewable=5 all serve; recording enforce
   assert.ok(decisions.every((d) => d.ad !== null && d.reason === null));
   // The cap bites at viewable recording: from 5, one counts, rest 409.
   const ep = createImpressionEndpoint({ creatives });
+  // Alternate creatives: per-ad cap 3 (Space165) must not bind
+  // before the total cap this race pins.
   for (let i = 0; i < 5; i++)
-    ep.handle(viewable(`pre-${i}`, { creativeId: "plus" }));
+    ep.handle(viewable(`pre-${i}`,
+      { creativeId: i % 2 ? "github" : "plus" }));
   const recorded = await race(10, (i) =>
-    ep.handle(viewable(`next-${i}`, { creativeId: "plus" })));
+    ep.handle(viewable(`next-${i}`,
+      { creativeId: i % 2 ? "github" : "plus" })));
   assert.deepEqual(byStatus(recorded), { 202: 1, 409: 9 });
   // Placeholder launch state under the same race: nothing serves.
   const placeholders = await race(10, () => adsNext({

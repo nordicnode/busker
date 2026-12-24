@@ -83,8 +83,11 @@ export interface PoolBudgetState {
   poolUsdMicros: number;
   spentUsdMicros: number;
   reservations: Record<string, number>;
-  /** Epoch ms each reservation was taken (for leak expiry). */
+  /** Epoch ms each reservation was last renewed (leak expiry). */
   reservedAt?: Record<string, number>;
+  /** Epoch ms each reservation was first taken (max lifetime).
+   * Absent on state persisted before heartbeats existed. */
+  reservedSince?: Record<string, number>;
   /**
    * Portion of spentUsdMicros that is a worst-case estimate
    * (reserved_unknown / provider_over_cap settles), and how many
@@ -94,6 +97,17 @@ export interface PoolBudgetState {
   estimatedSpentUsdMicros?: number;
   estimatedSettles?: number;
 }
+
+/**
+ * Hold heartbeat verdict (PASS 324 coordinator): ok = the hold
+ * exists and its lease was renewed. A definitive loss
+ * (404 hold_unknown / 409 expiry or max-lifetime) tells routes
+ * to abort the paid attempt and settle the ceiling; anything
+ * else (503 junk clock) is transient and never aborts.
+ */
+export type HoldHeartbeatVerdict =
+  | { ok: true }
+  | { ok: false; status: 404 | 409 | 503; code: string };
 
 /** Finite, non-negative money or null: junk never becomes headroom. */
 function saneMoney(value: unknown): number | null {
@@ -159,6 +173,19 @@ export class PoolBudget {
       }
       budget.state.reservedAt = reservedAt;
     }
+    if (state.reservedSince) {
+      const reservedSince: Record<string, number> = {};
+      for (const [id, takenMs] of Object.entries(state.reservedSince)) {
+        if (
+          id in reservations &&
+          Number.isSafeInteger(takenMs) &&
+          takenMs >= 0
+        ) {
+          reservedSince[id] = takenMs;
+        }
+      }
+      budget.state.reservedSince = reservedSince;
+    }
     if (state.estimatedSpentUsdMicros !== undefined) {
       const est = saneMoney(state.estimatedSpentUsdMicros);
       if (est !== null) budget.state.estimatedSpentUsdMicros = est;
@@ -179,6 +206,9 @@ export class PoolBudget {
       reservations: { ...this.state.reservations },
     };
     if (this.state.reservedAt) snap.reservedAt = { ...this.state.reservedAt };
+    if (this.state.reservedSince) {
+      snap.reservedSince = { ...this.state.reservedSince };
+    }
     return snap;
   }
 
@@ -234,13 +264,18 @@ export class PoolBudget {
     }
     this.state.reservations[input.reservationId] = maxCost;
     if (input.nowMs !== undefined) {
+      // A junk clock is charged as long-stale, never immortal.
+      const takenMs =
+        Number.isSafeInteger(input.nowMs) && input.nowMs >= 0
+          ? input.nowMs
+          : 0;
       this.state.reservedAt = {
         ...(this.state.reservedAt ?? {}),
-        // A junk clock is charged as long-stale, never immortal.
-        [input.reservationId]:
-          Number.isSafeInteger(input.nowMs) && input.nowMs >= 0
-            ? input.nowMs
-            : 0,
+        [input.reservationId]: takenMs,
+      };
+      this.state.reservedSince = {
+        ...(this.state.reservedSince ?? {}),
+        [input.reservationId]: takenMs,
       };
     }
     return { allowed: true, reservationId: input.reservationId };
@@ -262,6 +297,9 @@ export class PoolBudget {
     const reserved = this.state.reservations[reservationId] as number;
     delete this.state.reservations[reservationId];
     if (this.state.reservedAt) delete this.state.reservedAt[reservationId];
+    if (this.state.reservedSince) {
+      delete this.state.reservedSince[reservationId];
+    }
     const estimated =
       costSource !== undefined && ESTIMATED_COST_SOURCES.has(costSource);
     // Estimated settles (ADR-0009) charge the full hold; reported
@@ -282,6 +320,75 @@ export class PoolBudget {
   release(reservationId: string): void {
     delete this.state.reservations[reservationId];
     if (this.state.reservedAt) delete this.state.reservedAt[reservationId];
+    if (this.state.reservedSince) {
+      delete this.state.reservedSince[reservationId];
+    }
+  }
+
+  /**
+   * Hold heartbeat (PASS 324 coordinator, production wiring):
+   * renew a live reservation's lease so a long paid attempt is
+   * not expired under itself by expireStale on another reserve.
+   * Renewal never moves the lease backwards and never extends
+   * past maxLifetimeMs from first taken: a hung attempt cannot
+   * lock the pool forever. An expired / over-lifetime hold is
+   * charged at full max (same worst case as expireStale) and
+   * reported as definitive loss so routes abort the attempt;
+   * an unknown id is definitive too (settled/released/never
+   * held = no money held for this attempt). A junk clock is
+   * transient (503): it renews nothing and kills nothing.
+   */
+  heartbeat(
+    reservationId: unknown,
+    nowMs: number,
+    ttlMs: number,
+    maxLifetimeMs: number,
+  ): HoldHeartbeatVerdict {
+    if (
+      !Number.isSafeInteger(nowMs) || nowMs < 0 ||
+      !Number.isSafeInteger(ttlMs) || ttlMs <= 0 ||
+      !Number.isSafeInteger(maxLifetimeMs) || maxLifetimeMs <= 0
+    ) {
+      return { ok: false, status: 503, code: "hold_heartbeat_unavailable" };
+    }
+    if (
+      typeof reservationId !== "string" ||
+      !(reservationId in this.state.reservations)
+    ) {
+      return { ok: false, status: 404, code: "hold_unknown" };
+    }
+    const reserved = this.state.reservations[reservationId] as number;
+    const lastRenewed = this.state.reservedAt?.[reservationId];
+    const since = this.state.reservedSince?.[reservationId] ?? lastRenewed;
+    const dropAndCharge = (code: string): HoldHeartbeatVerdict => {
+      this.state.spentUsdMicros += reserved;
+      delete this.state.reservations[reservationId];
+      if (this.state.reservedAt) delete this.state.reservedAt[reservationId];
+      if (this.state.reservedSince) {
+        delete this.state.reservedSince[reservationId];
+      }
+      return { ok: false, status: 409, code };
+    };
+    if (since !== undefined && nowMs - since >= maxLifetimeMs) {
+      return dropAndCharge("hold_max_lifetime");
+    }
+    if (lastRenewed !== undefined && nowMs - lastRenewed >= ttlMs) {
+      return dropAndCharge("session_lease_expired");
+    }
+    this.state.reservedAt = {
+      ...(this.state.reservedAt ?? {}),
+      // Never backwards: a regressed clock keeps the later lease.
+      [reservationId]: Math.max(lastRenewed ?? nowMs, nowMs),
+    };
+    if (this.state.reservedSince?.[reservationId] === undefined) {
+      // Legacy state: adopt last renewal (or now) as first-taken
+      // so max lifetime binds from a known point, never resets.
+      this.state.reservedSince = {
+        ...(this.state.reservedSince ?? {}),
+        [reservationId]: since ?? nowMs,
+      };
+    }
+    return { ok: true };
   }
 
   /**
@@ -310,6 +417,7 @@ export class PoolBudget {
       if (max !== undefined) this.state.spentUsdMicros += max;
       delete this.state.reservations[id];
       delete at[id];
+      if (this.state.reservedSince) delete this.state.reservedSince[id];
       expired++;
     }
     return expired;

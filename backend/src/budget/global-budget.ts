@@ -3,6 +3,7 @@ import type { Env } from "../env.ts";
 import {
   isCostSource,
   PoolBudget,
+  type HoldHeartbeatVerdict,
   type PoolBudgetState,
   type ReserveDecision,
 } from "./pool-budget.ts";
@@ -13,6 +14,9 @@ import {
 // next reserve call, never widened mid-day beyond what KV says.
 /** A reservation not settled/released within this window is charged at max. */
 export const RESERVATION_TTL_MS = 10 * 60 * 1000;
+/** A hold renewed by heartbeats still dies at this age: a hung
+ * paid attempt cannot lock the pool forever (3 lease windows). */
+export const HOLD_MAX_LIFETIME_MS = 3 * RESERVATION_TTL_MS;
 
 export class GlobalBudget extends DurableObject<Env> {
   private async load(day: string, poolUsdMicros: number): Promise<PoolBudget> {
@@ -72,6 +76,28 @@ export class GlobalBudget extends DurableObject<Env> {
     const budget = PoolBudget.fromState(stored);
     budget.release(reservationId);
     await this.ctx.storage.put("state", budget.snapshot());
+  }
+
+  /**
+   * Hold heartbeat coordinator (PASS 324 production wiring):
+   * routes poke this every HEARTBEAT_MS (TTL/3) while a paid
+   * attempt is in flight. Renewal/expiry-charge is persisted
+   * before the verdict returns, so a definitive loss verdict
+   * and the full-max charge land together. No stored state =
+   * no hold was ever taken here: definitive hold_unknown.
+   */
+  async heartbeat(reservationId: unknown): Promise<HoldHeartbeatVerdict> {
+    const stored = await this.ctx.storage.get<PoolBudgetState>("state");
+    if (!stored) return { ok: false, status: 404, code: "hold_unknown" };
+    const budget = PoolBudget.fromState(stored);
+    const verdict = budget.heartbeat(
+      reservationId,
+      Date.now(),
+      RESERVATION_TTL_MS,
+      HOLD_MAX_LIFETIME_MS,
+    );
+    await this.ctx.storage.put("state", budget.snapshot());
+    return verdict;
   }
 
   async status(): Promise<PoolBudgetState | null> {

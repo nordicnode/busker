@@ -28,7 +28,10 @@
 import { readFileSync } from "node:fs";
 
 import {
+  HOUSE_AD_PER_AD_CAP,
+  HOUSE_AD_PER_AD_CAP_REASON,
   houseAdEligibility,
+  perAdViewableCount,
   noColorRequested,
   renderHouseAd,
   renderableHouseAd,
@@ -160,11 +163,13 @@ function creativeErrors(creative) {
 // nothing; a host passing enabled:false gets ads_disabled.
 export function nextAd(opts = {}) {
   let creatives, plan, route, turnCount, viewableTodayHouseTotal,
-    width, linkMode, index, after, enabled, killSwitch;
+    viewableByCreative, width, linkMode, index, after, enabled,
+    killSwitch;
   try {
     ({
       creatives = PLACEHOLDER_HOUSE_CREATIVES, plan = "guest",
       route = undefined, turnCount = 4, viewableTodayHouseTotal = 0,
+      viewableByCreative = undefined,
       width = 80, linkMode = "plain", index = 0, after = null,
       enabled = true, killSwitch = false,
     } = opts && typeof opts === "object" && !Array.isArray(opts)
@@ -241,12 +246,25 @@ export function nextAd(opts = {}) {
     return { eligible: false, reasons: ["invalid_after"],
              creativeId: null, row: null, rejected };
 
+  if (perAdViewableCount(viewableByCreative, "") === null)
+    return { eligible: false, reasons: ["invalid_viewable_counter"],
+             creativeId: null, row: null, rejected };
   let pick = ((index % approved.length) + approved.length) % approved.length;
   if (after !== null && after !== undefined) {
     const at = approved.findIndex((c) => c.id === after);
     if (at >= 0) pick = (at + 1) % approved.length;
   }
-  const creative = approved[pick];
+  // Per-ad cap: rotation skips a creative already at 3 viewables
+  // today; every approved creative capped = slot absent.
+  let creative = null;
+  for (let step = 0; step < approved.length; step++) {
+    const candidate = approved[(pick + step) % approved.length];
+    if (perAdViewableCount(viewableByCreative, candidate.id) <
+        HOUSE_AD_PER_AD_CAP) { creative = candidate; break; }
+  }
+  if (!creative)
+    return { eligible: false, reasons: [HOUSE_AD_PER_AD_CAP_REASON],
+             creativeId: null, row: null, rejected };
   // Junk link mode fails closed.
   if (linkMode !== "plain" && linkMode !== "osc8")
     return { eligible: false, reasons: ["render_suppressed"],

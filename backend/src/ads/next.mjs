@@ -30,6 +30,9 @@
 
 import {
   DAILY_VIEWABLE_CAP,
+  PER_AD_CAP_REASON,
+  PER_AD_VIEWABLE_CAP,
+  perAdViewableCount,
   LABEL,
   PLACEHOLDER_HOUSE_CREATIVES,
   isEligible,
@@ -83,7 +86,8 @@ function decision({ ad = null, reasons = [], rejected = [], tags = {} }) {
     reasons,
     rejected,
     tags,
-    cap: { houseViewablePerDay: DAILY_VIEWABLE_CAP },
+    cap: { houseViewablePerDay: DAILY_VIEWABLE_CAP,
+      perAdViewablePerDay: PER_AD_VIEWABLE_CAP },
   };
 }
 
@@ -93,7 +97,8 @@ export function adsNext(input = {}) {
   // Snapshot host fields: a throwing getter is junk input and
   // fails closed, never a 500 (header contract).
   let enabled, killSwitch, creatives, plan, route, turnCount,
-    viewableTodayHouseTotal, width, hasEligiblePaid, index, after,
+    viewableTodayHouseTotal, viewableByCreative, width,
+    hasEligiblePaid, index, after,
     rawTags, impressionIdFactory;
   try {
     if (input === null || typeof input !== "object" || Array.isArray(input))
@@ -101,7 +106,8 @@ export function adsNext(input = {}) {
     ({
       enabled = false, killSwitch = false,
       creatives = PLACEHOLDER_HOUSE_CREATIVES, plan, route, turnCount,
-      viewableTodayHouseTotal, width = null, hasEligiblePaid = false,
+      viewableTodayHouseTotal, viewableByCreative = undefined,
+      width = null, hasEligiblePaid = false,
       index = 0, after = null, tags: rawTags = {},
       impressionIdFactory = null,
     } = input);
@@ -173,12 +179,23 @@ export function adsNext(input = {}) {
   if (!approved.length)
     return decision({ reasons: ["no_approved_creative"], rejected, tags });
 
+  if (perAdViewableCount(viewableByCreative, "") === null)
+    return decision({ reasons: ["invalid_viewable_counter"], rejected, tags });
   let pick = ((index % approved.length) + approved.length) % approved.length;
   if (after !== null && after !== undefined) {
     const at = approved.findIndex((c) => c.id === after);
     if (at >= 0) pick = (at + 1) % approved.length;
   }
-  const creative = approved[pick];
+  // Per-ad cap: rotation skips a creative already at 3 viewables
+  // today; every approved creative capped = slot absent.
+  let creative = null;
+  for (let step = 0; step < approved.length; step++) {
+    const candidate = approved[(pick + step) % approved.length];
+    if (perAdViewableCount(viewableByCreative, candidate.id) <
+        PER_AD_VIEWABLE_CAP) { creative = candidate; break; }
+  }
+  if (!creative)
+    return decision({ reasons: [PER_AD_CAP_REASON], rejected, tags });
 
   let impressionId = creative.impressionId ?? null;
   if (impressionIdFactory !== null) {
