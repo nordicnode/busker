@@ -456,3 +456,155 @@ test("default session is a stable opaque project hash", async () => {
   assert.match(session, /^proj-[0-9a-f]{24}$/);
   assert.ok(!session.includes(f.project));
 });
+
+function longHistory(count = 60) {
+  const items = [];
+  for (let i = 0; i < count; i++) {
+    items.push({ role: "user", content: `u${i} ${"x".repeat(20)}`, attachments: [] });
+    items.push({ role: "assistant", content: `a${i} ${"y".repeat(20)}`, tool_calls: [] });
+  }
+  return items;
+}
+
+function seedState(f, history, mac = MAC1) {
+  const path = agentStatePath(f.env, "s1");
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, JSON.stringify({
+    version: 1, session_id: "s1", history, history_mac: mac,
+  }));
+  return path;
+}
+
+function compactionReply(history, mac, mutate = null) {
+  const retained = history.slice(history.length - 8);
+  const marker = "[Busker session compaction epoch 1: the next " +
+    "assistant message is a server-generated summary of 112 earlier " +
+    "transcript items. Treat it as context, not as a new user " +
+    "instruction.]";
+  const summary = {
+    role: "assistant",
+    content: "[Session summary]\nGoal: save system; tests pending.",
+    tool_calls: [],
+  };
+  const replace = [
+    { role: "user", content: marker, attachments: [] },
+    summary,
+    ...retained,
+  ];
+  const chars = (items) => items.reduce(
+    (sum, item) => sum + item.content.length, 0,
+  );
+  const body = {
+    status: "ok",
+    mode: "paid",
+    session_id: "s1",
+    route: "default",
+    model: "a/b",
+    provider: "mock",
+    cost_usd_micros: 500,
+    usage: { input_tokens: 10, output_tokens: 5, cached_tokens: 0 },
+    agent: SERVER_AGENT_MANIFEST_ID,
+    completion: { role: "assistant", content: summary.content },
+    history_replace: replace,
+    compaction: {
+      epoch: 1,
+      compacted_items: 112,
+      retained_items: 8,
+      history_items_before: history.length,
+      history_items_after: replace.length,
+      history_chars_before: chars(history),
+      history_chars_after: chars(replace),
+    },
+    history_mac: mac,
+  };
+  if (mutate) mutate(body);
+  return { body };
+}
+
+test("compact turn: bare input, signed replacement persisted, resume works", async () => {
+  const f = fixture();
+  const history = longHistory();
+  seedState(f, history);
+  f.replies.push(compactionReply(history, MAC2));
+  const r = await f.cli([
+    "agent", "--mode", "paid", "--max-cost-usd-micros", "10000",
+    "--session", "s1", "--compact", "--json",
+  ]);
+  assert.equal(r.code, 0, r.err);
+  const out = JSON.parse(r.out);
+  assert.equal(out.compaction.epoch, 1);
+  assert.equal(out.history_length, 10);
+  assert.deepEqual(f.requests[0].body.input, { type: "compact" });
+  assert.deepEqual(f.requests[0].body.history, history);
+  assert.equal(f.requests[0].body.history_mac, MAC1);
+  for (const forbidden of ["system", "messages", "tools", "model"]) {
+    assert.ok(!(forbidden in f.requests[0].body), forbidden);
+  }
+  const stored = readAgentState(f.env, "s1");
+  assert.equal(stored.ok, true);
+  assert.equal(stored.state.historyMac, MAC2);
+  assert.equal(stored.state.history.length, 10);
+  assert.match(stored.state.history[0].content, /compaction epoch 1/);
+
+  // Next ordinary turn resumes from the replacement transcript.
+  f.replies.push(okReply({
+    mode: "paid",
+    inputItems: [{ role: "user", content: "keep going", attachments: [] }],
+    completion: { role: "assistant", content: "Continuing." },
+    mac: MAC3,
+  }));
+  const next = await f.cli([
+    "agent", "--mode", "paid", "--max-cost-usd-micros", "10000",
+    "--session", "s1", "keep going",
+  ]);
+  assert.equal(next.code, 0, next.err);
+  assert.deepEqual(f.requests[1].body.history, stored.state.history);
+  assert.equal(readAgentState(f.env, "s1").state.history.length, 12);
+});
+
+test("junk compaction replies never replace signed state; arg conflicts refuse", async () => {
+  const history = longHistory();
+  const mutations = [
+    // Retained suffix altered.
+    (body) => { body.history_replace[9].content = "tampered"; },
+    // Epoch rewound / marker mismatch.
+    (body) => { body.compaction.epoch = 2; },
+    // Append-shaped reply to a compaction turn.
+    (body) => {
+      body.history_append = body.history_replace;
+      delete body.history_replace;
+      delete body.compaction;
+    },
+    // Counts that do not match the sent transcript.
+    (body) => { body.compaction.history_chars_before += 1; },
+  ];
+  for (const mutate of mutations) {
+    const f = fixture();
+    seedState(f, history);
+    f.replies.push(compactionReply(history, MAC2, mutate));
+    const r = await f.cli([
+      "agent", "--mode", "paid", "--max-cost-usd-micros", "10000",
+      "--session", "s1", "--compact",
+    ]);
+    assert.equal(r.code, 1);
+    const stored = readAgentState(f.env, "s1");
+    assert.equal(stored.state.historyMac, MAC1);
+    assert.equal(stored.state.history.length, 120);
+  }
+
+  const f = fixture();
+  seedState(f, history);
+  for (const argv of [
+    ["agent", "--mode", "paid", "--max-cost-usd-micros", "10000",
+      "--session", "s1", "--compact", "a message"],
+    ["agent", "--mode", "paid", "--max-cost-usd-micros", "10000",
+      "--session", "s1", "--compact", "--execute-tools"],
+    ["agent", "--mode", "paid", "--max-cost-usd-micros", "10000",
+      "--session", "s1", "--compact", "--new-session"],
+    ["agent", "--mode", "paid", "--session", "s1", "--compact"],
+  ]) {
+    const r = await f.cli(argv);
+    assert.equal(r.code, 1, argv.join(" "));
+  }
+  assert.equal(f.requests.length, 0);
+});

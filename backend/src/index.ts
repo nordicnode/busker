@@ -1,4 +1,5 @@
 import {
+  agentCompactionConfigView,
   createTranscriptSigner,
   type TranscriptSigner,
 } from "./agent/envelope.ts";
@@ -447,6 +448,11 @@ export default {
           first_run: firstRunConfigView(),
           provider_retry: providerRetryConfigView(),
           compaction: compactionConfigView(),
+          // Server compaction turn on the agent envelope: bare
+          // {type:"compact"} input, server retain policy, signed
+          // summary epoch. Promo $0 badge/opt-in or paid ceiling
+          // and pool gates apply exactly as an ordinary turn.
+          agent_compaction: agentCompactionConfigView(),
           // BIZ config/resume/headless (config36/
           // resume30/headless37 selective): persisted
           // choices only, hash-chain resume, coarse

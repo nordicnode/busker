@@ -71,6 +71,14 @@ not a provider flag. Every rule below protects the prefix.
   expected to be mostly cold and is measured separately, not averaged
   away. Compact late and rarely: every compaction spends a cold start
   to buy context room, so the trigger must justify it.
+- Implemented for the server-owned agent envelope
+  (`backend/src/agent/envelope.ts`): bare `{type:"compact"}` input,
+  eligible at 120 transcript items or 700k chars with no pending
+  tool calls and proven gain (refused at parse, before any spend),
+  exact prefix reuse plus one fixed final instruction, signed
+  summary epoch retaining the most recent 8 items / 200k chars.
+  Cache-turn recording does not yet label the epoch separately;
+  that measurement split is still owed before beta.
 
 ### 5. Pin the route for the session
 

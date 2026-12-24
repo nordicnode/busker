@@ -1534,7 +1534,15 @@ export async function handleCompletions(
           tool_calls: turn.assistant.tool_calls,
         }
       : { role: "assistant" as const, content: turn.assistant.content },
-    history_append: turn.historyAppend,
+    // Compaction replaces the signed transcript with a summary
+    // epoch; it never appends, so the two shapes stay distinct
+    // and an old client cannot append a summary onto full history.
+    ...(turn.compaction && turn.historyReplace
+      ? {
+          history_replace: turn.historyReplace,
+          compaction: turn.compaction,
+        }
+      : { history_append: turn.historyAppend }),
     history_mac: turn.historyMac,
   });
 
