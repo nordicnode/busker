@@ -35,6 +35,7 @@
 
 import {
   DAILY_VIEWABLE_CAP,
+  PER_AD_VIEWABLE_CAP,
   isEligiblePlan,
   PLAN_REASON,
   PLACEHOLDER_HOUSE_CREATIVES,
@@ -114,7 +115,8 @@ export function createSharedHouseStore({
     if (typeof counters !== "object" ||
         typeof counters.recordEvent !== "function" ||
         typeof counters.counters !== "function" ||
-        typeof counters.viewableTodayHouseTotal !== "function")
+        typeof counters.viewableTodayHouseTotal !== "function" ||
+        typeof counters.viewableByCreative !== "function")
       throw new TypeError(
         "createSharedHouseStore counters backend invalid: " +
         "pass createD1HouseCounters(db) or omit for memory");
@@ -174,14 +176,38 @@ export function createSharedHouseStore({
   }
 
   // Per-ad viewable counts for the bucket (Space165 cap 3/ad).
-  // Memory backend reads the endpoint; D1 counters have no per-ad
-  // read yet, so null = unknown and next merges supplied counts
-  // only (impression recording still enforces on memory; D1 total
-  // trigger remains the hard cap there).
+  // Memory backend reads the endpoint; D1 reads the event log via
+  // counters.viewableByCreative. A failed or junk D1 read fails
+  // closed at the cap for every store creative — unknown per-ad
+  // counts must never reopen a capped creative. Invalid bucket
+  // returns null (the total read already blocks at the cap).
   async function viewableByCreative(bucket) {
-    if (!validBucket(bucket) || backend !== "memory") return null;
-    const key = `${bucket.installDayHash}:${bucket.localDate}`;
-    return endpoint.perAdSnapshot()[key] ?? {};
+    if (!validBucket(bucket)) return null;
+    if (backend === "memory") {
+      const key = `${bucket.installDayHash}:${bucket.localDate}`;
+      return endpoint.perAdSnapshot()[key] ?? {};
+    }
+    const capAll = () => Object.fromEntries(
+      storeCreatives
+        .map((c) => c?.id)
+        .filter((id) => typeof id === "string" && id)
+        .map((id) => [id, PER_AD_VIEWABLE_CAP]));
+    let counts;
+    try {
+      counts = await counters.viewableByCreative(bucket);
+    } catch {
+      return capAll();
+    }
+    if (counts === null || typeof counts !== "object" ||
+        Array.isArray(counts))
+      return capAll();
+    const validated = {};
+    for (const [id, value] of Object.entries(counts)) {
+      if (!isToken(id) || !Number.isSafeInteger(value) || value < 0)
+        return capAll();
+      validated[id] = value;
+    }
+    return validated;
   }
 
   const descriptor = Object.freeze({
