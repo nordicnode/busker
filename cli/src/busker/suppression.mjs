@@ -215,7 +215,11 @@ export function guardedRenderSlot(creative, opts = {}) {
 // renderable serves nothing.
 export function guardedNextAd(input = {}) {
   const src = input && typeof input === "object" ? input : {};
-  const { creatives = [], link = true } = src;
+  // Safe reads (Space163 first/plan selective): throwing getters
+  // are junk facts, never exceptions.
+  const read = (key) => { try { return src[key]; } catch { return undefined; } };
+  const creatives = read("creatives") ?? [];
+  const link = read("link") ?? true;
   const guard = guardCreatives(creatives);
   if (guard.reasons.length)
     return {
@@ -227,24 +231,35 @@ export function guardedNextAd(input = {}) {
   }));
   const hasSession = ["plan", "tier", "route", "turnCount",
     "viewableTodayHouseTotal", "viewableToday", "width"]
-    .some((f) => src[f] !== undefined);
+    .some((f) => read(f) !== undefined);
   if (hasSession) {
+    // Partial session facts fail closed (Space163): once a host
+    // supplies any session fact, a missing plan is not "guest"
+    // and a missing turn count is not turn 4 — unknown plan/turn
+    // hide the slot on their canonical reasons. The no-session
+    // legacy selection-only shape above is unchanged.
+    let killSwitch = false;
+    try { killSwitch = src.killSwitch ?? false; }
+    catch { killSwitch = true; }
+    let enabled = true;
+    try { enabled = src.enabled ?? true; } catch { enabled = false; }
     const gate = houseAdEligibility({
-      enabled: src.enabled ?? true,
-      killSwitch: src.killSwitch ?? false,
-      tier: src.plan ?? src.tier ?? "guest",
-      route: src.route,
-      turnCount: src.turnCount ?? 4,
-      viewableToday: src.viewableTodayHouseTotal ??
-        src.viewableToday ?? 0,
+      enabled,
+      killSwitch,
+      tier: read("plan") ?? read("tier"),
+      route: read("route"),
+      turnCount: read("turnCount"),
+      viewableToday: read("viewableTodayHouseTotal") ??
+        read("viewableToday") ?? 0,
     });
     if (!gate.eligible)
       return {
         eligible: false, reasons: [gate.reason], creativeId: null,
         row: null, rejected, suppressed: guard.suppressed,
       };
-    if (src.width !== undefined &&
-        (!Number.isFinite(src.width) || src.width < 32))
+    const width = read("width");
+    if (width !== undefined &&
+        (!Number.isFinite(width) || width < 32))
       return {
         eligible: false, reasons: ["width_below_32"],
         creativeId: null, row: null, rejected,
@@ -268,17 +283,19 @@ export function guardedNextAd(input = {}) {
       creativeId: null, row: null, rejected,
       suppressed: guard.suppressed,
     };
-  const index = Number.isInteger(src.index) ? src.index : 0;
+  const rawIndex = read("index");
+  const index = Number.isInteger(rawIndex) ? rawIndex : 0;
   let pick = ((index % renderable.length) + renderable.length) %
     renderable.length;
-  if (src.after !== null && src.after !== undefined) {
-    const at = renderable.findIndex((c) => c.id === src.after);
+  const after = read("after");
+  if (after !== null && after !== undefined) {
+    const at = renderable.findIndex((c) => c.id === after);
     if (at >= 0) pick = (at + 1) % renderable.length;
   }
   const creative = renderable[pick];
   const row = renderHouseAd(creative, {
-    link: src.linkMode ? src.linkMode === "osc8" : link,
-    width: src.width,
+    link: read("linkMode") ? read("linkMode") === "osc8" : link,
+    width: read("width"),
   });
   return {
     eligible: row !== null,

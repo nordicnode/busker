@@ -372,3 +372,26 @@ test("unauthenticated paid request cannot slip past the limiter", async () => {
   );
   assert.equal(d.providerCalls, 0);
 });
+
+test("hung abuse admit times out fail-closed, late lease settled $0", async () => {
+  const lateSettles: [string, number][] = [];
+  const d = deps({
+    admissionRpcTimeoutMs: 50,
+    abuseLimiter: {
+      admit: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return { allowed: true as const, leaseId: "late-lease" };
+      },
+      settle: async ({ leaseId, actualCostMicros }) => {
+        lateSettles.push([leaseId, actualCostMicros]);
+        return true;
+      },
+    },
+  });
+  const res = await handleCompletions(request(), d);
+  assert.equal(res.status, 503);
+  assert.equal(d.providerCalls, 0);
+  assert.equal(d.reserves, 0);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.deepEqual(lateSettles, [["late-lease", 0]]);
+});

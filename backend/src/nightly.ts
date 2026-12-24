@@ -36,6 +36,16 @@ import {
 // landing is ignored and a late rejection swallowed. Funding
 // row sets are LIMIT-capped: past the cap the ledger is not
 // partially counted, the pool is $0.
+//
+// PASS 328 selective hardening (nordicnode0012@gmail.com Space59
+// PASS 328 tar 0bb78086 vs 8987c83, nightly 3a469ee5, repo-native):
+// nightly write ops are bounded in time. A hung CONFIG.put or
+// pool_days insert previously wedged the cron job forever (no
+// fresh $0 record, slot never freed); now each write races
+// NIGHTLY_OP_TIMEOUT_MS (lower-only override), a timeout fails
+// closed to a $0 result with a bounded $0 write attempt, a late
+// landing is ignored and a late rejection swallowed. D1 funding
+// reads are bounded separately (PASS 326).
 
 export interface NightlyDb {
   prepare(sql: string): {
@@ -109,6 +119,8 @@ export const NIGHTLY_MAX_FUNDING_ROWS = 100_000;
 export interface NightlyOptions {
   /** Lower-only: safe integer 1..POOL_DB_READ_TIMEOUT_MS. */
   dbReadTimeoutMs?: number;
+  /** Lower-only: safe integer 1..NIGHTLY_OP_TIMEOUT_MS. */
+  opTimeoutMs?: number;
 }
 
 const D1_TIMED_OUT = Symbol("nightly_d1_timed_out");
@@ -142,6 +154,53 @@ function fundingRows<T>(value: unknown): T[] {
     throw new Error("nightly_funding_rows_unbounded");
   }
   return results as T[];
+}
+
+/** Hard ceiling for one nightly write op; callers may only lower it. */
+export const NIGHTLY_OP_TIMEOUT_MS = 2_000;
+
+const NIGHTLY_OP_TIMED_OUT = Symbol("busker.nightly.op_timed_out");
+
+export function resolveNightlyOpTimeoutMs(value: unknown): number {
+  if (value === undefined) return NIGHTLY_OP_TIMEOUT_MS;
+  if (
+    !Number.isSafeInteger(value) ||
+    (value as number) < 1 ||
+    (value as number) > NIGHTLY_OP_TIMEOUT_MS
+  ) {
+    throw new Error("pool_bad_op_timeout");
+  }
+  return value as number;
+}
+
+/** Race one nightly write against its bound. Timeout throws
+ * nightly_op_timed_out into the caller's fail-closed path; a
+ * late landing is ignored and a late rejection swallowed. */
+async function boundedNightlyOp<T>(
+  op: Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  const tracked = Promise.resolve(op);
+  tracked.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raced = await Promise.race([
+      tracked,
+      new Promise<typeof NIGHTLY_OP_TIMED_OUT>((resolve) => {
+        timer = setTimeout(
+          () => resolve(NIGHTLY_OP_TIMED_OUT),
+          timeoutMs,
+        );
+        (timer as { unref?: () => void }).unref?.();
+      }),
+    ]);
+    if (raced === NIGHTLY_OP_TIMED_OUT) {
+      throw new Error("nightly_op_timed_out");
+    }
+    return raced;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 export function addDays(day: string, delta: number): string {
@@ -183,17 +242,21 @@ function zeroResult(day: string, error: string | null): NightlyResult {
 async function writePoolRecord(
   env: NightlyEnv,
   result: NightlyResult,
+  timeoutMs: number,
 ): Promise<void> {
-  await env.CONFIG.put(
-    DAILY_PAID_POOL_KV_KEY,
-    JSON.stringify({
-      day: result.day,
-      daily_paid_pool_usd_micros: result.poolUsdMicros,
-      yesterday_revenue_usd_micros: result.yesterdayRevenueUsdMicros,
-      credits_allotted_usd_micros: result.creditsAllottedUsdMicros,
-      fixed_infra_usd_micros: result.fixedInfraUsdMicros,
-      providers: result.providers,
-    }),
+  await boundedNightlyOp(
+    Promise.resolve(env.CONFIG.put(
+      DAILY_PAID_POOL_KV_KEY,
+      JSON.stringify({
+        day: result.day,
+        daily_paid_pool_usd_micros: result.poolUsdMicros,
+        yesterday_revenue_usd_micros: result.yesterdayRevenueUsdMicros,
+        credits_allotted_usd_micros: result.creditsAllottedUsdMicros,
+        fixed_infra_usd_micros: result.fixedInfraUsdMicros,
+        providers: result.providers,
+      }),
+    )),
+    timeoutMs,
   );
 }
 
@@ -208,6 +271,20 @@ export async function runNightlyPool(
 ): Promise<NightlyResult> {
   const yesterday = addDays(today, -1);
   if (!yesterday) return zeroResult(today, "invalid_day");
+  let opTimeoutMs: number;
+  try {
+    opTimeoutMs = resolveNightlyOpTimeoutMs(
+      (options as NightlyOptions | null)?.opTimeoutMs,
+    );
+  } catch {
+    // Junk bound is garbled config: $0, with the $0 write itself
+    // bounded by the default ceiling, ledger never read.
+    const bad = zeroResult(today, "pool_bad_op_timeout");
+    try {
+      await writePoolRecord(env, bad, NIGHTLY_OP_TIMEOUT_MS);
+    } catch { /* stale record already fails closed */ }
+    return bad;
+  }
   let dbReadTimeoutMs: unknown;
   try {
     dbReadTimeoutMs = options?.dbReadTimeoutMs ?? POOL_DB_READ_TIMEOUT_MS;
@@ -221,12 +298,11 @@ export async function runNightlyPool(
   ) {
     const bad = zeroResult(today, "pool_bad_db_timeout");
     try {
-      await writePoolRecord(env, bad);
+      await writePoolRecord(env, bad, opTimeoutMs);
     } catch { /* stale record already fails closed */ }
     return bad;
   }
   const timeoutMs = dbReadTimeoutMs as number;
-
   let result: NightlyResult;
   try {
     const fixedInfra = parseNonNegativeInt(
@@ -234,7 +310,7 @@ export async function runNightlyPool(
     );
     if (fixedInfra === null) {
       result = zeroResult(today, "fixed_infra_unconfigured");
-      await writePoolRecord(env, result);
+      await writePoolRecord(env, result, opTimeoutMs);
       return result;
     }
 
@@ -352,12 +428,12 @@ export async function runNightlyPool(
       error: null,
     };
 
-    await writePoolRecord(env, result);
+    await writePoolRecord(env, result, opTimeoutMs);
 
     // Audit row for tomorrow's rollover. Failure here only loses
     // rollover (conservative); the KV record above is authoritative.
     try {
-      await env.DB.prepare(
+      await boundedNightlyOp(Promise.resolve(env.DB.prepare(
         "INSERT INTO pool_days (day, pool_usd_micros, base_pool_usd_micros," +
           " yesterday_revenue_usd_micros, credits_allotted_usd_micros," +
           " fixed_infra_usd_micros, rollover_usd_micros, computed_at)" +
@@ -381,9 +457,10 @@ export async function runNightlyPool(
           rollover,
           new Date().toISOString(),
         )
-        .run();
+        .run()), opTimeoutMs);
     } catch {
-      // Conservative: no audit row, no rollover tomorrow.
+      // Conservative: no audit row, no rollover tomorrow. A hung
+      // insert times out here instead of wedging the cron job.
     }
     return result;
   } catch (error) {
@@ -392,7 +469,7 @@ export async function runNightlyPool(
       error instanceof Error ? error.message : "nightly_failed",
     );
     try {
-      await writePoolRecord(env, result);
+      await writePoolRecord(env, result, opTimeoutMs);
     } catch {
       // KV down too: yesterday's record is stale-dated and the request
       // path already fails closed to $0 on it.
