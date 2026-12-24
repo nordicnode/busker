@@ -54,6 +54,7 @@ import { createGuestQuotaPort } from "./guest-quota.ts";
 import { createD1AlertStore, createWebhookAlertSink } from "./alerts.ts";
 import { createKvPaidPauseWriter, OverCapGuard } from "./over-cap-guard.ts";
 import { SessionTracker } from "./session.ts";
+import { createD1UsageLedger } from "./usage-ledger.ts";
 
 // House ads stay disabled until HAL flips this on approved
 // destinations/approver (Mikey's call). Placeholder creatives are
@@ -189,6 +190,8 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
     alerts: createD1AlertStore(env.DB),
     dailyCapUsdMicros: runtime.valid ? runtime.dailyCapUsdMicros : 0,
     overCapGuard: overCapGuardFor(env),
+    // usage_ledger writer feeding transparency cache metrics.
+    usageLedger: createD1UsageLedger(env.DB),
   };
 }
 
