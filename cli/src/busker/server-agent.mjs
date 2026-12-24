@@ -773,6 +773,10 @@ export function parseAgentArgs(rest) {
     toolResultsPath: null,
     newSession: false,
     json: false,
+    executeTools: false,
+    approveTools: false,
+    executePending: false,
+    maxToolSteps: undefined,
     message: null,
   };
   const seen = new Set();
@@ -817,12 +821,24 @@ export function parseAgentArgs(rest) {
       const value = takeValue(arg);
       if (value === undefined) return { ok: false };
       options.toolResultsPath = value;
+    } else if (arg === "--max-tool-steps") {
+      const value = takeValue(arg);
+      if (value === undefined || !/^\d+$/.test(value)) return { ok: false };
+      options.maxToolSteps = Number(value);
+      if (!Number.isSafeInteger(options.maxToolSteps) ||
+          options.maxToolSteps < 1 || options.maxToolSteps > 32) {
+        return { ok: false };
+      }
     } else if (arg === "--promo-opt-in" || arg === "--new-session" ||
-               arg === "--json") {
+               arg === "--json" || arg === "--execute-tools" ||
+               arg === "--approve-tools" || arg === "--execute-pending") {
       if (seen.has(arg)) return { ok: false };
       seen.add(arg);
       if (arg === "--promo-opt-in") options.promoOptIn = true;
       else if (arg === "--new-session") options.newSession = true;
+      else if (arg === "--execute-tools") options.executeTools = true;
+      else if (arg === "--approve-tools") options.approveTools = true;
+      else if (arg === "--execute-pending") options.executePending = true;
       else options.json = true;
     } else if (typeof arg === "string" && arg.startsWith("-") && arg !== "-") {
       return { ok: false };
@@ -836,7 +852,23 @@ export function parseAgentArgs(rest) {
       (options.message !== null || options.attachments.length > 0)) {
     return { ok: false };
   }
-  if (options.toolResultsPath === null && options.message === null) {
+  // Local tool execution: --approve-tools implies --execute-tools
+  // (approval without execution would be a silent no-op), and
+  // --execute-pending resumes a saved transcript's pending calls
+  // instead of sending a new message.
+  if (options.approveTools) options.executeTools = true;
+  if (options.executePending) {
+    options.executeTools = true;
+    if (options.message !== null || options.attachments.length > 0 ||
+        options.toolResultsPath !== null || options.newSession) {
+      return { ok: false };
+    }
+  }
+  if (options.maxToolSteps !== undefined && !options.executeTools) {
+    return { ok: false };
+  }
+  if (options.toolResultsPath === null && !options.executePending &&
+      options.message === null) {
     return { ok: false };
   }
   return { ok: true, options };

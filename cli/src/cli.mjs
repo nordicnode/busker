@@ -60,7 +60,7 @@ const COMMAND_USAGE = {
   prewarm: "Usage: busker prewarm [--model provider/model] — pay first-run fork bootstrap cost up front.",
   godot: "Usage: busker godot — Godot launch-wedge pack status for this directory (or a parent project).",
   usage: "Usage: busker usage — tier / daily pool / your share from the backend (BUSKER_API_URL).",
-  agent: "Usage: busker agent --mode promo --promo-opt-in [--attach path]... <msg> | busker agent --mode paid --max-cost-usd-micros <n> <msg> | busker agent --mode <promo|paid> --tool-results <file.json> [--session id] [--new-session] [--json] — one sponsored server-owned agent turn (system prompt/tools/model are the server's; signed transcript persists locally).",
+  agent: "Usage: busker agent --mode promo --promo-opt-in [--attach path]... <msg> | busker agent --mode paid --max-cost-usd-micros <n> <msg> | busker agent --mode <promo|paid> --tool-results <file.json> | busker agent --mode <promo|paid> --execute-pending [--session id] [--new-session] [--json] [--execute-tools] [--approve-tools] [--max-tool-steps <1-32>] — sponsored server-owned agent turn(s) (system prompt/tools/model are the server's; signed transcript persists locally). --execute-tools runs read-only tool calls locally and continues; write/edit/patch/shell also need --approve-tools.",
   config: "Usage: busker config [show | set-model provider/model | clear-model] — persisted non-secret preferences (default BYOK route). Keys are never stored.",
   run: "Usage: busker run [--model provider/model] <msg> — agent run via the OpenCode fork (BYOK).",
   mini: "Usage: busker mini — interactive TUI via the OpenCode fork.",
@@ -148,8 +148,10 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     const parsed = parseAgentArgs(rest);
     if (!parsed.ok) { out(COMMAND_USAGE.agent); return 1; }
     const options = parsed.options;
-    let input;
-    if (options.toolResultsPath !== null) {
+    let input = null;
+    if (options.executePending) {
+      input = null;
+    } else if (options.toolResultsPath !== null) {
       const results = readToolResultsFile(options.toolResultsPath, cwd);
       if (!results.ok) {
         err("busker: tool results file is unreadable or invalid; nothing was sent.");
@@ -174,55 +176,132 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
       const { PROMO_BADGE } = await import("./busker/badge-ack.mjs");
       err(PROMO_BADGE);
     }
-    const result = await runServerAgentTurn({
+    const sessionId = options.sessionId ?? defaultAgentSessionId(cwd);
+    if (!options.executeTools) {
+      const result = await runServerAgentTurn({
+        env,
+        fetchFn,
+        cwd,
+        sessionId,
+        mode: options.mode,
+        maxCostUsdMicros: options.maxCostUsdMicros,
+        promoOptIn: options.promoOptIn,
+        input,
+        newSession: options.newSession,
+      });
+      if (!result.ok) {
+        err(`busker: ${result.message}`);
+        return 1;
+      }
+      if (options.json) {
+        out(JSON.stringify({
+          status: "ok",
+          session_id: result.sessionId,
+          mode: result.mode,
+          model: result.model,
+          provider: result.provider,
+          cost_usd_micros: result.costUsdMicros,
+          badge: result.badge,
+          completion: result.completion,
+          history_length: result.historyLength,
+          state_saved: result.stateSaved,
+        }));
+      } else {
+        const text = safeTerminalText(result.completion.content);
+        if (text) out(text);
+        for (const call of result.toolCalls) {
+          err(`Tool call pending: ${call.name} ${call.id} ${safeTerminalText(call.arguments, 4096)}`);
+        }
+        if (result.toolCalls.length > 0) {
+          err(
+            "Run them locally with --execute-tools (write/edit/patch/shell also need --approve-tools) " +
+            `via --execute-pending, or answer every pending call exactly once with --tool-results <file.json> (same --session ${result.sessionId} if you set one).`,
+          );
+        }
+        err(
+          `Busker agent: mode=${result.mode}` +
+          `${result.model ? ` model=${safeTerminalText(result.model, 256)}` : ""}` +
+          ` cost_usd_micros=${result.costUsdMicros} session=${result.sessionId}`,
+        );
+      }
+      if (!result.stateSaved) {
+        err("busker: the turn completed but the signed session state could not be saved, so this session cannot resume. Check the state directory before retrying.");
+        return 1;
+      }
+      return 0;
+    }
+    // Local tool execution loop (agent-tools.mjs): pending calls run
+    // inside this project directory and their results continue the
+    // signed transcript until the assistant answers plain.
+    const { runServerAgentLoop } = await import("./busker/agent-tools.mjs");
+    const loop = await runServerAgentLoop({
       env,
       fetchFn,
       cwd,
-      sessionId: options.sessionId ?? defaultAgentSessionId(cwd),
+      sessionId,
       mode: options.mode,
       maxCostUsdMicros: options.maxCostUsdMicros,
       promoOptIn: options.promoOptIn,
       input,
+      executePending: options.executePending,
+      approveTools: options.approveTools,
+      ...(options.maxToolSteps !== undefined
+        ? { maxToolSteps: options.maxToolSteps }
+        : {}),
       newSession: options.newSession,
+      onEvent: (event) => {
+        if (event.type === "executed") {
+          err(`Tool call executed: ${event.name} ${event.id}${event.is_error ? " (error)" : ""}`);
+        } else if (event.type === "cached_results") {
+          err("Re-sending cached tool results (not re-executing).");
+        }
+      },
     });
-    if (!result.ok) {
-      err(`busker: ${result.message}`);
-      return 1;
-    }
-    if (options.json) {
+    const result = loop.result ?? null;
+    if (options.json && result) {
       out(JSON.stringify({
-        status: "ok",
-        session_id: result.sessionId,
-        mode: result.mode,
+        status: loop.ok && loop.pendingApproval.length === 0 ? "ok" : "incomplete",
+        session_id: sessionId,
+        mode: options.mode,
         model: result.model,
         provider: result.provider,
         cost_usd_micros: result.costUsdMicros,
+        total_cost_usd_micros: loop.totalCostUsdMicros,
         badge: result.badge,
         completion: result.completion,
         history_length: result.historyLength,
         state_saved: result.stateSaved,
+        executed_tool_calls: loop.executed,
+        tool_steps: loop.steps,
+        pending_approval: (loop.pendingApproval ?? []).map((call) => call.id),
+        ...(loop.ok ? {} : { error: loop.error }),
       }));
-    } else {
+    } else if (result) {
       const text = safeTerminalText(result.completion.content);
       if (text) out(text);
-      for (const call of result.toolCalls) {
+    }
+    if (!loop.ok) {
+      err(`busker: ${loop.message}`);
+      return 1;
+    }
+    if (loop.pendingApproval.length > 0) {
+      for (const call of loop.pending ?? loop.pendingApproval) {
         err(`Tool call pending: ${call.name} ${call.id} ${safeTerminalText(call.arguments, 4096)}`);
       }
-      if (result.toolCalls.length > 0) {
-        err(
-          "Answer every pending call exactly once, then re-run with " +
-          `--tool-results <file.json> (same --session ${result.sessionId} if you set one).`,
-        );
-      }
+      err(
+        "Nothing in that batch ran: write/edit/patch/shell need explicit approval. " +
+        `Re-run with --execute-pending --approve-tools (same --session ${sessionId} if you set one) to run them locally, ` +
+        "or answer them manually with --tool-results <file.json>.",
+      );
+      return 1;
+    }
+    if (!options.json && result) {
       err(
         `Busker agent: mode=${result.mode}` +
         `${result.model ? ` model=${safeTerminalText(result.model, 256)}` : ""}` +
-        ` cost_usd_micros=${result.costUsdMicros} session=${result.sessionId}`,
+        ` cost_usd_micros=${loop.totalCostUsdMicros} session=${sessionId}` +
+        ` tool_steps=${loop.steps}`,
       );
-    }
-    if (!result.stateSaved) {
-      err("busker: the turn completed but the signed session state could not be saved, so this session cannot resume. Check the state directory before retrying.");
-      return 1;
     }
     return 0;
   }

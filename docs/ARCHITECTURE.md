@@ -52,9 +52,20 @@ system/messages/tools/model/sampling are refused 400. BYOK keeps its
 id. The signed transcript persists privately (0600) in the user's
 state dir keyed by session (default: opaque project-path hash) and
 only advances after a response that validates against the turn
-sent; local tool execution remains the fork's job, so a pending
-tool call is printed for the executor rather than run by the
-overlay.
+sent. Server-issued tool calls execute locally in the overlay
+(`cli/src/busker/agent-tools.mjs`, mirroring the fork's core tool
+shapes): `--execute-tools` runs read-only calls (read/glob/grep/
+todowrite) inside the project directory and continues the loop,
+write/edit/patch/shell additionally need `--approve-tools` for that
+invocation (a batch containing an unapproved call runs nothing),
+and `--execute-pending` resumes a saved transcript's pending
+calls. Paths are confined to the project (escapes, symlink exits,
+`.git` and credential files refused), shell runs with a scrubbed
+environment and bounded timeout/output, and executed results are
+cached privately against the transcript MAC so a failed
+results-send re-sends instead of re-executing. Without
+`--execute-tools`, pending calls are printed for manual
+`--tool-results` answering as before.
 
 ## Data (plan 7)
 
