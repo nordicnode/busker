@@ -31,6 +31,11 @@
 // same id under another subject is a different session and
 // can neither re-pin nor pollute this one's cache stats.
 
+// PASS 316 selective hardening (nordicnode0012@gmail.com Space59
+// vs main 4e3d83f, repo-native): recording a turn is activity and
+// refreshes LRU order, so an active session is not evicted ahead
+// of idle newer ones, losing its pin/cache stats mid-session.
+
 export const SESSION_TTL_CAP_MS = 86_400_000;
 export const SESSION_DEFAULT_TTL_MS = 3_600_000;
 
@@ -236,6 +241,12 @@ export class SessionTracker {
         return { ok: false, status: 404, error: "session_not_found" };
       }
     }
+    // Activity refreshes LRU order (mirrors pin): capacity
+    // eviction deletes oldest-inserted, so a session recording
+    // turns without re-pinning was evicted ahead of idle newer
+    // ones and lost its pin/stats mid-session.
+    this.sessions.delete(key);
+    this.sessions.set(key, st);
     if (turn <= st.lastTurn) {
       if (turn === st.lastTurn && input === st.lastInput &&
           cached === st.lastCached) {
