@@ -34,17 +34,22 @@ export async function boundedOp<T>(
   }
 }
 
-/** Read a JSON body with a hard byte cap. Content-Length over
- * the cap refuses before reading; a lying/absent length is
- * caught while streaming. Throws on oversize, timeout, or
- * malformed JSON — callers fail closed. */
-export async function readBoundedJson(
+/** Read a text body with a hard byte cap (PASS 357 selective,
+ * auth c627761f / entitlement 1937b9af body bounded,
+ * repo-native): Content-Length over the cap refuses before
+ * reading; a lying/absent length is caught while streaming,
+ * so an oversize body is never buffered whole before the
+ * size check. Throws `error` on oversize/malformed length
+ * and `timeoutError` (default `error`) on timeout — callers
+ * fail closed. */
+export async function readBoundedText(
   body: ReadableStream<Uint8Array> | null,
   headers: Headers | undefined,
   maxBytes: number,
   timeoutMs: number,
   error: string,
-): Promise<unknown> {
+  timeoutError: string = error,
+): Promise<string> {
   const declared = headers?.get("content-length");
   if (declared !== null && declared !== undefined) {
     if (!/^\d+$/.test(declared) || Number(declared) > maxBytes) {
@@ -52,7 +57,7 @@ export async function readBoundedJson(
     }
   }
   if (!body) throw new Error(error);
-  const read = (async (): Promise<unknown> => {
+  const read = (async (): Promise<string> => {
     const reader = body.getReader();
     const chunks: Uint8Array[] = [];
     let total = 0;
@@ -76,7 +81,26 @@ export async function readBoundedJson(
       buf.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    return JSON.parse(new TextDecoder().decode(buf)) as unknown;
+    return new TextDecoder().decode(buf);
   })();
-  return boundedOp(read, timeoutMs, error);
+  return boundedOp(read, timeoutMs, timeoutError);
+}
+
+/** Read a JSON body with a hard byte cap; see readBoundedText.
+ * Throws on oversize, timeout, or malformed JSON. */
+export async function readBoundedJson(
+  body: ReadableStream<Uint8Array> | null,
+  headers: Headers | undefined,
+  maxBytes: number,
+  timeoutMs: number,
+  error: string,
+  timeoutError: string = error,
+): Promise<unknown> {
+  const text = await readBoundedText(
+    body, headers, maxBytes, timeoutMs, error, timeoutError);
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new Error(error);
+  }
 }
