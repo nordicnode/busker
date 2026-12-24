@@ -58,7 +58,7 @@ test("byokStatus covers the launch allowlist only", async () => {
 test("godot detection reads project.godot name", async () => {
   const dir = mkdtempSync(join(tmpdir(), "busker-godot-"));
   writeFileSync(join(dir, "project.godot"), '[application]\nconfig/name="My Game"\n');
-  assert.deepEqual(detectGodotProject(dir), { isGodot: true, name: "My Game" });
+  assert.deepEqual(detectGodotProject(dir), { isGodot: true, name: "My Game", root: dir });
   assert.deepEqual(detectGodotProject(tmpdir()), { isGodot: false });
 });
 
