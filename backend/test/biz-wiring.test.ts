@@ -120,7 +120,7 @@ test("promo config view hides models it cannot badge", () => {
 
 test("Godot config view: v7 counts, blockers named, ship off", () => {
   const view = godotConfigView();
-  assert.equal(view.pack, "godot-consolidated-v7");
+  assert.equal(view.pack, "godot-consolidated-v8");
   assert.equal(view.templates, 59);
   assert.equal(view.engine_pass, 59);
   assert.equal(view.engine_fail, 0);

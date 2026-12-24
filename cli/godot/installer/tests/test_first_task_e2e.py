@@ -10,7 +10,7 @@ available (GODOT_BIN or `godot` on PATH), run both headless engine
 tests and require their PASS markers.
 
 Real path (skipped unless the tarball exists): install the pinned
-consolidated-v7 tarball (cli/godot/busker-consolidated-v7.tar.gz, or
+consolidated-v8 tarball (cli/godot/busker-consolidated-v8.tar.gz, or
 $BUSKER_E2E_TARBALL), then run the installed CLI's first-task flow in
 a copied sample-save project with a fresh HOME: init --project,
 doctor (exit 3 = no key yet, must name the project), context list,
@@ -34,7 +34,7 @@ GODOT_DIR = HERE.parent.parent
 SAMPLE_SAVE = GODOT_DIR / "sample-save"
 REAL_TARBALL = Path(os.environ.get(
     "BUSKER_E2E_TARBALL",
-    str(GODOT_DIR / "busker-consolidated-v7.tar.gz")))
+    str(GODOT_DIR / "busker-consolidated-v8.tar.gz")))
 FIRST_TASK_FILES = (
     "project.godot", "save_system.gd", "player.gd", "game.gd",
     "tests/test_save_system.gd", "tests/engine_test.gd",
@@ -159,6 +159,57 @@ class FirstTaskE2ETest(unittest.TestCase):
         self.assertEqual(ask.returncode, 0, ask.stdout + ask.stderr)
         self.assertIn("nothing sent", ask.stdout + ask.stderr)
         self.assertIn("add delete_save", ask.stdout)
+
+        # Installed-layout regressions (v8): the same first task from
+        # a project subdirectory. doctor/init resolve the root
+        # up-tree; context/ask must fall back to the root for
+        # project-root file names instead of "file not found".
+        subdir = project / "sub" / "deep"
+        subdir.mkdir(parents=True)
+        context_sub = run([sys.executable, str(busker), "context", "list",
+                           "player.gd"], cwd=subdir, env=env)
+        self.assertEqual(context_sub.returncode, 0,
+                         context_sub.stdout + context_sub.stderr)
+        self.assertIn("include player.gd", context_sub.stdout)
+        ask_sub = run([sys.executable, str(busker), "ask",
+                       "add delete_save", "player.gd", "--dry-run"],
+                      cwd=subdir, env=env)
+        self.assertEqual(ask_sub.returncode, 0,
+                         ask_sub.stdout + ask_sub.stderr)
+        self.assertIn("add delete_save", ask_sub.stdout)
+        # Traversal out of the project stays refused from a subdir.
+        escape = run([sys.executable, str(busker), "context", "list",
+                      "../../../home"], cwd=subdir, env=env)
+        self.assertIn("outside project root", escape.stdout)
+
+        # Doctor must not report green over a key-bearing
+        # .busker.toml that init/context/ask refuse (exit 2).
+        toml = project / ".busker.toml"
+        original = toml.read_bytes()
+        toml.write_text('key = "must-not-be-here"\n')
+        doctor_key = run([sys.executable, str(busker), "doctor"],
+                         cwd=project, env=dict(env, BUSKER_PROVIDER_KEY="fake"))
+        self.assertEqual(doctor_key.returncode, 2,
+                         doctor_key.stdout + doctor_key.stderr)
+        self.assertIn(".busker.toml contains", doctor_key.stderr)
+        toml.write_bytes(original)
+
+        # init --project must refuse a .busker.toml symlink instead
+        # of writing through it outside the project.
+        toml.unlink()
+        outside = self.dir / "outside.toml"
+        toml.symlink_to(outside)
+        init_link = run([sys.executable, str(busker), "init", "--project"],
+                        cwd=project, env=env)
+        self.assertEqual(init_link.returncode, 2,
+                         init_link.stdout + init_link.stderr)
+        self.assertFalse(outside.exists())
+        toml.unlink()
+        init_clean = run([sys.executable, str(busker), "init", "--project"],
+                         cwd=subdir, env=env)
+        self.assertEqual(init_clean.returncode, 0,
+                         init_clean.stdout + init_clean.stderr)
+        self.assertTrue(toml.is_file())
 
 
 if __name__ == "__main__":

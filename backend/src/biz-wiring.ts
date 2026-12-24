@@ -175,9 +175,9 @@ export function promoConfigView(config: PromoConfig) {
 }
 
 /** Godot wedge snapshot wired into /v1/config. Counts are the
- * verified consolidated v7 pack (59 templates, engine
- * 59/0/0, installer smoke ok; v7 repack ships sample-save's
- * save_system.gd + test, first-task e2e ok); licence/assets/
+ * verified consolidated v8 pack (59 templates, engine
+ * 59/0/0, installer smoke ok; v8 repack fixes installed-layout
+ * doctor/init/context, first-task e2e ok); licence/assets/
  * provider clearance are undecided, so
  * ready_for_beta is false and nothing here ships. */
 export function godotConfigView() {
@@ -193,7 +193,7 @@ export function godotConfigView() {
     provider_cleared: false,
   });
   return {
-    pack: "godot-consolidated-v7",
+    pack: "godot-consolidated-v8",
     ...readiness,
   };
 }

@@ -80,7 +80,7 @@ def run_cli(argv: list[str]) -> tuple[int, str, str]:
 class LoaderTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = build_tree(Path(self.tmp.name) / "busker-consolidated-v7")
+        self.root = build_tree(Path(self.tmp.name) / "busker-consolidated-v8")
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
