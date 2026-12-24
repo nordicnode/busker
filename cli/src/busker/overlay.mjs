@@ -23,6 +23,19 @@ import {
 } from "./env-config-ad.mjs";
 
 export const HOUSE_AD_DAILY_CAP = 6;
+// Per-ad frequency cap (Space165 cap6 selective, backend parity):
+// no single creative may take more than 3 of the 6 daily viewables.
+export const HOUSE_AD_PER_AD_CAP = 3;
+export const HOUSE_AD_PER_AD_CAP_REASON = "per_ad_cap_reached";
+export const perAdViewableCount = (map, id) => {
+  if (map === undefined || map === null) return 0;
+  if (typeof map !== "object" || Array.isArray(map)) return null;
+  let value;
+  try { value = map[id]; } catch { return HOUSE_AD_PER_AD_CAP; }
+  if (value === undefined) return 0;
+  return Number.isInteger(value) && value >= 0
+    ? value : HOUSE_AD_PER_AD_CAP;
+};
 export const HOUSE_AD_FIRST_TURNS_SUPPRESSED = 3;
 export const HOUSE_AD_LABEL = "Sponsored";
 const ELIGIBLE_TIERS = new Set(["free", "guest"]);

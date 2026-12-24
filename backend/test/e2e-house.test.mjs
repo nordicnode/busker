@@ -87,14 +87,20 @@ describe("approved fixture chain", () => {
     assert.deepEqual([unlock.unlocked, unlock.poolMinor, unlock.reason], [false, 0, "no_settled_funds"]);
   });
   test("cap 6 and kill switch mid-flow", () => {
-    const creatives = [fixture];
+    // Two creatives: per-ad cap 3 (Space165) + total cap 6 both bind.
+    const github = { ...fixture, id: "github",
+      destinationUrl: "https://busker.dev/github" };
+    const creatives = [fixture, github];
     const endpoint = createImpressionEndpoint({ creatives });
     for (let i = 1; i <= 6; i++) {
       const total = endpoint.snapshot()[`bucket-e2e:${DATE}`]?.viewable ?? 0;
       const res = createAdsNextHandler({ ...ctx, creatives, viewableTodayHouseTotal: total,
+        viewableByCreative: endpoint.perAdSnapshot()[`bucket-e2e:${DATE}`] ?? {},
+        index: i - 1,
         impressionIdFactory: () => `imp-${i}` })({ method: "GET" });
       assert.equal(res.body.ad.impressionId, `imp-${i}`);
-      assert.equal(endpoint.handle(ev("viewable", `imp-${i}`, { focusedContinuousMs: 1000 })).status, 202);
+      assert.equal(endpoint.handle(ev("viewable", `imp-${i}`,
+        { creativeId: res.body.ad.id, focusedContinuousMs: 1000 })).status, 202);
     }
     const seventh = createAdsNextHandler({ ...ctx, creatives, viewableTodayHouseTotal: 6 })({ method: "GET" });
     assert.equal(seventh.body.ad, null);

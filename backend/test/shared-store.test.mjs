@@ -32,14 +32,28 @@ const APPROVED = [{
   advertiser: "Busker", status: "approved",
   approvedBy: "test-approver", approvedAt: "2026-12-23T00:00:00Z",
   impressionId: null,
+}, {
+  id: "github", type: "house",
+  headline: "Star Busker on GitHub",
+  displayDomain: "busker.dev",
+  destinationUrl: "https://busker.dev/github",
+  advertiser: "Busker", status: "approved",
+  approvedBy: "test-approver", approvedAt: "2026-12-23T00:00:00Z",
+  impressionId: null,
 }];
 
 const ev = (over = {}) => ({
   type: "served", impressionId: "imp-1", creativeId: "waitlist",
   localDate: DATE, installDayHash: "bucket-a", ...over,
 });
-const viewable = (id, over = {}) =>
-  ev({ type: "viewable", impressionId: id, focusedContinuousMs: 1000, ...over });
+// Alternate placeholder creatives (per-ad cap 3, Space165) so
+// total-cap races do not trip the per-ad cap first.
+const viewable = (id, over = {}) => {
+  const n = Number.parseInt(String(id).match(/(\d+)$/)?.[1] ?? "0", 10);
+  return ev({ type: "viewable", impressionId: id,
+    creativeId: n % 2 ? "github" : "waitlist",
+    focusedContinuousMs: 1000, ...over });
+};
 const byStatus = (results) => {
   const counts = {};
   for (const r of results) counts[r.status] = (counts[r.status] ?? 0) + 1;
@@ -219,7 +233,8 @@ test("handlers: one store, one cap across handler sets and surfaces", async () =
   // 30 concurrent viewables across three handler sets: exactly 6.
   const results = await Promise.all(Array.from({ length: 30 }, (_, i) =>
     sets[i % 3].impression({
-      body: viewable(`v-${i}`, { creativeId: "plus" }),
+      body: viewable(`v-${i}`,
+        { creativeId: i % 2 ? "github" : "plus" }),
     })));
   assert.deepEqual(byStatus(results), { 202: 6, 409: 24 });
   // Next now reads the same store total: capped, nothing serves.
@@ -330,7 +345,8 @@ test("store: D1 backend distributed, shared across handler sets", async () => {
   }));
   const results = await Promise.all(Array.from({ length: 20 }, (_, i) =>
     sets[i % 2].impression({
-      body: viewable(`v-${i}`, { creativeId: "plus" }),
+      body: viewable(`v-${i}`,
+        { creativeId: i % 2 ? "github" : "plus" }),
     })));
   assert.deepEqual(byStatus(results), { 202: 6, 409: 14 });
   assert.equal((await sets[0].next(nextReq())).body.reason,

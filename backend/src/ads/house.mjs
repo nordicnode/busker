@@ -19,6 +19,22 @@ export const ROTATE_SECONDS = 60.0;
 export const FREEZE_IDLE_SECONDS = 30.0;
 export const FREEZE_AFTER_SHOWN = 3;
 export const DAILY_VIEWABLE_CAP = 6;
+// Per-ad frequency cap (Space165 cap6 selective): no single
+// creative may take more than 3 of the 6 daily viewables.
+export const PER_AD_VIEWABLE_CAP = 3;
+export const PER_AD_CAP_REASON = "per_ad_cap_reached";
+// Count for one creative from a host-supplied map. Absent map/id
+// = 0; a junk count for a known id fails closed at the cap, and
+// a junk container is invalid (null) so callers refuse outright.
+export const perAdViewableCount = (map, id) => {
+  if (map === undefined || map === null) return 0;
+  if (typeof map !== "object" || Array.isArray(map)) return null;
+  let value;
+  try { value = map[id]; } catch { return PER_AD_VIEWABLE_CAP; }
+  if (value === undefined) return 0;
+  return Number.isInteger(value) && value >= 0
+    ? value : PER_AD_VIEWABLE_CAP;
+};
 export const FIRST_TURNS_SUPPRESSED = 3;
 // Canonical eligibility reasons (Space95 taxonomy, adapted selective):
 // single definition so next/waterfall/usage/perf cannot drift.
@@ -28,6 +44,7 @@ export const ELIGIBILITY_REASONS = Object.freeze({
   unknownRoute: "route_unknown_no_ads",
   firstTurns: "first_turns_suppressed",
   dailyCap: "daily_cap_reached",
+  perAdCap: "per_ad_cap_reached",
   width: "width_below_32",
   paidPrecedence: "paid_creative_takes_precedence",
 });
