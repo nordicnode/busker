@@ -197,3 +197,132 @@ export function godotConfigView() {
     ...readiness,
   };
 }
+
+// --- router / house / kill wiring (router31/house40/kill40) -----
+// Selective repo-native landing of the BIZ checks reported
+// 2026-12-23 (router 31, house 40, kill 40); exact source not
+// received HAL-side, wires reported intent into /v1/config using
+// modules already on main, not verbatim. house-ad-rotation.ts
+// and the biz-core kill surfaces were inert (test-only imports);
+// these views are what index.ts actually serves. Serving stays
+// disabled, pool stays $0 fail-closed, and the live kill switch
+// remains the single KV key "kill-switch" — the inert BIZ
+// surface state's separate key is deliberately NOT adopted, so
+// there is exactly one switch an operator flips.
+import {
+  DEFAULT_FREQ_CAP_PER_DAY,
+  SPONSOR_WEEK_CENTS,
+  SPONSOR_WEEK_DAYS,
+} from "./house-ad-rotation.ts";
+import { KILL_SURFACES } from "./biz-core-kill-sponsor-openbooks.ts";
+import { KILL_SWITCH_KV_KEY } from "./kill-switch.ts";
+
+const strictBool = (v: unknown): boolean => v === true;
+const safeMicros = (v: unknown): number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : 0;
+
+export interface RouterWiringInput {
+  paused: unknown; poolEnabled: unknown; paidEnabled: unknown;
+  poolUsdMicros: unknown; dailyCapUsdMicros: unknown;
+  promoConfigured: unknown; disabledRoutes?: unknown;
+}
+
+/** Which completion modes the CLI may offer right now. BYOK is
+ * always direct ($0 to Busker, pause-exempt for BYOK tier);
+ * promo needs not-paused + configured allowlist; paid needs
+ * not-paused + pool flag + paid flag + a positive capped pool
+ * (revenue already received — junk/missing money is $0). */
+export function routerWiring(input: RouterWiringInput) {
+  const paused = input?.paused !== false; // junk pause = paused
+  const pool = Math.min(
+    safeMicros(input?.poolUsdMicros),
+    safeMicros(input?.dailyCapUsdMicros),
+  );
+  const paidOfferable = !paused && strictBool(input?.poolEnabled)
+    && strictBool(input?.paidEnabled) && pool > 0;
+  const promoOfferable = !paused && strictBool(input?.promoConfigured);
+  const disabled = Array.isArray(input?.disabledRoutes)
+    ? [...new Set(input.disabledRoutes.filter(
+        (r): r is string => typeof r === "string"))].sort()
+    : [];
+  return {
+    modes: {
+      byok: { offerable: true, route: "direct_cli_to_provider" as const,
+        pool_funded: false as const, ads_enabled: false as const },
+      promo: { offerable: promoOfferable, cost_usd_micros: 0 as const,
+        pool_funded: false as const, opt_in_required: true as const },
+      paid: { offerable: paidOfferable, pool_funded: true as const,
+        capped_pool_usd_micros: paidOfferable ? pool : 0 },
+    },
+    // Empty pool / paused falls back to $0 modes, never to spend.
+    fallback: paidOfferable ? ["paid", "promo", "byok"]
+      : promoOfferable ? ["promo", "byok"] : ["byok"],
+    disabled_routes: disabled,
+    openai_compatible_endpoint: false as const,
+  };
+}
+
+export interface HouseWiringInput {
+  adsEnabled: unknown; paused: unknown;
+}
+
+/** House/sponsor slot terms for /v1/config. `enabled` is the
+ * live flag AND not-paused; terms state the caps the rotation
+ * module enforces (6 viewable/day/user total, <=3/ad/day,
+ * first 3 turns hidden, Free/Guest only, flat sponsor week,
+ * max 1 sponsor/week, opt-in, CI/non-TTY silent, ad outside
+ * model output, coarse tags only — never code/prompts). */
+export function houseWiring(input: HouseWiringInput) {
+  const enabled = strictBool(input?.adsEnabled) && input?.paused === false;
+  return {
+    enabled,
+    serving_enabled: enabled,
+    tiers: ["free", "guest"] as const,
+    plus_ads: false as const,
+    byok_ads: false as const,
+    viewable_cap_per_day: 6,
+    per_ad_cap_per_day: DEFAULT_FREQ_CAP_PER_DAY,
+    first_turns_suppressed: 3,
+    opt_in_required: true as const,
+    ci_silent: true as const,
+    non_tty_silent: true as const,
+    placement: "outside_model_output" as const,
+    targeting: "coarse_local_tags_only" as const,
+    sponsor: {
+      pricing: "flat" as const,
+      week_cents: SPONSOR_WEEK_CENTS,
+      week_days: SPONSOR_WEEK_DAYS,
+      max_concurrent: 1,
+      requires_received_cleared: true as const,
+    },
+  };
+}
+
+export interface KillWiringInput {
+  valid: unknown; paused: unknown; signupsEnabled: unknown;
+  poolEnabled: unknown; paidEnabled: unknown; adsEnabled: unknown;
+}
+
+/** Kill-surface view derived from the ONE live KV switch.
+ * Junk/invalid config kills every surface; lab_data stays
+ * killed (not launched); byok_direct is the only exemption. */
+export function killWiring(input: KillWiringInput) {
+  const valid = strictBool(input?.valid);
+  const paused = !valid || input?.paused !== false;
+  const killed: Record<(typeof KILL_SURFACES)[number], boolean> = {
+    sponsor_line: paused || !strictBool(input?.adsEnabled),
+    pool_inference: paused || !strictBool(input?.poolEnabled)
+      || !strictBool(input?.paidEnabled),
+    promo_models: paused,
+    lab_data: true,
+    waitlist_join: paused || !strictBool(input?.signupsEnabled),
+  };
+  return {
+    kv_key: KILL_SWITCH_KV_KEY,
+    runtime_switch: true as const,
+    fail_closed: true as const,
+    paused,
+    surface_killed: killed,
+    byok_direct_exempt: true as const,
+  };
+}
