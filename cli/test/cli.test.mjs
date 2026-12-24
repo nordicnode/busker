@@ -10,6 +10,7 @@ import {
   forkEntryPath,
   forkEnv,
   forkInstalled,
+  forkReadiness,
   isPrewarmed,
   markPrewarmed,
   prewarmMarkerPath,
@@ -345,4 +346,72 @@ test("injection preserves OPENCODE_API_KEY strip and phone-home defaults", async
   assert.equal(env.OPENCODE_DISABLE_AUTOUPDATE, "1");
   assert.equal(env.OPENCODE_DISABLE_MODELS_FETCH, "1");
   assert.ok(env.OPENCODE_CONFIG_CONTENT.includes("ANTHROPIC_API_KEY"));
+});
+
+test("forkReadiness: clean checkout (source, no deps) is not ready, with exact fix", () => {
+  // Regression (main 2026-12-23): first `busker run` on a clean
+  // checkout died inside bun with raw "Cannot find module
+  // '@opentui/solid/preload'". Deps are not in git.
+  const sourceOnly = forkReadiness({ exists: (p) => p.endsWith("index.ts") });
+  assert.equal(sourceOnly.installed, true);
+  assert.equal(sourceOnly.deps, false);
+  assert.equal(sourceOnly.ready, false);
+  assert.match(sourceOnly.fix, /bun install --filter @opencode\/cli$/);
+  const ready = forkReadiness({ exists: () => true });
+  assert.equal(ready.ready, true);
+  const missing = forkReadiness({ exists: () => false });
+  assert.equal(missing.installed, false);
+  assert.equal(missing.ready, false);
+});
+
+test("fork commands fail fast with install fix when deps missing, fork never spawned", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "busker-notready-"));
+  const env = { XDG_CACHE_HOME: dir };
+  const readiness = { installed: true, deps: false, ready: false, fix: "cd /x/upstream && bun install --filter @opencode/cli" };
+  let spawned = false;
+  const { code, text, errText } = await capture(["run", "hi"], {
+    env,
+    readiness,
+    fork: async () => { spawned = true; return 0; },
+  });
+  assert.equal(code, 1);
+  assert.equal(spawned, false);
+  assert.match(text, /dependencies are not installed/);
+  assert.match(text, /bun install --filter @opencode\/cli/);
+  assert.equal(errText, "", "no first-run notice when the gate blocks");
+  assert.equal(isPrewarmed(env), false, "blocked run must not mark prewarmed");
+  const pre = await capture(["prewarm"], { env, readiness, fork: async () => { spawned = true; return 0; } });
+  assert.equal(pre.code, 1);
+  assert.equal(spawned, false);
+  assert.equal(isPrewarmed(env), false);
+});
+
+test("doctor reports fork dependency state with the fix", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "busker-doctor-fork-"));
+  const readiness = { installed: true, deps: false, ready: false, fix: "cd /x/upstream && bun install --filter @opencode/cli" };
+  const { text } = await capture(["doctor"], { env: { XDG_CACHE_HOME: dir }, cwd: tmpdir(), readiness });
+  assert.match(text, /Fork: dependencies not installed/);
+  assert.match(text, /bun install --filter @opencode\/cli/);
+  const ok = await capture(["doctor"], {
+    env: { XDG_CACHE_HOME: dir },
+    cwd: tmpdir(),
+    readiness: { installed: true, deps: true, ready: true, fix: "" },
+  });
+  assert.match(ok.text, /Fork: ready/);
+});
+
+test("runFork spawn failure names bun instead of exiting silently", async () => {
+  const errs = [];
+  const code = await runFork(["run", "hi"], {
+    spawn: () => {
+      const c = fakeChild();
+      setImmediate(() => c.emit("error", Object.assign(new Error("spawn bun ENOENT"), { code: "ENOENT" })));
+      return c;
+    },
+    err: { write: (s) => errs.push(s) },
+    out: { write: () => {} },
+  });
+  assert.equal(code, 1);
+  assert.match(errs.join(""), /could not start the fork \(ENOENT\)/);
+  assert.match(errs.join(""), /needs bun on PATH/);
 });

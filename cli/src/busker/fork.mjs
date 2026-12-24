@@ -15,13 +15,47 @@ import {
 export const UPSTREAM_PIN = "1b18877181a7c61336769ab1ee4e189403096872";
 export const FORK_COMMANDS = ["run", "mini", "models", "auth", "mcp", "session", "stats", "acp"];
 
-export function upstreamCliDir() {
+export function upstreamDir() {
   const here = dirname(fileURLToPath(import.meta.url)); // cli/src/busker
-  return join(here, "..", "..", "upstream", "packages", "cli");
+  return join(here, "..", "..", "upstream");
+}
+
+export function upstreamCliDir() {
+  return join(upstreamDir(), "packages", "cli");
 }
 
 export function forkInstalled() {
   return existsSync(join(upstreamCliDir(), "src", "index.ts"));
+}
+
+/**
+ * Fork dependencies are not in git: a clean checkout has the upstream
+ * source but no node_modules, so the first `busker run` died inside
+ * bun with a raw "Cannot find module '@opentui/solid/preload'" and no
+ * hint what to do (measured on main 2026-12-23, fresh HOME, ~1s).
+ * fork-entry.mjs preloads @opentui/solid, so its presence is the
+ * readiness signal. `bun install --filter @opencode/cli` in
+ * cli/upstream installs it at the workspace root; check the package
+ * dir too in case the install layout changes.
+ */
+export function forkDepsInstalled(exists = existsSync) {
+  const candidates = [
+    join(upstreamDir(), "node_modules", "@opentui", "solid", "package.json"),
+    join(upstreamCliDir(), "node_modules", "@opentui", "solid", "package.json"),
+    join(upstreamDir(), "packages", "node_modules", "@opentui", "solid", "package.json"),
+  ];
+  return candidates.some((p) => exists(p));
+}
+
+export function forkReadiness({ exists = existsSync } = {}) {
+  const installed = exists(join(upstreamCliDir(), "src", "index.ts"));
+  const deps = installed && forkDepsInstalled(exists);
+  return {
+    installed,
+    deps,
+    ready: installed && deps,
+    fix: `cd ${upstreamDir()} && bun install --filter @opencode/cli`,
+  };
 }
 
 export function forkEntryPath() {
@@ -59,10 +93,16 @@ export function forkEnv(env = process.env, { cwd = process.cwd() } = {}) {
   const allow = [...config.allowEnv];
   if (config.allowOpenCodeKey) allow.push("OPENCODE_API_KEY");
   const { env: scrubbed } = scrubEnv(env, { allow });
+  // Empty/whitespace is not an explicit re-enable: upstream honours
+  // only "1"/"true", so passing "" through would silently turn the
+  // updater / models fetch back on. Only a non-empty explicit value
+  // (including "0"/"false") wins over the Busker default.
+  const disableFlag = (value) =>
+    typeof value === "string" && value.trim().length > 0 ? value : "1";
   const out = {
     ...scrubbed,
-    OPENCODE_DISABLE_AUTOUPDATE: scrubbed.OPENCODE_DISABLE_AUTOUPDATE ?? "1",
-    OPENCODE_DISABLE_MODELS_FETCH: scrubbed.OPENCODE_DISABLE_MODELS_FETCH ?? "1",
+    OPENCODE_DISABLE_AUTOUPDATE: disableFlag(scrubbed.OPENCODE_DISABLE_AUTOUPDATE),
+    OPENCODE_DISABLE_MODELS_FETCH: disableFlag(scrubbed.OPENCODE_DISABLE_MODELS_FETCH),
   };
   const content = buskerConfigContent(env, cwd);
   if (content !== undefined) out.OPENCODE_CONFIG_CONTENT = content;
@@ -239,8 +279,14 @@ export function runFork(
       handlers.set(signal, handler);
       proc.on(signal, handler);
     }
-    child.on("error", () => {
+    child.on("error", (error) => {
       cleanup();
+      // Spawn failure (usually bun not on PATH) used to exit 1 with no
+      // output at all. Name the missing piece and the fix.
+      err?.write?.(
+        `busker: could not start the fork (${error?.code ?? "spawn failed"}). ` +
+          "Busker needs bun on PATH: https://bun.sh\n",
+      );
       resolve(1);
     });
     child.on("close", (status, signal) => {

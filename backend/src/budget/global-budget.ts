@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env.ts";
 import {
+  isCostSource,
   PoolBudget,
   type PoolBudgetState,
   type ReserveDecision,
@@ -43,11 +44,24 @@ export class GlobalBudget extends DurableObject<Env> {
     return decision;
   }
 
-  async settle(reservationId: string, actualCostUsdMicros: number): Promise<void> {
+  async settle(
+    reservationId: string,
+    actualCostUsdMicros: number,
+    meta?: { costSource?: unknown },
+  ): Promise<void> {
     const stored = await this.ctx.storage.get<PoolBudgetState>("state");
     if (!stored) return;
     const budget = PoolBudget.fromState(stored);
-    budget.settle(reservationId, actualCostUsdMicros);
+    // Junk cost_source is ignored (treated as a plain settle), never
+    // a reason to under-record: amounts are still capped at the
+    // reservation.
+    let costSource: unknown;
+    try { costSource = meta?.costSource; } catch { costSource = undefined; }
+    budget.settle(
+      reservationId,
+      actualCostUsdMicros,
+      isCostSource(costSource) ? costSource : undefined,
+    );
     await this.ctx.storage.put("state", budget.snapshot());
   }
 

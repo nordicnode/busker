@@ -90,12 +90,24 @@ export function readManifests(upstreamDir = UPSTREAM_DIR) {
           continue; // unparseable manifest states nothing we can rely on
         }
         if (typeof pkg.name !== "string") continue;
-        const licence =
-          typeof pkg.license === "string"
-            ? pkg.license
-            : pkg.license && typeof pkg.license.type === "string"
-              ? pkg.license.type
-              : null;
+        // Legacy shapes too: {type} object and licenses/license
+        // arrays of strings or {type} objects. An array counts only
+        // when every entry is usable; partial states nothing.
+        const licenceOf = (value) => {
+          if (typeof value === "string") return value.trim() || null;
+          if (Array.isArray(value)) {
+            if (value.length === 0) return null;
+            const parts = value.map(licenceOf);
+            return parts.some((x) => x === null)
+              ? null
+              : [...new Set(parts)].sort().join(" AND ");
+          }
+          if (value && typeof value === "object" && typeof value.type === "string") {
+            return value.type.trim() || null;
+          }
+          return null;
+        };
+        const licence = licenceOf(pkg.license) ?? licenceOf(pkg.licenses);
         manifests.set(pkg.name, {
           version: typeof pkg.version === "string" ? pkg.version : null,
           licence,
@@ -138,6 +150,11 @@ export function buildSbom(lock, manifests) {
     }
     const { name, rest } = splitSpec(entry[0]);
     const isWorkspace = rest.startsWith("workspace:");
+    // Only a plain version spec is a registry package. git/file/link/
+    // github:/http(s): specs are "other": labelling them registry
+    // made the licence scan query npm for a name@version that was
+    // never published there and inflated the registry count.
+    const isRegistry = !isWorkspace && /^[0-9]/.test(rest);
     const version = isWorkspace
       ? (workspaceVersions.get(name) ?? null)
       : rest;
@@ -158,7 +175,7 @@ export function buildSbom(lock, manifests) {
       key,
       name,
       version,
-      source: isWorkspace ? "workspace" : "registry",
+      source: isWorkspace ? "workspace" : isRegistry ? "registry" : "other",
       licence,
       licenceSource,
     });
@@ -174,6 +191,7 @@ export function buildSbom(lock, manifests) {
   }
 
   const workspace = packages.filter((p) => p.source === "workspace").length;
+  const registry = packages.filter((p) => p.source === "registry").length;
   const licenceUnknown = byLicence.UNKNOWN ?? 0;
 
   return {
@@ -186,7 +204,8 @@ export function buildSbom(lock, manifests) {
       uniqueNameVersions: new Set(packages.map((p) => `${p.name}@${p.version}`))
         .size,
       workspace,
-      registry: packages.length - workspace,
+      registry,
+      other: packages.length - workspace - registry,
       licenceKnown: packages.length - licenceUnknown,
       licenceUnknown,
       byLicence: sortedByLicence,

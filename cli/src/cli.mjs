@@ -18,14 +18,15 @@ import {
   detectGodotProject,
   FORK_COMMANDS,
   UPSTREAM_PIN,
-  forkInstalled,
+  forkReadiness,
   isPrewarmed,
   markPrewarmed,
   runFork,
 } from "./busker/fork.mjs";
 import { join } from "node:path";
-import { fetchHouseAdLine, fetchUsage, formatUsage } from "./busker/overlay.mjs";
-import { doctorCacheGate, formatCacheGate } from "./busker/route-pin.mjs";
+// overlay.mjs (usage) and route-pin.mjs (doctor cache gate) are
+// imported lazily inside their commands: --version/--help/run are the
+// hot startup path and should not pay to load them.
 
 export const VERSION = "0.1.0";
 
@@ -47,13 +48,30 @@ export function byokStatus(env = process.env) {
 
 export { detectGodotProject };
 
-export async function run(argv, { env = process.env, cwd = process.cwd(), out = console.log, err = console.error, fork = runFork, fetchFn = fetch } = {}) {
+export async function run(argv, { env = process.env, cwd = process.cwd(), out = console.log, err = console.error, fork = runFork, fetchFn = fetch, readiness = null } = {}) {
   const [cmd, ...rest] = argv;
+  // Fork readiness gate: a clean checkout has upstream source but no
+  // node_modules, and the first run used to die inside bun with a raw
+  // module-not-found. Fail fast with the exact fix instead. Injected
+  // forks (tests) skip the gate unless readiness is passed explicitly.
+  const forkGate = () => {
+    const state = readiness ?? (fork === runFork ? forkReadiness() : { ready: true });
+    if (state.ready) return true;
+    if (!state.installed) {
+      out("OpenCode fork not installed: cli/upstream missing. See cli/README.md.");
+    } else {
+      out("Busker fork dependencies are not installed yet, so the agent cannot start.");
+      out(`Install them once:  ${state.fix}`);
+      out("Then run `busker prewarm` to pay the first-run bootstrap cost up front.");
+    }
+    return false;
+  };
   if (cmd === "--version" || cmd === "-v" || cmd === "version") {
     out(`busker ${VERSION} (opencode fork ${UPSTREAM_PIN.slice(0, 7)})`);
     return 0;
   }
   if (FORK_COMMANDS.includes(cmd)) {
+    if (!forkGate()) return 1;
     if (!isPrewarmed(env)) err(FIRST_RUN_NOTICE);
     const code = await fork(argv, { env, cwd });
     if (code === null) {
@@ -72,6 +90,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
       const n = i >= 0 ? Number.parseInt(rest[i + 1], 10) : NaN;
       return Number.isInteger(n) && n >= 0 ? n : dflt;
     };
+    const { fetchHouseAdLine, fetchUsage, formatUsage } = await import("./busker/overlay.mjs");
     const { body, error } = await fetchUsage({ env, fetchFn });
     if (error) { out(error); return 1; }
     out(formatUsage(body));
@@ -98,6 +117,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
       out("Usage: busker prewarm [--model provider/model]");
       return 1;
     }
+    if (!forkGate()) return 1;
     out("Prewarming the Busker fork (first-run bootstrap can take a few minutes)...");
     const code = model
       ? await fork(["run", "--standalone", "--auto", "--model", model, "Reply with exactly: ok"], {
@@ -144,7 +164,16 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     }
     const godot = detectGodotProject(cwd);
     out(godot.isGodot ? `Godot project: yes${godot.name ? ` (${godot.name})` : ""}` : "Godot project: no (no project.godot here)");
+    const { doctorCacheGate, formatCacheGate } = await import("./busker/route-pin.mjs");
     out(formatCacheGate(doctorCacheGate(env)));
+    const state = readiness ?? forkReadiness();
+    out(
+      state.ready
+        ? "Fork: ready (upstream + dependencies installed)"
+        : state.installed
+          ? `Fork: dependencies not installed — run: ${state.fix}`
+          : "Fork: not installed (cli/upstream missing)",
+    );
     out(isPrewarmed(env) ? "Fork prewarm: done" : "Fork prewarm: not done (first run will be slow; run `busker prewarm`)");
     if (!byokStatus(env).some((p) => p.configured)) {
       out("No BYOK key set. Set one of the env vars above to use your own provider key.");
