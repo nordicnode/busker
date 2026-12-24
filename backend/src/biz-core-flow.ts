@@ -7,7 +7,7 @@
 // (biz-settlement-concentration, pool, open-books-page-data),
 // not verbatim. Inert preview only: settles, spends, serves,
 // publishes and collects nothing; every authorization flag is
-// false and the waitlist join route stays null. Zero-loss:
+// false and the waitlist join route is inert. Zero-loss:
 // only received-and-cleared sponsor money, net of fees and the
 // 20% clawback reserve, recognised across its service period,
 // can fund the pool; house is never revenue; missing credits
@@ -213,13 +213,13 @@ export interface WaitlistJoinPreview {
     | "ineligible_github_age" | "waitlist_preview_only"
     | "ready_to_join_but_inert";
   position_preview: number | null;
-  collects: never[]; join_route: null; joined: false;
+  collects: never[]; join_route: "/v1/waitlist/join"; joined: false;
   preview_only: true; join_authorized: false;
 }
 
 /** Waitlist join flow, inert: identity fields are refused
  * outright, nothing is collected, and no outcome joins anyone
- * until a real route exists and Mikey authorises signups. */
+ * until storage exists and Mikey authorises signups. */
 export function waitlistJoinFlow(input: unknown): WaitlistJoinPreview {
   const r = record(input, ["state", "signups_available", "consent",
     "github_age_days", "queue_length"], "waitlist_join");
@@ -238,7 +238,8 @@ export function waitlistJoinFlow(input: unknown): WaitlistJoinPreview {
     : cents("github_age_days", r.github_age_days, 100_000);
   const queue = cents("queue_length", r.queue_length, 10_000_000);
   const base = {
-    collects: [] as never[], join_route: null, joined: false as const,
+    collects: [] as never[], join_route: "/v1/waitlist/join" as const,
+    joined: false as const,
     preview_only: true as const, join_authorized: false as const,
   };
   if (r.state === "paused")

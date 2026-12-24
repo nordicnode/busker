@@ -237,19 +237,21 @@ export async function loadRuntimeConfig(env: {
   return parseRuntimeConfig(stored);
 }
 
-/** INTERIM waitlist descriptor: collects nothing, no join route,
- * paused never promises admission. */
+/** INTERIM waitlist descriptor: collects nothing; the join
+ * route exists but is inert (src/waitlist-join.ts stores
+ * nothing, joined always false), paused never promises
+ * admission. */
 export function waitlistView(config: RuntimeConfig): {
   state: "open" | "waitlist" | "paused";
   signups_available: boolean;
   collects: never[];
-  join_route: null;
+  join_route: "/v1/waitlist/join";
 } {
   const pausedView = {
     state: "paused" as const,
     signups_available: false,
     collects: [] as never[],
-    join_route: null,
+    join_route: "/v1/waitlist/join" as const,
   };
   if (!config || typeof config !== "object") return pausedView;
   let valid: unknown, signupsEnabled: unknown, paused: unknown;
@@ -267,6 +269,6 @@ export function waitlistView(config: RuntimeConfig): {
     state: signupsAvailable ? "open" : "waitlist",
     signups_available: signupsAvailable,
     collects: [],
-    join_route: null,
+    join_route: "/v1/waitlist/join" as const,
   };
 }

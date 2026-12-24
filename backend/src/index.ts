@@ -44,6 +44,7 @@ import {
 } from "./entitlement.ts";
 import { createD1ActiveFreeCounter } from "./active-free.ts";
 import { loadRuntimeConfig, waitlistView } from "./runtime-config.ts";
+import { handleWaitlistJoin } from "./waitlist-join.ts";
 import { createGuestQuotaPort } from "./guest-quota.ts";
 import { createD1AlertStore, createWebhookAlertSink } from "./alerts.ts";
 import { createKvPaidPauseWriter, OverCapGuard } from "./over-cap-guard.ts";
@@ -106,7 +107,11 @@ export { GuestQuota } from "./guest-quota.ts";
 // auto/bad rows; no writer/spend wired), server-counted active
 // Free denominator for /v1/usage share, KV pool/ads flags
 // fail-closed (absent/garbled = off) gating paid Free/Guest and
-// house ads, /v1/config waitlist descriptor collecting nothing.
+// house ads, /v1/config waitlist descriptor + POST
+// /v1/waitlist/join collecting/storing nothing (inert:
+// joined always false, identity fields refused, state
+// server-derived from kill-switch + runtime, both signup
+// switches required for the open preview).
 // DATA lane modules landed, not yet traffic-wired: abuse rate
 // limits (src/abuse/, HAL-SET env, params_unset denies all; needs
 // DO serialisation before gating), telemetry rollup/retention
@@ -279,6 +284,28 @@ export default {
           },
         },
       );
+    }
+    if (url.pathname === "/v1/waitlist/join") {
+      // Inert join (src/waitlist-join.ts): collects/stores
+      // nothing on any path; view is server-derived, never
+      // client-claimed, and the open preview needs BOTH the
+      // kill-switch and runtime signup flags on.
+      return handleWaitlistJoin(request, {
+        loadView: async () => {
+          const [killSwitch, runtime] = await Promise.all([
+            loadKillSwitchConfig(env),
+            loadRuntimeConfig(env),
+          ]);
+          const paused = killSwitch.paused || !runtime.valid
+            || runtime.paused;
+          return waitlistView({
+            ...runtime,
+            paused,
+            signupsEnabled: runtime.signupsEnabled
+              && killSwitch.signupsEnabled,
+          });
+        },
+      });
     }
     if (request.method === "POST" && url.pathname === "/v1/auth/device/start") {
       return handleDeviceStart(request, authDeps(env));
