@@ -279,7 +279,13 @@ export function createHttpProvider(
             authorization: `Bearer ${cfg.apiKey}`,
           },
           body,
-          signal: AbortSignal.timeout(cfg.timeoutMs),
+          // PASS 324: hold-loss abort joins the adapter timeout.
+          signal: request.signal
+            ? AbortSignal.any([
+                AbortSignal.timeout(cfg.timeoutMs),
+                request.signal,
+              ])
+            : AbortSignal.timeout(cfg.timeoutMs),
         });
       } catch {
         throw new Error("provider request failed");

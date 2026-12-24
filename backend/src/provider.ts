@@ -110,6 +110,10 @@ export interface ProviderRequest {
   mode: "promo" | "paid";
   messages: { role: string; content: string }[];
   maxCostUsdMicros: number;
+  /** PASS 324: aborted when the hold heartbeat reports definitive
+   * hold loss mid-attempt. Adapters should stop upstream work;
+   * routes settles the ceiling either way. */
+  signal?: AbortSignal;
 }
 
 export interface ProviderResult {
