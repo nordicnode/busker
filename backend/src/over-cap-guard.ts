@@ -27,6 +27,20 @@
 // DO NOTHING (webhook fires only when newly raised) and the KV write
 // is skipped when pool_enabled is already off.
 //
+// PASS 349 selective hardening (nordicnode0012@gmail.com Space59
+// PASS 349 tar 8e13583c, alerts af903ead, repo-native, not
+// verbatim): the guard is an alerts client and its dep RPCs are
+// bounded — pause writer, alert raise and webhook notify each
+// race OVER_CAP_RPC_TIMEOUT_MS (lower-only opTimeoutMs), and the
+// KV pause writer bounds its own get/put. Previously a hung dep
+// wedged handle() before the latch could set, so routes timing
+// the guard out still left paid unlatched in this isolate.
+// Timeout is the existing write_failed verdict + latch (notify
+// timeout = notified:false, never a latch change); junk bound
+// config latches write_failed without calling any dep; late
+// landings ignored, late rejections swallowed (a late KV pause
+// landing only pauses harder).
+//
 // Fail closed: if the pause write or the alert write fails (or the
 // port is missing), the guard latches paidBlocked() for the life of
 // the isolate, so routes.ts refuses paid (every tier) here even before
@@ -38,6 +52,51 @@ import { parseRuntimeConfig } from "./runtime-config.ts";
 import type { Alert, AlertPort } from "./alerts.ts";
 
 export const OVER_CAP_ALERT_KIND = "provider_over_cap";
+
+/** Hard ceiling for one guard dep RPC; config may only lower it. */
+export const OVER_CAP_RPC_TIMEOUT_MS = 2_000;
+const OVER_CAP_RPC_TIMED_OUT = Symbol("busker.over_cap.rpc_timed_out");
+
+/** Lower-only guard RPC override: 1..OVER_CAP_RPC_TIMEOUT_MS,
+ * else over_cap_bad_rpc_timeout. */
+export function resolveOverCapRpcTimeoutMs(value: unknown): number {
+  if (value === undefined) return OVER_CAP_RPC_TIMEOUT_MS;
+  if (
+    !Number.isSafeInteger(value) ||
+    (value as number) < 1 ||
+    (value as number) > OVER_CAP_RPC_TIMEOUT_MS
+  ) {
+    throw new Error("over_cap_bad_rpc_timeout");
+  }
+  return value as number;
+}
+
+async function boundedOverCap<T>(
+  op: Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  const tracked = Promise.resolve(op);
+  tracked.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raced = await Promise.race([
+      tracked,
+      new Promise<typeof OVER_CAP_RPC_TIMED_OUT>((resolve) => {
+        timer = setTimeout(
+          () => resolve(OVER_CAP_RPC_TIMED_OUT),
+          timeoutMs,
+        );
+        (timer as { unref?: () => void }).unref?.();
+      }),
+    ]);
+    if (raced === OVER_CAP_RPC_TIMED_OUT) {
+      throw new Error("over_cap_rpc_timed_out");
+    }
+    return raced;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 /** Legacy shared provider source: no observer reconciles it any more
  * (alerts.ts header), so an over-cap critical is never auto-resolved,
  * and migration 0011's CHECK already allows it (no new migration). */
@@ -148,15 +207,26 @@ export class OverCapGuard implements OverCapGuardPort {
     pause?: PaidPauseWriter | null;
     notify?: ((alert: Alert) => Promise<void>) | null;
     nowMs?: () => number;
+    opTimeoutMs?: number;
   };
+  /** Resolved RPC bound; null = junk config, latch write_failed. */
+  private readonly opTimeoutMs: number | null;
 
   constructor(deps: {
     alerts?: AlertPort | null;
     pause?: PaidPauseWriter | null;
     notify?: ((alert: Alert) => Promise<void>) | null;
     nowMs?: () => number;
+    opTimeoutMs?: number;
   }) {
     this.deps = deps;
+    try {
+      this.opTimeoutMs = resolveOverCapRpcTimeoutMs(
+        (deps as { opTimeoutMs?: unknown } | null)?.opTimeoutMs,
+      );
+    } catch {
+      this.opTimeoutMs = null;
+    }
   }
 
   paidBlocked(): boolean {
@@ -195,6 +265,20 @@ export class OverCapGuard implements OverCapGuardPort {
 
   private async handle(e: OverCapEvent): Promise<OverCapVerdict> {
     const overage = e.providerReportedUsdMicros - e.reservedUsdMicros;
+    if (this.opTimeoutMs === null) {
+      // Junk bound config: never call a dep unbounded.
+      this.latched = true;
+      return {
+        first: true,
+        requestId: e.requestId,
+        overageUsdMicros: overage,
+        pause: "write_failed",
+        alert: "write_failed",
+        notified: false,
+        latched: true,
+      };
+    }
+    const opTimeoutMs = this.opTimeoutMs;
     let now = 0;
     try {
       const n = this.deps.nowMs ? this.deps.nowMs() : Date.now();
@@ -210,8 +294,11 @@ export class OverCapGuard implements OverCapGuardPort {
       if (!writer || typeof writer.pausePaid !== "function") {
         throw new Error("no pause writer");
       }
-      const out: unknown = await writer.pausePaid(
-        overCapReason(e.requestId, overage, now),
+      const out: unknown = await boundedOverCap(
+        Promise.resolve(writer.pausePaid(
+          overCapReason(e.requestId, overage, now),
+        )),
+        opTimeoutMs,
       );
       if (out !== "paused" && out !== "already_paused") {
         throw new Error("junk pause outcome");
@@ -242,7 +329,10 @@ export class OverCapGuard implements OverCapGuardPort {
       if (!port || typeof raise !== "function") {
         throw new Error("no alert raise");
       }
-      const created: unknown = await raise.call(port, alertRecord);
+      const created: unknown = await boundedOverCap(
+        Promise.resolve(raise.call(port, alertRecord)),
+        opTimeoutMs,
+      );
       if (typeof created !== "boolean") throw new Error("junk raise");
       alert = created ? "raised" : "already_raised";
     } catch {
@@ -255,7 +345,10 @@ export class OverCapGuard implements OverCapGuardPort {
     let notified = false;
     if (alert !== "already_raised" && this.deps.notify) {
       try {
-        await this.deps.notify(alertRecord);
+        await boundedOverCap(
+          Promise.resolve(this.deps.notify(alertRecord)),
+          opTimeoutMs,
+        );
         notified = true;
       } catch {
         notified = false;
@@ -294,11 +387,20 @@ export class OverCapGuard implements OverCapGuardPort {
  * - read or write error -> throws (the guard fails closed).
  * The written value is re-validated with the runtime parser before
  * the put, so the guard can never write a value that parses open. */
-export function createKvPaidPauseWriter(kv: KVNamespace): PaidPauseWriter {
+export function createKvPaidPauseWriter(
+  kv: KVNamespace,
+  options: { rpcTimeoutMs?: number } = {},
+): PaidPauseWriter {
+  const timeoutMs = resolveOverCapRpcTimeoutMs(
+    (options as { rpcTimeoutMs?: unknown } | null)?.rpcTimeoutMs,
+  );
   return {
     async pausePaid(reason: string): Promise<PausePaidOutcome> {
       if (!isValidPaidPauseReason(reason)) throw new Error("bad reason");
-      const stored: unknown = await kv.get(KILL_SWITCH_KV_KEY, { type: "json" });
+      const stored: unknown = await boundedOverCap(
+        Promise.resolve(kv.get(KILL_SWITCH_KV_KEY, { type: "json" })),
+        timeoutMs,
+      );
       if (stored === null) {
         throw new Error("kill-switch not seeded: paid pause cannot be recorded");
       }
@@ -316,7 +418,10 @@ export function createKvPaidPauseWriter(kv: KVNamespace): PaidPauseWriter {
       if (!check.valid || check.poolEnabled || check.paidEnabled || check.paused) {
         throw new Error("pause value would not parse closed for paid only");
       }
-      await kv.put(KILL_SWITCH_KV_KEY, JSON.stringify(next));
+      await boundedOverCap(
+        Promise.resolve(kv.put(KILL_SWITCH_KV_KEY, JSON.stringify(next))),
+        timeoutMs,
+      );
       return "paused";
     },
   };
