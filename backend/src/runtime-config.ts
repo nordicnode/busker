@@ -28,6 +28,13 @@
 // 75aa311, repo-native): disabled-route entries must be sane
 // route ids, agreeing with kill-switch.ts; an unmatchable
 // entry (wildcard/punctuation/controls) fails closed in both.
+// PASS 365 selective hardening (nordicnode0012@gmail.com Space59
+// vs 467ac6e, boot 75cc2758 seam bounded, delta67 tar 94bb87e1;
+// repo-native, not verbatim): the KV read is bounded in time
+// like pool.ts/kill-switch.ts. routeDeps awaits it before
+// completions/usage, so a hung CONFIG get wedged the boot
+// seam; timeout/junk bound fails closed invalid/paused, never
+// bootstrap, late rejection swallowed.
 //
 // code): exactly BETA_CONFIG_SEED below, daily_paid_pool absent
 // ($0), sponsors off, enabling vars unset.
@@ -36,6 +43,20 @@ import { isValidPaidPauseReason, KILL_SWITCH_KV_KEY } from "./kill-switch.ts";
 import { isSaneProviderId } from "./provider.ts";
 
 export const RUNTIME_CONFIG_MAX_BYTES = 16_384;
+/** PASS 365: hard ceiling for one runtime-config KV read. */
+export const RUNTIME_CONFIG_KV_READ_TIMEOUT_MS = 2_000;
+const KV_READ_TIMED_OUT = Symbol("runtime_config_kv_read_timed_out");
+
+/** Lower-only KV bound: 1..ceiling, else null (fail closed). */
+export function resolveRuntimeConfigKvReadTimeoutMs(
+  value: unknown,
+): number | null {
+  if (value === undefined) return RUNTIME_CONFIG_KV_READ_TIMEOUT_MS;
+  return Number.isSafeInteger(value) && (value as number) >= 1 &&
+      (value as number) <= RUNTIME_CONFIG_KV_READ_TIMEOUT_MS
+    ? (value as number)
+    : null;
+}
 export const DAILY_CAP_HARD_USD_MICROS = 1_000_000; // $1/day
 export const MONTHLY_CAP_HARD_USD_MICROS = 10_000_000; // $10/month
 
@@ -216,18 +237,43 @@ function parseRuntimeConfigInner(value: unknown): RuntimeConfig {
 }
 
 /** Fresh-read the KV switch. Absent = bootstrap; error = closed. */
-export async function loadRuntimeConfig(env: {
-  CONFIG: KVNamespace;
-}): Promise<RuntimeConfig> {
+export async function loadRuntimeConfig(
+  env: { CONFIG: KVNamespace },
+  options?: { kvReadTimeoutMs?: number },
+): Promise<RuntimeConfig> {
+  let timeoutRaw: unknown;
+  try {
+    timeoutRaw = options?.kvReadTimeoutMs;
+  } catch {
+    return FAIL_CLOSED;
+  }
+  const timeoutMs = resolveRuntimeConfigKvReadTimeoutMs(timeoutRaw);
+  if (timeoutMs === null) return FAIL_CLOSED;
   let stored: unknown;
   try {
     const config = env.CONFIG;
     const get = config?.get;
     if (typeof get !== "function") return FAIL_CLOSED;
-    stored = await (get as (key: string, options: { type: "json"; cacheTtl: number }) => Promise<unknown>).call(config, KILL_SWITCH_KV_KEY, {
-      type: "json",
-      cacheTtl: 30,
-    });
+    const tracked = Promise.resolve(
+      (get as (key: string, options: { type: "json"; cacheTtl: number }) => Promise<unknown>).call(config, KILL_SWITCH_KV_KEY, {
+        type: "json",
+        cacheTtl: 30,
+      }),
+    );
+    tracked.catch(() => undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      stored = await Promise.race([
+        tracked,
+        new Promise<typeof KV_READ_TIMED_OUT>((resolve) => {
+          timer = setTimeout(() => resolve(KV_READ_TIMED_OUT), timeoutMs);
+          (timer as { unref?: () => void }).unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+    if (stored === KV_READ_TIMED_OUT) return FAIL_CLOSED;
   } catch {
     return FAIL_CLOSED;
   }
