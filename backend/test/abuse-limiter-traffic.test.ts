@@ -47,6 +47,7 @@ const request = (tier = "free", mode = "paid") =>
 const LIMITS: Record<string, string> = {
   ABUSE_DEVICE_REQ_PER_MIN: "60",
   ABUSE_ACCOUNT_REQ_PER_MIN: "60",
+  ABUSE_NETWORK_LAYER_ENABLED: "false",
   ABUSE_DEVICE_CONCURRENCY: "4",
   ABUSE_ACCOUNT_CONCURRENCY: "4",
   ABUSE_ACCOUNT_DAILY_COST_MICROS: "100000",

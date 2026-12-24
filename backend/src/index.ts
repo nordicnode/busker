@@ -78,6 +78,7 @@ import {
 } from "./alerts.ts";
 import { createKvPaidPauseWriter, OverCapGuard } from "./over-cap-guard.ts";
 import { SessionTracker } from "./session.ts";
+import { abuseParamsStatus } from "./abuse/rate-limit.ts";
 import { createD1UsageLedger } from "./usage-ledger.ts";
 import { createD1LedgerEvents } from "./ledger.ts";
 import { sponsorPoolConfigView } from "./sponsor-pool-usage.ts";
@@ -446,6 +447,11 @@ export default {
           session_start: sessionStartConfigView(),
           cache_prefix: cachePrefixConfigView(),
           godot_tools: godotToolsConfigView(),
+          // Abuse params (HAL-SET, no defaults): names/reasons
+          // only, values never echoed; anything missing or
+          // garbled is params_unset and admission denies.
+          abuse_params: abuseParamsStatus(
+            env as unknown as Record<string, unknown>),
           // BIZ tool/edit/usage (tool34/edit30/usage35
           // selective): bounded tool loop, hash-scoped edit
           // approval, aggregate usage accounting terms.
