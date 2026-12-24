@@ -48,20 +48,29 @@ export function parseAnalyticsMessage(
   value: unknown,
   today: string = new Date().toISOString().slice(0, 10),
 ): AnalyticsCounter | null {
+  // PASS 353 selective (telemetry 480ea4e5 body/auth bounded,
+  // repo-native): the byte cap is bytes, not UTF-16 code units
+  // (a multibyte body previously passed at several times the
+  // cap); structured bodies are never JSON.stringify'd whole
+  // (unbounded work on a poison message before validation);
+  // throwing getters ack-drop instead of wedging the batch.
+  try {
+    return parseAnalyticsMessageInner(value, today);
+  } catch {
+    return null;
+  }
+}
+
+function parseAnalyticsMessageInner(
+  value: unknown,
+  today: string,
+): AnalyticsCounter | null {
   let raw: unknown = value;
   if (typeof raw === "string") {
-    if (raw.length > MAX_ANALYTICS_MESSAGE_BYTES) return null;
+    if (new TextEncoder().encode(raw).length >
+        MAX_ANALYTICS_MESSAGE_BYTES) return null;
     try {
       raw = JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  } else {
-    // Reject oversized structured bodies too.
-    try {
-      if (JSON.stringify(raw).length > MAX_ANALYTICS_MESSAGE_BYTES) {
-        return null;
-      }
     } catch {
       return null;
     }
@@ -70,7 +79,9 @@ export function parseAnalyticsMessage(
     return null;
   }
   const obj = raw as Record<string, unknown>;
-  for (const key of Object.keys(obj)) {
+  const keys = Object.keys(obj);
+  if (keys.length > ALLOWED_KEYS.size) return null;
+  for (const key of keys) {
     if (!ALLOWED_KEYS.has(key)) return null;
   }
   if (typeof obj.event !== "string" || !ANALYTICS_EVENTS.has(obj.event)) {
