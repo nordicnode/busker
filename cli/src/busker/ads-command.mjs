@@ -30,6 +30,7 @@ import { readFileSync } from "node:fs";
 import {
   HOUSE_AD_PER_AD_CAP,
   HOUSE_AD_PER_AD_CAP_REASON,
+  creativeExpiryReason,
   houseAdEligibility,
   perAdViewableCount,
   noColorRequested,
@@ -137,7 +138,7 @@ const safeId = (c) =>
 // Approved-shape check on main's rules: status approved with an
 // approver, plus renderableHouseAd (type house, real https
 // destination matching its domain, no placeholder/reserved host).
-function creativeErrors(creative) {
+function creativeErrors(creative, nowMs) {
   if (!creative || typeof creative !== "object" || Array.isArray(creative))
     return ["invalid_creative"];
   if (typeof creative.id !== "string" ||
@@ -152,7 +153,8 @@ function creativeErrors(creative) {
           Number.isFinite(creative.approvedAt))))
     return ["approved_without_approver"];
   if (!renderableHouseAd(creative)) return ["invalid_creative"];
-  return [];
+  const expiry = creativeExpiryReason(creative, nowMs);
+  return expiry ? [expiry] : [];
 }
 
 // Pure decision: no I/O. `creatives` defaults to the placeholders.
@@ -164,14 +166,14 @@ function creativeErrors(creative) {
 export function nextAd(opts = {}) {
   let creatives, plan, route, turnCount, viewableTodayHouseTotal,
     viewableByCreative, width, linkMode, index, after, enabled,
-    killSwitch;
+    killSwitch, nowMs;
   try {
     ({
       creatives = PLACEHOLDER_HOUSE_CREATIVES, plan = "guest",
       route = undefined, turnCount = 4, viewableTodayHouseTotal = 0,
       viewableByCreative = undefined,
       width = 80, linkMode = "plain", index = 0, after = null,
-      enabled = true, killSwitch = false,
+      enabled = true, killSwitch = false, nowMs = null,
     } = opts && typeof opts === "object" && !Array.isArray(opts)
       ? opts : {});
   } catch {
@@ -199,7 +201,7 @@ export function nextAd(opts = {}) {
   const approvedIds = new Set();
   for (const creative of guard.allowed) {
     let errors;
-    try { errors = creativeErrors(creative); }
+    try { errors = creativeErrors(creative, nowMs); }
     catch { errors = ["invalid_creative"]; }
     if (errors.length) {
       let id = null;

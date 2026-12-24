@@ -115,6 +115,7 @@ export function normalizeCreative(c = {}) {
     approvedBy: c.approvedBy ?? c.approved_by ?? null,
     approvedAt: c.approvedAt ?? c.approved_at ?? null,
     impressionId: c.impressionId ?? c.impression_id ?? null,
+    expiresAt: c.expiresAt ?? c.expires_at ?? null,
   };
 }
 
@@ -134,6 +135,31 @@ const hasControls = (text) =>
     return cp < 32 || (cp >= 127 && cp <= 159) || FORMAT_CONTROLS.has(cp);
   });
 const codePointLength = (text) => [...String(text)].length;
+
+// House expiry (Space171): an approved creative may carry
+// expiresAt/expires_at (epoch ms or ISO date/datetime). Absent =
+// no expiry known (legacy). Present-but-junk, or present with no
+// host clock to prove it unexpired, fails closed; at/after the
+// expiry instant the creative is dead and rotation must skip it.
+export function creativeExpiryReason(creative, nowMs) {
+  let raw;
+  try {
+    raw = creative?.expiresAt ?? creative?.expires_at ?? null;
+  } catch { return "creative_expiry_invalid"; }
+  if (raw === null || raw === undefined) return null;
+  let expiryMs = null;
+  if (Number.isSafeInteger(raw) && raw > 0) expiryMs = raw;
+  else if (typeof raw === "string" &&
+      /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})?)?$/
+        .test(raw.trim())) {
+    const parsed = Date.parse(raw.trim());
+    if (Number.isFinite(parsed)) expiryMs = parsed;
+  }
+  if (expiryMs === null) return "creative_expiry_invalid";
+  if (!Number.isSafeInteger(nowMs) || nowMs < 0)
+    return "creative_expiry_unknown";
+  return nowMs >= expiryMs ? "creative_expired" : null;
+}
 
 export function validateCreative(input) {
   const c = normalizeCreative(input);

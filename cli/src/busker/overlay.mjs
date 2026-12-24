@@ -273,6 +273,29 @@ export const turnCountReason = (turnCount) =>
       ? "first_turns_suppressed"
       : null;
 
+// House expiry (Space171, backend house.mjs mirror): expiresAt/
+// expires_at epoch ms or ISO; absent = no expiry known, junk or
+// unprovable (no host clock) fails closed, at/after expiry dead.
+export function creativeExpiryReason(creative, nowMs) {
+  let raw;
+  try {
+    raw = creative?.expiresAt ?? creative?.expires_at ?? null;
+  } catch { return "creative_expiry_invalid"; }
+  if (raw === null || raw === undefined) return null;
+  let expiryMs = null;
+  if (Number.isSafeInteger(raw) && raw > 0) expiryMs = raw;
+  else if (typeof raw === "string" &&
+      /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})?)?$/
+        .test(raw.trim())) {
+    const parsed = Date.parse(raw.trim());
+    if (Number.isFinite(parsed)) expiryMs = parsed;
+  }
+  if (expiryMs === null) return "creative_expiry_invalid";
+  if (!Number.isSafeInteger(nowMs) || nowMs < 0)
+    return "creative_expiry_unknown";
+  return nowMs >= expiryMs ? "creative_expired" : null;
+}
+
 export function houseAdEligibility({
   enabled = false,
   killSwitch = false,
