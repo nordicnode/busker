@@ -35,6 +35,12 @@ import {
 import { byokWiring, promoWiring } from "./biz-wiring.ts";
 import type { UsageLedgerPort } from "./usage-ledger.ts";
 import type { AbuseLimiterPort } from "./abuse-limiter.ts";
+import {
+  buildReserveEvent,
+  buildSettleEvent,
+  type LedgerEvent,
+  type LedgerEventsPort,
+} from "./ledger.ts";
 
 // Request handlers for the first wired backend slice. Kept free of
 // Cloudflare imports so they unit-test under Node; index.ts injects the
@@ -486,6 +492,17 @@ export interface RouteDeps {
    * settled amount. BYOK/promo/Plus never reach it.
    */
   abuseLimiter?: AbuseLimiterPort;
+  /**
+   * ledger_events writer (src/ledger.ts, migration 0008).
+   * Index always sets the D1 store; omitted only in unit tests.
+   * Reserve/settle audit events (global scope) feed the
+   * cost-ledger reconciliation and Open Books estimated split;
+   * until now insertEvent had no caller, so those readers
+   * reconciled against an always-empty table. A failed write
+   * never changes admission, settle, or the response — the
+   * disagreement stays visible in reconciliation instead.
+   */
+  ledgerEvents?: LedgerEventsPort;
   /** PASS 328: lower-only bound for each admission RPC (auth,
    * kill-switch, pool, alert gate, budget reserve, guest
    * quota), 1..ADMISSION_RPC_TIMEOUT_MS. A junk value fails
@@ -1439,6 +1456,29 @@ export async function handleCompletions(
       // Metrics write never changes admission/settle/response.
     }
   };
+  // Audit ledger_events: contained like usage_ledger. No
+  // authenticated subject is required — events carry no user id
+  // (global scope, ids/amounts/model only, never prompts).
+  const recordLedgerEvent = async (
+    event: LedgerEvent | null,
+  ): Promise<void> => {
+    if (!event) return;
+    let port: RouteDeps["ledgerEvents"];
+    try { port = deps.ledgerEvents; } catch { return; }
+    if (!port) return;
+    try {
+      const record = port.record;
+      if (typeof record !== "function") return;
+      // Bounded like usage_ledger (PASS 331): a hung audit write
+      // must not wedge admission or the settled response.
+      await boundedPostAdmission(
+        Promise.resolve(record.call(port, event)),
+        postAdmissionRpcTimeoutMs(deps),
+      );
+    } catch {
+      // Audit write never changes admission/settle/response.
+    }
+  };
   const newUsageId = (): string => {
     try {
       const newId = deps.newReservationId;
@@ -1550,7 +1590,19 @@ export async function handleCompletions(
       return json({ error: "promo_cost_nonzero", fallback: ["byok"] }, 502);
     }
     await recordCacheTurn(result.inputTokens, result.cachedTokens);
-    await recordUsageLedger(newUsageId(), result, 0);
+    const promoRequestId = newUsageId();
+    const promoDay = todaySafe(deps) ?? "";
+    const promoTs = new Date().toISOString();
+    await recordLedgerEvent(buildReserveEvent({
+      requestId: promoRequestId, ceilingUsdMicros: 0,
+      funding: "promo", day: promoDay, model: result.model, ts: promoTs,
+    }));
+    await recordLedgerEvent(buildSettleEvent({
+      requestId: promoRequestId, ceilingUsdMicros: 0,
+      actualUsdMicros: 0, costSource: "provider_reported",
+      funding: "promo", day: promoDay, model: result.model, ts: promoTs,
+    }));
+    await recordUsageLedger(promoRequestId, result, 0);
     return json({
       status: "ok",
       mode: "promo",
@@ -1674,6 +1726,20 @@ export async function handleCompletions(
         reservedUsdMicros: parsed.maxCostUsdMicros,
         providerReportedUsdMicros: result.costUsdMicros,
       });
+      const plusDay = todaySafe(deps) ?? "";
+      const plusTs = new Date().toISOString();
+      await recordLedgerEvent(buildReserveEvent({
+        requestId: plusRequestId,
+        ceilingUsdMicros: parsed.maxCostUsdMicros,
+        funding: "paid", day: plusDay, model: result.model, ts: plusTs,
+      }));
+      await recordLedgerEvent(buildSettleEvent({
+        requestId: plusRequestId,
+        ceilingUsdMicros: parsed.maxCostUsdMicros,
+        actualUsdMicros: parsed.maxCostUsdMicros,
+        costSource: "provider_over_cap",
+        funding: "paid", day: plusDay, model: result.model, ts: plusTs,
+      }));
       return json(
         {
           error: "provider_error",
@@ -1695,7 +1761,22 @@ export async function handleCompletions(
       return json({ error: "provider_error", fallback: ["byok"] }, 502);
     }
     await recordCacheTurn(result.inputTokens, result.cachedTokens);
-    await recordUsageLedger(newUsageId(), result, result.costUsdMicros);
+    const plusRequestId = newUsageId();
+    const plusDay = todaySafe(deps) ?? "";
+    const plusTs = new Date().toISOString();
+    await recordLedgerEvent(buildReserveEvent({
+      requestId: plusRequestId,
+      ceilingUsdMicros: parsed.maxCostUsdMicros,
+      funding: "paid", day: plusDay, model: result.model, ts: plusTs,
+    }));
+    await recordLedgerEvent(buildSettleEvent({
+      requestId: plusRequestId,
+      ceilingUsdMicros: parsed.maxCostUsdMicros,
+      actualUsdMicros: result.costUsdMicros,
+      costSource: "provider_reported",
+      funding: "paid", day: plusDay, model: result.model, ts: plusTs,
+    }));
+    await recordUsageLedger(plusRequestId, result, result.costUsdMicros);
     return json({
       status: "ok",
       mode: "paid",
@@ -1900,6 +1981,17 @@ export async function handleCompletions(
       // blocks a completion already paid for.
     }
   };
+  // Model named on the settle audit event; upgraded to the
+  // provider-reported model once a result validates.
+  let ledgerModel: string | null = parsed.model;
+  const recordReserveEvent = async (): Promise<void> => {
+    await recordLedgerEvent(buildReserveEvent({
+      requestId: reservationId,
+      ceilingUsdMicros: parsed.maxCostUsdMicros,
+      funding: "paid", day, model: ledgerModel,
+      ts: new Date().toISOString(),
+    }));
+  };
   const settleOnce = async (
     amount: number,
     costSource: CostSource,
@@ -1924,6 +2016,18 @@ export async function handleCompletions(
       return false;
     }
     await abuseSettleOnce(amount);
+    // Audit settle only after the budget settle landed: a failed
+    // settle (expiry charges the hold) must not read as settled
+    // in the books. Write failure is contained; reconciliation
+    // then shows the disagreement instead of hiding it.
+    await recordLedgerEvent(buildSettleEvent({
+      requestId: reservationId,
+      ceilingUsdMicros: parsed.maxCostUsdMicros,
+      actualUsdMicros: amount,
+      costSource,
+      funding: "paid", day, model: ledgerModel,
+      ts: new Date().toISOString(),
+    }));
     return true;
   };
   // Abuse limiter (plan 9): admit before pool/guest reserve so
@@ -2039,7 +2143,10 @@ export async function handleCompletions(
         (late) => {
           const lateDecision = validReserveDecision(late, reservationId);
           if (lateDecision?.allowed) {
-            void settleOnce(0, "not_dispatched");
+            void (async () => {
+              await recordReserveEvent();
+              await settleOnce(0, "not_dispatched");
+            })();
           }
         },
       ),
@@ -2047,6 +2154,7 @@ export async function handleCompletions(
     );
     if (!decision) throw new Error("junk reserve decision");
     decisionBox.current = decision;
+    if (decision.allowed) await recordReserveEvent();
     return decision;
   };
   if (effectiveTier === "guest") {
@@ -2309,6 +2417,7 @@ export async function handleCompletions(
       result = null;
     }
   }
+  if (result) ledgerModel = result.model;
   const reserved = parsed.maxCostUsdMicros;
   const settleFailed = async (): Promise<Response> => {
     // Settle failed: never retried (or retried as $0), never echo

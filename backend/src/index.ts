@@ -65,6 +65,7 @@ import { createD1AlertStore, createWebhookAlertSink } from "./alerts.ts";
 import { createKvPaidPauseWriter, OverCapGuard } from "./over-cap-guard.ts";
 import { SessionTracker } from "./session.ts";
 import { createD1UsageLedger } from "./usage-ledger.ts";
+import { createD1LedgerEvents } from "./ledger.ts";
 import { sponsorPoolConfigView } from "./sponsor-pool-usage.ts";
 import { createAbuseLimiterPort } from "./abuse-limiter.ts";
 import {
@@ -124,7 +125,8 @@ export { AbuseLimiter } from "./abuse-limiter.ts";
 // completions (HMAC-hashed JWT subject; absent DO/secret fails
 // closed), alerts (src/alerts.ts + migration 0010 D1 state) observe
 // real pool status and an unacked critical blocks paid Free/Guest,
-// and ledger events (src/ledger.ts, audit-only) stay inert. A
+// and ledger events (src/ledger.ts, audit-only) record every
+// reserve/settle for cost-ledger reconciliation. A
 // provider_over_cap settle raises a critical alert and pauses paid
 // via KV pool_enabled:false + paid_enabled:false, which also stops
 // Plus paid (src/over-cap-guard.ts); external alert
@@ -247,6 +249,9 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
         : Promise.resolve({
             ok: false, status: 404, code: "hold_unknown",
           }),
+    // ledger_events reserve/settle audit writer feeding the
+    // cost-ledger reconciliation + Open Books estimated split.
+    ledgerEvents: createD1LedgerEvents(env.DB),
   };
 }
 
