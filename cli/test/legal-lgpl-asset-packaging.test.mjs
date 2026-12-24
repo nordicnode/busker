@@ -75,7 +75,8 @@ test("deps-prune: variant parsing", () => {
 
 test("deps-prune: linux-x64 plan prunes sharp + other variants, flags UNKNOWN", () => {
   const plan = planPrune(sbom.packages, { platform: "linux", arch: "x64" });
-  assert.equal(plan.flagged.length, 3);
+  assert.equal(plan.flagged.filter((f) => f.reason === "unknown-licence").length, 3);
+  assert.equal(plan.flagged.filter((f) => f.reason === "duplicate-row").length, 11);
   assert.ok(plan.prune.some((p) => p.name === "sharp"));
   assert.ok(plan.prune.every((p) => p.name !== "@opentui/core-linux-x64"));
   assert.ok(plan.keep.some((k) => k.name === "@opentui/core-linux-x64"));

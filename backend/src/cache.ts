@@ -90,9 +90,11 @@ export function evaluateCacheGate(turns: CacheUsage[]): CacheGateResult {
     const total = s.hitTokens + s.missTokens;
     return total > 0 ? s.hitTokens / total : null;
   };
-  const cumulativeRate = rateOf(snapped as CacheUsage[]);
-  // Steady state is turns 5-20 exactly; later turns must not dilute
-  // or rescue the scripted window.
+  // Scripted window is 20 turns: cumulative over turns 1-20 (cold
+  // turn included), steady state turns 5-20. Later turns must
+  // neither rescue the steady window nor dilute the cold turn out
+  // of the cumulative rate.
+  const cumulativeRate = rateOf((snapped as CacheUsage[]).slice(0, 20));
   const steadyStateRate = rateOf((snapped as CacheUsage[]).slice(4, 20));
   if ((snapped as CacheUsage[]).length < 20) {
     reasons.push(`scripted session too short: ${(snapped as CacheUsage[]).length} turns, need 20`);

@@ -108,3 +108,31 @@ test("canonical JSON refuses values that would collide or vanish", () => {
     '{"a":{"type":"string"},"b":{"type":"string"}}',
   );
 });
+
+// Startup/cache suite selective landing (nordicnode008@gmail.com
+// cache ok116; exact source unavailable HAL-side, verified gaps).
+test("throwing/flipping usage getters fail closed, never throw or pass", () => {
+  const evil = {};
+  Object.defineProperty(evil, "hitTokens", {
+    get() { throw new Error("boom"); },
+  });
+  assert.equal(cacheHitRate(evil as never), null);
+  assert.equal(evaluateCacheGate(Array.from({ length: 20 }, () => evil as never)).pass, false);
+  let reads = 0;
+  const flip = {
+    get hitTokens() { return reads++ === 0 ? 10_000 : 0; },
+    missTokens: 0,
+  };
+  const gate = evaluateCacheGate(Array.from({ length: 20 }, () => flip));
+  assert.equal(gate.cumulativeRate, 1); // snapshot, not re-read
+});
+
+test("later turns cannot dilute the cold turn out of cumulative", () => {
+  const turns = [
+    { hitTokens: 0, missTokens: 100_000 },
+    ...Array.from({ length: 99 }, () => ({ hitTokens: 10_000, missTokens: 0 })),
+  ];
+  const gate = evaluateCacheGate(turns);
+  assert.equal(gate.pass, false);
+  assert.ok(gate.cumulativeRate !== null && gate.cumulativeRate < 0.9);
+});
