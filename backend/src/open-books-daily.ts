@@ -26,6 +26,19 @@
 // as "no spendable pool that day" (pool_days pool = $0);
 // kill-switch state at close is not recorded, so it reports
 // the schema's honest "unknown".
+//
+// PASS 347 selective hardening (nordicnode0012@gmail.com Space59
+// vs ed852f5, revenue-pool b677ac07, guest-quota 013fa650;
+// repo-native, not verbatim): revenue/pool D1 ops are bounded
+// in time and rows. Transparency already raced the whole
+// load, but each query here was unbounded for any other
+// caller and the revenue/ledger row reads had no LIMIT, so a
+// hung binding wedged the load and an oversized ledger was
+// counted partially; now each op races
+// OPEN_BOOKS_DAILY_DB_TIMEOUT_MS (lower-only override, junk
+// reads nothing), row reads are LIMIT-capped with a +1 probe
+// past the cap refusing aggregate_invalid, a late landing is
+// ignored and a late rejection swallowed.
 
 import {
   buildDailyRecord,
@@ -47,6 +60,34 @@ import type { NightlyDb } from "./nightly.ts";
  * open-books-generator.test.ts): below this many paid input
  * tokens the hit rate is suppressed, not published noisy. */
 export const WARM_DENOMINATOR_FLOOR_TOKENS = 1_000;
+export const OPEN_BOOKS_DAILY_DB_TIMEOUT_MS = 2_000;
+export const OPEN_BOOKS_DAILY_MAX_ROWS = 100_000;
+
+const DB_TIMED_OUT = Symbol("open_books_daily_db_timed_out");
+
+async function boundedDb<T>(
+  op: Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  const tracked = Promise.resolve(op);
+  tracked.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raced = await Promise.race([
+      tracked,
+      new Promise<typeof DB_TIMED_OUT>((resolve) => {
+        timer = setTimeout(() => resolve(DB_TIMED_OUT), timeoutMs);
+        (timer as { unref?: () => void }).unref?.();
+      }),
+    ]);
+    if (raced === DB_TIMED_OUT) {
+      throw new Error("open_books_daily_db_timed_out");
+    }
+    return raced;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 export interface OpenBooksDailyPreview {
   day_utc: string;
@@ -94,20 +135,37 @@ export async function loadOpenBooksDaily(
   db: NightlyDb,
   dayUtc: string,
   nowIso: string,
+  options: { dbTimeoutMs?: number } = {},
 ): Promise<OpenBooksDailyPreview> {
+  const timeoutMs = (options as { dbTimeoutMs?: unknown } | null)
+    ?.dbTimeoutMs;
+  if (timeoutMs !== undefined &&
+      (!Number.isSafeInteger(timeoutMs) || (timeoutMs as number) < 1 ||
+        (timeoutMs as number) > OPEN_BOOKS_DAILY_DB_TIMEOUT_MS)) {
+    return preview(dayUtc, null, ["aggregate_unreadable"]);
+  }
+  const bound = timeoutMs === undefined
+    ? OPEN_BOOKS_DAILY_DB_TIMEOUT_MS
+    : (timeoutMs as number);
+  const q = <T>(op: Promise<T>): Promise<T> => boundedDb(op, bound);
   try {
     const blockers: string[] = [];
 
     // Revenue received up to the day (recognition spreads
     // prepaid periods); received lines count only that day.
-    const revenue = await db
+    const revenue = await q(db
       .prepare(
         "SELECT source, amount_usd_micros, refunded_usd_micros," +
           " received_at, period_start, period_end FROM revenue_ledger" +
-          " WHERE substr(received_at, 1, 10) <= ?",
+          " WHERE substr(received_at, 1, 10) <= ?" +
+          ` LIMIT ${OPEN_BOOKS_DAILY_MAX_ROWS + 1}`,
       )
       .bind(dayUtc)
-      .all<RevenueRow>();
+      .all<RevenueRow>());
+    if (!Array.isArray(revenue.results) ||
+        revenue.results.length > OPEN_BOOKS_DAILY_MAX_ROWS) {
+      return preview(dayUtc, null, ["aggregate_invalid"]);
+    }
     let adCash = 0;
     let sponsorCash = 0;
     let refunds = 0;
@@ -145,13 +203,13 @@ export async function loadOpenBooksDaily(
         (recognised * (10_000 - DEFAULT_REVENUE_HOLDBACK_BPS)) / 10_000,
       );
 
-    const creditsRow = await db
+    const creditsRow = await q(db
       .prepare(
         "SELECT COALESCE(SUM(amount_usd_micros), 0) AS total" +
           " FROM credits WHERE substr(received_at, 1, 10) = ?",
       )
       .bind(dayUtc)
-      .first<{ total: number }>();
+      .first<{ total: number }>());
     const creditsReceived = creditsRow?.total;
     if (!isCount(creditsReceived)) {
       return preview(dayUtc, null, ["aggregate_invalid"]);
@@ -160,7 +218,7 @@ export async function loadOpenBooksDaily(
     // Usage by model: paid (cost > 0), promo ($0 promo-shaped
     // model), and other $0 rows (Plus comp etc.) are told
     // apart only where the model id proves it.
-    const usage = await db
+    const usage = await q(db
       .prepare(
         "SELECT model, COUNT(*) AS calls," +
           " COALESCE(SUM(input_tokens), 0) AS input_tokens," +
@@ -168,13 +226,18 @@ export async function loadOpenBooksDaily(
           " COALESCE(SUM(output_tokens), 0) AS output_tokens," +
           " COALESCE(SUM(cost_usd_micros), 0) AS cost" +
           " FROM usage_ledger WHERE substr(ts, 1, 10) = ?" +
-          " GROUP BY model",
+          " GROUP BY model" +
+          ` LIMIT ${OPEN_BOOKS_DAILY_MAX_ROWS + 1}`,
       )
       .bind(dayUtc)
       .all<{
         model: string; calls: number; input_tokens: number;
         cached_tokens: number; output_tokens: number; cost: number;
-      }>();
+      }>());
+    if (!Array.isArray(usage.results) ||
+        usage.results.length > OPEN_BOOKS_DAILY_MAX_ROWS) {
+      return preview(dayUtc, null, ["aggregate_invalid"]);
+    }
     let paidCalls = 0;
     let promoCalls = 0;
     let zeroOtherCalls = 0;
@@ -208,7 +271,7 @@ export async function loadOpenBooksDaily(
 
     // Suppression inputs, aggregate-only in SQL: account ids
     // never leave the database.
-    const accounts = await db
+    const accounts = await q(db
       .prepare(
         "SELECT COUNT(*) AS accounts," +
           " COALESCE(MAX(user_cost), 0) AS largest_cost FROM (" +
@@ -217,7 +280,7 @@ export async function loadOpenBooksDaily(
           " GROUP BY user_id)",
       )
       .bind(dayUtc)
-      .first<{ accounts: number; largest_cost: number }>();
+      .first<{ accounts: number; largest_cost: number }>());
     if (!accounts || !isCount(accounts.accounts)
       || !isCount(accounts.largest_cost)) {
       return preview(dayUtc, null, ["aggregate_invalid"]);
@@ -231,21 +294,21 @@ export async function loadOpenBooksDaily(
     const suppressed = distinctAccounts < SMALL_CELL_K
       || largestPartyShareBps > DOMINANCE_BPS;
 
-    const monthRow = await db
+    const monthRow = await q(db
       .prepare(
         "SELECT COALESCE(SUM(cost_usd_micros), 0) AS total" +
           " FROM usage_ledger WHERE substr(ts, 1, 7) = ?" +
           " AND substr(ts, 1, 10) <= ?",
       )
       .bind(dayUtc.slice(0, 7), dayUtc)
-      .first<{ total: number }>();
+      .first<{ total: number }>());
     if (!monthRow || !isCount(monthRow.total)) {
       return preview(dayUtc, null, ["aggregate_invalid"]);
     }
 
     // Pool + infra for the day come from the nightly audit
     // row; absent means unknown, never $0 by assumption.
-    const poolDay = await db
+    const poolDay = await q(db
       .prepare(
         "SELECT pool_usd_micros, fixed_infra_usd_micros" +
           " FROM pool_days WHERE day = ?",
@@ -254,20 +317,20 @@ export async function loadOpenBooksDaily(
       .first<{
         pool_usd_micros: number;
         fixed_infra_usd_micros: number | null;
-      }>();
+      }>());
     if (!poolDay || !isCount(poolDay.pool_usd_micros)
       || poolDay.fixed_infra_usd_micros === null
       || !isCount(poolDay.fixed_infra_usd_micros)) {
       blockers.push("infra_unknown");
     }
 
-    const house = await db
+    const house = await q(db
       .prepare(
         "SELECT COALESCE(SUM(viewable), 0) AS viewable" +
           " FROM house_daily_counters WHERE local_date = ?",
       )
       .bind(dayUtc)
-      .first<{ viewable: number }>();
+      .first<{ viewable: number }>());
     if (!house || !isCount(house.viewable)) {
       return preview(dayUtc, null, ["aggregate_invalid"]);
     }
@@ -277,16 +340,21 @@ export async function loadOpenBooksDaily(
     let paidEstimated = 0;
     if (paidCost > 0) {
       blockers.push("paid_split_unknown");
-      const events = await db
+      const events = await q(db
         .prepare(
           "SELECT event_id, request_id, scope, kind, funding," +
             " amount_usd_micros, ceiling_usd_micros," +
             " actual_usd_micros, day, provider_request_id, model," +
-            " reason, ts FROM ledger_events WHERE day = ?",
+            " reason, ts FROM ledger_events WHERE day = ?" +
+            ` LIMIT ${OPEN_BOOKS_DAILY_MAX_ROWS + 1}`,
         )
         .bind(dayUtc)
-        .all<Record<string, unknown>>();
+        .all<Record<string, unknown>>());
       try {
+        if (!Array.isArray(events.results) ||
+            events.results.length > OPEN_BOOKS_DAILY_MAX_ROWS) {
+          throw new Error("open_books_daily_rows_unbounded");
+        }
         const reconciled = reconcileLedger(events.results, dayUtc);
         if (reconciled.paidSettledMicros !== paidCost
           || reconciled.discrepancies.length > 0) {

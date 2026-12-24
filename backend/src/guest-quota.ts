@@ -17,12 +17,62 @@
 // throwing/junk guest port releases the funded pool hold instead
 // of leaking it, junk pool figures never reserve, and a junk
 // quota config fails closed instead of unbounding the quota.
+//
+// PASS 347 selective hardening (nordicnode0012@gmail.com Space59
+// vs ed852f5, revenue-pool b677ac07, guest-quota 013fa650;
+// Space publishes no read/download actions, so repo-native
+// port, not verbatim): guest-quota RPCs are bounded in time.
+// A hung DO fetch, DO storage get/put, or pool/guest reserve
+// previously wedged the caller forever (routes bound their own
+// admission race, but the port/DO/authorize paths did not);
+// now each races GUEST_QUOTA_RPC_TIMEOUT_MS (lower-only
+// override), a timeout fails closed unavailable, a late
+// landing is ignored and a late rejection swallowed. A timed
+// out reserve may have burned quota server-side; it is never
+// refunded, consistent with reserve-counts-immediately.
 
+export const GUEST_QUOTA_RPC_TIMEOUT_MS = 2_000;
 export const GUEST_DAILY_MAX = 3;
 export const GUEST_GLOBAL_DAILY_MAX = 300;
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+const RPC_TIMED_OUT = Symbol("guest_quota_rpc_timed_out");
+
+/** Lower-only RPC bound: 1..GUEST_QUOTA_RPC_TIMEOUT_MS, else
+ * null (caller fails closed, never an unbounded RPC). */
+export function resolveGuestQuotaRpcTimeoutMs(
+  value: unknown,
+): number | null {
+  if (value === undefined) return GUEST_QUOTA_RPC_TIMEOUT_MS;
+  return Number.isSafeInteger(value) && (value as number) >= 1 &&
+      (value as number) <= GUEST_QUOTA_RPC_TIMEOUT_MS
+    ? (value as number)
+    : null;
+}
+
+async function boundedRpc<T>(
+  op: Promise<T>,
+  timeoutMs: number,
+): Promise<T | typeof RPC_TIMED_OUT> {
+  const tracked = Promise.resolve(op);
+  // A rejection landing after the timeout won must never
+  // surface as an unhandled rejection.
+  tracked.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      tracked,
+      new Promise<typeof RPC_TIMED_OUT>((resolve) => {
+        timer = setTimeout(() => resolve(RPC_TIMED_OUT), timeoutMs);
+        (timer as { unref?: () => void }).unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 export interface GuestQuotaConfig {
   dailyRequests: number;
@@ -181,6 +231,7 @@ export async function authorizeGuestPoolRequest(input: {
   poolUsdMicros: number;
   reservePool(): Promise<{ allowed: boolean; release(): Promise<void> }>;
   reserveGuest(): Promise<GuestReserveDecision>;
+  rpcTimeoutMs?: number;
 }): Promise<
   | { allowed: true; guest: Extract<GuestReserveDecision, { allowed: true }> }
   | { allowed: false; status: 402 | 403 | 409 | 503; reason: string }
@@ -195,8 +246,26 @@ export async function authorizeGuestPoolRequest(input: {
       (pool as number) > 1_000_000) {
     return { allowed: false, status: 402, reason: "paid_pool_empty" };
   }
-  const hold = await input.reservePool();
-  if (!hold.allowed) {
+  const timeoutMs = resolveGuestQuotaRpcTimeoutMs(
+    (input as { rpcTimeoutMs?: unknown } | null)?.rpcTimeoutMs,
+  );
+  if (timeoutMs === null) {
+    return { allowed: false, status: 503, reason: "guest_quota_unavailable" };
+  }
+  let hold: { allowed: boolean; release(): Promise<void> };
+  try {
+    const raced = await boundedRpc(
+      Promise.resolve().then(() => input.reservePool()), timeoutMs);
+    if (raced === RPC_TIMED_OUT) {
+      // Unknown whether a hold was taken; it expires by
+      // reservation TTL and never admits on a guess.
+      return { allowed: false, status: 503, reason: "paid_pool_unavailable" };
+    }
+    hold = raced;
+  } catch {
+    return { allowed: false, status: 503, reason: "paid_pool_unavailable" };
+  }
+  if (!hold?.allowed) {
     return { allowed: false, status: 402, reason: "paid_pool_exhausted" };
   }
   // From here the pool hold exists: every guest-side failure
@@ -204,7 +273,8 @@ export async function authorizeGuestPoolRequest(input: {
   // here, never leaks it until reservation expiry.
   const release = async (): Promise<void> => {
     try {
-      await hold.release();
+      await boundedRpc(
+        Promise.resolve().then(() => hold.release()), timeoutMs);
     } catch {
       // Release failure is reconciled by reservation expiry;
       // it never turns a refusal into an admission.
@@ -212,7 +282,10 @@ export async function authorizeGuestPoolRequest(input: {
   };
   let guest: GuestReserveDecision;
   try {
-    guest = await input.reserveGuest();
+    const raced = await boundedRpc(
+      Promise.resolve().then(() => input.reserveGuest()), timeoutMs);
+    if (raced === RPC_TIMED_OUT) throw new Error("guest_quota_rpc_timed_out");
+    guest = raced;
   } catch {
     await release();
     return { allowed: false, status: 503, reason: "guest_quota_unavailable" };
@@ -292,7 +365,24 @@ export class GuestQuota {
       );
     }
     if (!this.state) {
-      const saved = await this.ctx.storage.get<string>("guest-quota-v1");
+      let saved: string | typeof RPC_TIMED_OUT | undefined;
+      try {
+        saved = await boundedRpc(
+          Promise.resolve().then(() =>
+            this.ctx.storage.get<string>("guest-quota-v1")),
+          GUEST_QUOTA_RPC_TIMEOUT_MS,
+        );
+      } catch {
+        saved = RPC_TIMED_OUT;
+      }
+      if (saved === RPC_TIMED_OUT) {
+        // Never reserve against a guessed-empty state: that
+        // would recount burned quota after a restart.
+        return Response.json(
+          { allowed: false, reason: "guest_quota_unavailable" },
+          { status: 503 },
+        );
+      }
       this.state = new GuestQuotaState(config);
       if (saved) {
         try {
@@ -300,7 +390,11 @@ export class GuestQuota {
           (this.state as unknown as { days: Map<string, DayState> }).days =
             new Map(days);
         } catch {
-          this.state = new GuestQuotaState(config);
+          this.state = null;
+          return Response.json(
+            { allowed: false, reason: "guest_quota_unavailable" },
+            { status: 503 },
+          );
         }
       }
     }
@@ -315,7 +409,26 @@ export class GuestQuota {
     }
     const decision = this.state.reserve(body);
     const days = (this.state as unknown as { days: Map<string, DayState> }).days;
-    await this.ctx.storage.put("guest-quota-v1", JSON.stringify([...days]));
+    let stored: void | typeof RPC_TIMED_OUT;
+    try {
+      stored = await boundedRpc(
+        Promise.resolve().then(() =>
+          this.ctx.storage.put(
+            "guest-quota-v1", JSON.stringify([...days]))),
+        GUEST_QUOTA_RPC_TIMEOUT_MS,
+      );
+    } catch {
+      stored = RPC_TIMED_OUT;
+    }
+    if (stored === RPC_TIMED_OUT && decision.allowed) {
+      // Counted in memory (burned, never refunded) but not
+      // proven durable: refuse rather than admit a reserve a
+      // restart could recount.
+      return Response.json(
+        { allowed: false, reason: "guest_quota_unavailable" },
+        { status: 503 },
+      );
+    }
     return Response.json(decision, {
       status: decision.allowed ? 200
         : decision.reason === "guest_request_conflict" ? 409
@@ -403,10 +516,15 @@ async function guestKeyHash(secret: string, subject: string): Promise<string> {
 export function createGuestQuotaPort(input: {
   namespace?: DurableObjectNamespace;
   hmacSecret?: string;
+  rpcTimeoutMs?: number;
 }): GuestQuotaPort {
   return {
     async reserve({ subject, requestId, day }) {
-      if (!input.namespace || !input.hmacSecret || !subject) {
+      const timeoutMs = resolveGuestQuotaRpcTimeoutMs(
+        (input as { rpcTimeoutMs?: unknown } | null)?.rpcTimeoutMs,
+      );
+      if (!input.namespace || !input.hmacSecret || !subject ||
+          timeoutMs === null) {
         return UNAVAILABLE;
       }
       try {
@@ -414,16 +532,23 @@ export function createGuestQuotaPort(input: {
         const stub = input.namespace.get(
           input.namespace.idFromName("guest-quota"),
         );
-        const response = await stub.fetch("https://guest-quota/reserve", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            guest_key_hash,
-            request_id: requestId,
-            day,
-          }),
-        });
-        return parseDecision(await response.json());
+        const raced = await boundedRpc(
+          (async () => {
+            const response = await stub.fetch(
+              "https://guest-quota/reserve", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  guest_key_hash,
+                  request_id: requestId,
+                  day,
+                }),
+              });
+            return parseDecision(await response.json());
+          })(),
+          timeoutMs,
+        );
+        return raced === RPC_TIMED_OUT ? UNAVAILABLE : raced;
       } catch {
         return UNAVAILABLE;
       }
