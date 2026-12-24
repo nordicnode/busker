@@ -60,6 +60,7 @@ const COMMAND_USAGE = {
   prewarm: "Usage: busker prewarm [--model provider/model] — pay first-run fork bootstrap cost up front.",
   godot: "Usage: busker godot — Godot launch-wedge pack status for this directory (or a parent project).",
   usage: "Usage: busker usage — tier / daily pool / your share from the backend (BUSKER_API_URL).",
+  agent: "Usage: busker agent --mode promo --promo-opt-in [--attach path]... <msg> | busker agent --mode paid --max-cost-usd-micros <n> <msg> | busker agent --mode <promo|paid> --tool-results <file.json> [--session id] [--new-session] [--json] — one sponsored server-owned agent turn (system prompt/tools/model are the server's; signed transcript persists locally).",
   config: "Usage: busker config [show | set-model provider/model | clear-model] — persisted non-secret preferences (default BYOK route). Keys are never stored.",
   run: "Usage: busker run [--model provider/model] <msg> — agent run via the OpenCode fork (BYOK).",
   mini: "Usage: busker mini — interactive TUI via the OpenCode fork.",
@@ -129,6 +130,101 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     }
     if (code === 0) markPrewarmed(env);
     return code;
+  }
+  if (cmd === "agent") {
+    // Sponsored server-owned agent turn (plan 6.5): the Worker owns
+    // the system prompt, tool manifest and model; the CLI sends
+    // only the turn envelope and persists the signed transcript.
+    // BYOK never goes through here (fork run is CLI-direct).
+    if (wantsHelp) { out(COMMAND_USAGE.agent); return 0; }
+    const {
+      defaultAgentSessionId,
+      parseAgentArgs,
+      readAgentAttachments,
+      readToolResultsFile,
+      runServerAgentTurn,
+      safeTerminalText,
+    } = await import("./busker/server-agent.mjs");
+    const parsed = parseAgentArgs(rest);
+    if (!parsed.ok) { out(COMMAND_USAGE.agent); return 1; }
+    const options = parsed.options;
+    let input;
+    if (options.toolResultsPath !== null) {
+      const results = readToolResultsFile(options.toolResultsPath, cwd);
+      if (!results.ok) {
+        err("busker: tool results file is unreadable or invalid; nothing was sent.");
+        return 1;
+      }
+      input = results.input;
+    } else {
+      const attached = readAgentAttachments(options.attachments, cwd);
+      if (!attached.ok) {
+        err("busker: an attachment was refused (project text files only; credential files and paths outside the project never attach). Nothing was sent.");
+        return 1;
+      }
+      input = {
+        type: "user_message",
+        content: options.message,
+        ...(attached.attachments.length > 0
+          ? { attachments: attached.attachments }
+          : {}),
+      };
+    }
+    if (options.mode === "promo" && options.promoOptIn) {
+      const { PROMO_BADGE } = await import("./busker/badge-ack.mjs");
+      err(PROMO_BADGE);
+    }
+    const result = await runServerAgentTurn({
+      env,
+      fetchFn,
+      cwd,
+      sessionId: options.sessionId ?? defaultAgentSessionId(cwd),
+      mode: options.mode,
+      maxCostUsdMicros: options.maxCostUsdMicros,
+      promoOptIn: options.promoOptIn,
+      input,
+      newSession: options.newSession,
+    });
+    if (!result.ok) {
+      err(`busker: ${result.message}`);
+      return 1;
+    }
+    if (options.json) {
+      out(JSON.stringify({
+        status: "ok",
+        session_id: result.sessionId,
+        mode: result.mode,
+        model: result.model,
+        provider: result.provider,
+        cost_usd_micros: result.costUsdMicros,
+        badge: result.badge,
+        completion: result.completion,
+        history_length: result.historyLength,
+        state_saved: result.stateSaved,
+      }));
+    } else {
+      const text = safeTerminalText(result.completion.content);
+      if (text) out(text);
+      for (const call of result.toolCalls) {
+        err(`Tool call pending: ${call.name} ${call.id} ${safeTerminalText(call.arguments, 4096)}`);
+      }
+      if (result.toolCalls.length > 0) {
+        err(
+          "Answer every pending call exactly once, then re-run with " +
+          `--tool-results <file.json> (same --session ${result.sessionId} if you set one).`,
+        );
+      }
+      err(
+        `Busker agent: mode=${result.mode}` +
+        `${result.model ? ` model=${safeTerminalText(result.model, 256)}` : ""}` +
+        ` cost_usd_micros=${result.costUsdMicros} session=${result.sessionId}`,
+      );
+    }
+    if (!result.stateSaved) {
+      err("busker: the turn completed but the signed session state could not be saved, so this session cannot resume. Check the state directory before retrying.");
+      return 1;
+    }
+    return 0;
   }
   if (cmd === "usage") {
     if (wantsHelp) { out(COMMAND_USAGE.usage); return 0; }
@@ -260,6 +356,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
         "  busker prewarm     pay first-run fork bootstrap cost up front [--model provider/model]",
         "  busker godot       Godot launch-wedge pack status for this directory",
         "  busker usage       tier / daily pool / your share from the backend (BUSKER_API_URL)",
+        "  busker agent       sponsored server-owned agent turn (--mode promo --promo-opt-in | --mode paid --max-cost-usd-micros <n>)",
         "  busker config      persisted default route (set-model provider/model | clear-model)",
         "  busker run <msg>   agent run via the OpenCode fork (BYOK config: cli/src/busker/fork.mjs)",
         "  busker mini        interactive TUI via the OpenCode fork",
