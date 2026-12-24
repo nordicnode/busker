@@ -35,6 +35,29 @@ const MANIFEST_KEYS = new Set([
   "licenceNoticeShown", "rollbackAvailable",
 ]);
 
+// A signature reference is not a signature: nothing here verifies
+// cryptography, and v1 artefacts are unsigned, so a placeholder
+// string must never read as "signed". Reject unsigned/none/null/
+// placeholder/example wording in any case or separator style,
+// repeated-pattern filler, and anything outside a base64/base64url/
+// hex reference shape. A real-looking reference still only means
+// "a reference was supplied"; signed claims stay NO-GO until a
+// verifier exists.
+const UNSIGNED_WORDS = /(?:unsigned|not[-_ ]?signed|no[-_ ]?signature|placeholder|example|todo|changeme|dummy|fake)/i;
+export function isSignatureRef(value) {
+  if (typeof value !== "string") return false;
+  if (value.length < 32 || value.length > 1024) return false;
+  if (/[\u0000-\u0020\u007f]/.test(value)) return false;
+  if (UNSIGNED_WORDS.test(value)) return false;
+  if (/^(?:none|null|false|true|n\/a)[-_]*$/i.test(value)) return false;
+  if (!/^[A-Za-z0-9+/=_-]+$/.test(value)) return false;
+  // Repeated filler ("aaaa...", "unsigned-unsigned" shapes that
+  // slip the word list via separators) is not a reference.
+  const distinct = new Set(value.replace(/[-_=]/g, "")).size;
+  if (distinct < 12) return false;
+  return true;
+}
+
 const refuse = (reason) => Object.freeze({
   ok: false, reason, action: "none", installAuthorized: false,
 });
@@ -180,11 +203,7 @@ export function assessUpdate(input) {
       return refuse("url_not_allowed");
     }
     if (!SHA256.test(manifest.sha256 ?? "")) return refuse("digest_missing");
-    if (
-      typeof manifest.signature !== "string" ||
-      manifest.signature.length < 32 || manifest.signature.length > 1024 ||
-      /[\u0000-\u0020\u007f]/.test(manifest.signature)
-    ) {
+    if (!isSignatureRef(manifest.signature)) {
       return refuse("signature_missing");
     }
     if (
