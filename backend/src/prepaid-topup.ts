@@ -40,6 +40,29 @@ import {
   PREPAID_MAX_ROWS,
   type PrepaidRow,
 } from "./prepaid.ts";
+import { boundedOp, readBoundedText } from "./bounded-body.ts";
+
+/** PASS 359 selective (nordicnode0012@gmail.com operator
+ * f48530a3 body/auth bounded, repo-native, not verbatim):
+ * kill-switch load, authenticate and the writer awaited
+ * unbounded, and the body was buffered whole by
+ * request.text() before the size check (junk/absent
+ * Content-Length sailed past the declared pre-check).
+ * Deps race OPERATOR_RPC_TIMEOUT_MS (lower-only
+ * rpcTimeoutMs; junk config fails closed 503 before any
+ * dep is called), only explicit paused:false proceeds,
+ * and the body streams under the byte cap. Writer stays
+ * hard-disabled; timeout never records a topup. */
+export const OPERATOR_RPC_TIMEOUT_MS = 2_000;
+
+export function resolveOperatorRpcTimeoutMs(
+  value: unknown,
+): number | null {
+  if (value === undefined) return OPERATOR_RPC_TIMEOUT_MS;
+  if (!Number.isSafeInteger(value) || (value as number) < 1 ||
+      (value as number) > OPERATOR_RPC_TIMEOUT_MS) return null;
+  return value as number;
+}
 
 export const PREPAID_TOPUP_ROUTE = "/v1/prepaid/topup";
 export const PREPAID_TOPUP_MAX_BODY_BYTES = 1024;
@@ -296,6 +319,8 @@ export interface PrepaidTopupDeps {
   authenticate(request: Request): Promise<{ sub: string } | Response>;
   loadKillSwitch(): Promise<{ paused: boolean }>;
   nowMs(): number;
+  /** Lower-only RPC bound; see OPERATOR_RPC_TIMEOUT_MS. */
+  rpcTimeoutMs?: unknown;
 }
 
 function json(body: Record<string, unknown>, status: number,
@@ -341,27 +366,40 @@ export async function handlePrepaidTopup(
   if (!/^application\/json\s*(;.*)?$/i.test(contentType)) {
     return refused(415, "unsupported_media_type");
   }
+  const timeoutMs = resolveOperatorRpcTimeoutMs(deps?.rpcTimeoutMs);
+  if (timeoutMs === null) return refused(503, "operator_unavailable");
   let paused: boolean;
   try {
-    paused = (await deps.loadKillSwitch()).paused === true;
+    paused = (await boundedOp(
+      (async () => deps.loadKillSwitch())(), timeoutMs,
+      "operator_rpc_timed_out"))?.paused !== false;
   } catch {
     paused = true;
   }
   if (paused) return refused(503, "kill_switch_paused");
-  const auth = await deps.authenticate(request);
+  let auth: { sub: string } | Response;
+  try {
+    auth = await boundedOp(
+      (async () => deps.authenticate(request))(), timeoutMs,
+      "operator_rpc_timed_out");
+  } catch {
+    return refused(503, "operator_unavailable");
+  }
   if (auth instanceof Response) return auth;
-  const declared = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declared)
-      && declared > PREPAID_TOPUP_MAX_BODY_BYTES) {
-    return refused(413, "body_too_large");
+  if (typeof auth?.sub !== "string" || auth.sub.length === 0 ||
+      auth.sub.length > 256) {
+    return refused(503, "operator_unavailable");
   }
+  if (!request.body) return refused(400, "invalid_request");
   let text: string;
-  try { text = await request.text(); } catch {
-    return refused(400, "invalid_request");
-  }
-  if (new TextEncoder().encode(text).length
-      > PREPAID_TOPUP_MAX_BODY_BYTES) {
-    return refused(413, "body_too_large");
+  try {
+    text = await readBoundedText(
+      request.body, request.headers, PREPAID_TOPUP_MAX_BODY_BYTES,
+      timeoutMs, "body_too_large", "invalid_request");
+  } catch (err) {
+    return err instanceof Error && err.message === "body_too_large"
+      ? refused(413, "body_too_large")
+      : refused(400, "invalid_request");
   }
   let body: unknown;
   try { body = JSON.parse(text); } catch {
@@ -391,7 +429,14 @@ export async function handlePrepaidTopup(
   }
   // Unreachable while the hard switch is off; kept so enabling
   // is a one-line code change reviewed with operator auth.
-  const written = await deps.writer.record(topup, deps.nowMs());
+  let written: Awaited<ReturnType<PrepaidTopupWriter["record"]>>;
+  try {
+    written = await boundedOp(
+      (async () => deps.writer.record(topup, deps.nowMs()))(),
+      timeoutMs, "operator_rpc_timed_out");
+  } catch {
+    return refused(503, "operator_unavailable");
+  }
   return json({
     outcome: written.outcome, recorded: written.recorded,
     stored: written.recorded, spend_authority: false,
