@@ -127,7 +127,7 @@ test("recordUsage junk figures refuse, never clamp into a turn", () => {
   for (const [input, cached] of [
     [Number.NaN, 0], [Number.POSITIVE_INFINITY, 0], [0, 0],
     [10.9, 9], [100, 101], [100, -1], [10_000_001, 0],
-  ]) {
+  ] as [number, number][]) {
     assert.equal(t.recordUsage("s1", input, cached).ok, false,
       `${input}/${cached}`);
   }
