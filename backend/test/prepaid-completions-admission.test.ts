@@ -153,8 +153,8 @@ const paidBody = (maxCostUsdMicros = 10_000) => ({
   mode: "paid",
   max_cost_usd_micros: maxCostUsdMicros,
   route: "deepseek-direct",
-  model: "acme/model-1",
-  messages: [{ role: "user", content: "add a save system" }],
+  agent: "busker-godot@1",
+  input: { type: "user_message", content: "add a save system" },
 });
 
 test("e2e: prepaid net shrinks spendable pool, cumulative reserve bound", async () => {

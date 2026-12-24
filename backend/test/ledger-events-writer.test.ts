@@ -128,6 +128,8 @@ function deps(
     authenticate: async () =>
       ({ sub: "user-1", tier: "free", typ: "session" }) as never,
     provider: {
+      // Declared server model, as the real adapter exposes it.
+      model: "acme/model-1",
       complete: async () => ({
         text: "done", model: "acme/model-1", provider: "acme",
         costUsdMicros: 290, inputTokens: 1000, cachedTokens: 800,
@@ -150,8 +152,9 @@ const req = (body: unknown) =>
   });
 const paidBody = {
   session_id: "s1", mode: "paid", max_cost_usd_micros: 10_000,
-  route: "deepseek-direct", model: "acme/model-1",
-  messages: [{ role: "user", content: "add a save system" }],
+  route: "deepseek-direct",
+  agent: "busker-godot@1",
+  input: { type: "user_message", content: "add a save system" },
 };
 
 async function transparencyYesterday(db: ReturnType<typeof fakeDb>) {
@@ -265,8 +268,9 @@ test("e2e: promo and Plus events keep reconciliation matched", async () => {
   });
   const r1 = await handleCompletions(req({
     session_id: "s1", mode: "promo", promo_opt_in: true,
-    route: "promo-route", model: "acme/model-1:free",
-    messages: [{ role: "user", content: "hi" }],
+    route: "promo-route",
+    agent: "busker-godot@1",
+    input: { type: "user_message", content: "hi" },
   }), promo);
   assert.equal(r1.status, 200);
 

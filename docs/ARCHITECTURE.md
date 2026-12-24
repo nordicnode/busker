@@ -37,6 +37,15 @@ signups_enabled=false blocks new users; GitHub account must be
 stateless (no revocation store), so nothing here may be exposed to
 external users.
 
+Sponsored completions (promo, paid) run a server-owned agent (plan
+6.5 amendment): the Worker supplies the system prompt, the versioned
+tool manifest and the model (`backend/src/agent/`); the client sends
+a turn envelope (user message or tool results) plus the transcript
+the server signed last turn (`history_mac`, HMAC bound to account,
+session and manifest; nothing stored). Client-written
+system/messages/tools/model/sampling are refused 400. BYOK keeps its
+`byok_direct` shape. The CLI does not call this endpoint yet.
+
 ## Data (plan 7)
 
 `backend/migrations/0001_init.sql` creates the section 7.1 tables verbatim.

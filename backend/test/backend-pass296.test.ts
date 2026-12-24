@@ -39,7 +39,7 @@ test("invalid UTF-8 in the completions body refuses, never mutates", async () =>
   const json = JSON.stringify({
     session_id: "s1",
     mode: "byok",
-    messages: [{ role: "user", content: "hi" }],
+    agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
   });
   const bytes = new TextEncoder().encode(json);
   // Corrupt one content byte into an invalid UTF-8 sequence: a

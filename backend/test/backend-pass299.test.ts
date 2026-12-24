@@ -91,8 +91,7 @@ test("flipping promo badge/models getters fail closed, never throw", async () =>
       session_id: "s1",
       mode: "promo",
       promo_opt_in: true,
-      model: "a/b:free",
-      messages: [{ role: "user", content: "hi" }],
+      agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
     }),
     deps({ provider: createMockProvider(), promo }),
   );
@@ -113,8 +112,7 @@ test("flipping promo badge/models getters fail closed, never throw", async () =>
       session_id: "s1",
       mode: "promo",
       promo_opt_in: true,
-      model: "a/b:free",
-      messages: [{ role: "user", content: "hi" }],
+      agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
     }),
     deps({ provider: createMockProvider(), promo: promo2 }),
   );
@@ -126,7 +124,7 @@ test("body stream chunk count is capped, not just bytes", async () => {
   const json = JSON.stringify({
     session_id: "s1",
     mode: "byok",
-    messages: [{ role: "user", content: "hi" }],
+    agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
   });
   const streamOf = (text: string, chunkBytes: number) =>
     new ReadableStream<Uint8Array>({

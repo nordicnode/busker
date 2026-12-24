@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseCompletionRequest } from "../src/routes.ts";
+import { parseAgentEnvelope } from "../src/agent/envelope.ts";
 import {
   createRateLimiter,
   InMemoryRateLimitStore,
@@ -89,4 +90,13 @@ test("promo request naming a paid ceiling is refused at parse", () => {
     session_id: "s1", mode: "paid", max_cost_usd_micros: 50_000,
     messages: [{ role: "user", content: "hi" }],
   }));
+  // Same rule on the server-owned agent envelope the route uses.
+  const env = (maxCost: number) => parseAgentEnvelope({
+    session_id: "s1", mode: "promo", promo_opt_in: true,
+    max_cost_usd_micros: maxCost, agent: "busker-godot@1",
+    input: { type: "user_message", content: "hi" },
+  }).ok;
+  assert.equal(env(50_000), false);
+  assert.equal(env(1), false);
+  assert.equal(env(0), true);
 });

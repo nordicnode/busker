@@ -8,7 +8,7 @@ import { handleCompletions } from "../src/routes.ts";
 
 const base = {
   session_id: "s1", mode: "paid", max_cost_usd_micros: 10_000,
-  messages: [{ role: "user", content: "hi" }],
+  agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
 };
 const req = (body: unknown = base) =>
   new Request("http://x/v1/agent/completions", {
@@ -101,7 +101,7 @@ test("promo badge carrying C1/bidi controls is not configured", async () => {
     },
   });
   const res = await handleCompletions(
-    req({ ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true, model: "a/b:free" }),
+    req({ ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true }),
     deps,
   );
   assert.equal(res.status, 501);
@@ -134,7 +134,7 @@ test("promo nonzero cost records no cache turn", async () => {
     },
   });
   const res = await handleCompletions(
-    req({ ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true, model: "a/b:free" }),
+    req({ ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true }),
     deps,
   );
   assert.equal(res.status, 502);

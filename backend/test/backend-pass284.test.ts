@@ -74,7 +74,7 @@ test("oversized completions body refused before parsing", async () => {
   };
   const body = JSON.stringify({
     session_id: "s1", mode: "byok",
-    messages: [{ role: "user", content: "hi" }],
+    agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
   });
   const req = new Request("http://x/v1/agent/completions", {
     method: "POST", body,

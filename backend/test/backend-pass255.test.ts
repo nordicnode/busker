@@ -15,7 +15,8 @@ import {
   SessionRoutePins,
   validateProviderResult,
 } from "../src/provider.ts";
-import { handleCompletions, parseCompletionRequest } from "../src/routes.ts";
+import { handleCompletions } from "../src/routes.ts";
+import { parseAgentEnvelope } from "../src/agent/envelope.ts";
 
 const fallback = parseKillSwitchConfig({});
 
@@ -110,11 +111,12 @@ test("provider result validation rejects NaN/junk cost and tokens", () => {
 
 const base = {
   session_id: "s1", mode: "paid", max_cost_usd_micros: 10_000,
-  messages: [{ role: "user", content: "hi" }],
+  agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
 };
 
 test("completion schema strict and bounded", () => {
-  assert.ok(parseCompletionRequest(base));
+  // Sponsored requests are the server-owned agent envelope now.
+  assert.ok(parseAgentEnvelope(base).ok);
   for (const bad of [
     { ...base, api_key: "secret" },
     { ...base, session_id: "s 1" },
@@ -123,11 +125,11 @@ test("completion schema strict and bounded", () => {
     { ...base, route: "r 1" },
     { ...base, promo_opt_in: "yes" },
     { ...base, messages: [{ role: "admin", content: "hi" }] },
-    { ...base, messages: [{ role: "user", content: "hi", extra: 1 }] },
+    { ...base, agent: "busker-godot@1", input: { type: "user_message", content: "hi", extra: 1 } },
     { ...base, messages: Array(257).fill({ role: "user", content: "hi" }) },
-    { ...base, messages: [{ role: "user", content: "x".repeat(200_001) }] },
+    { ...base, agent: "busker-godot@1", input: { type: "user_message", content: "x".repeat(200_001) } },
   ]) {
-    assert.equal(parseCompletionRequest(bad), null);
+    assert.equal(parseAgentEnvelope(bad).ok, false);
   }
 });
 
@@ -188,7 +190,7 @@ test("paid junk provider result settles the full reservation, never NaN or $0", 
 
 test("promo/plus provider throw or junk is 502, not uncaught/echoed", async () => {
   const throwing = { complete: async () => { throw new Error("down"); } };
-  const promo = { ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true, model: "a/b:free" };
+  const promo = { ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true };
   assert.equal((await handleCompletions(req(promo), deps(throwing).deps)).status, 502);
   const plus = deps(
     { complete: async () => ({ ...junkResult, costUsdMicros: 999_999 }) },

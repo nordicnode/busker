@@ -168,9 +168,10 @@ const promoReq = () => new Request(
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      session_id: "s1", mode: "promo", model: "a/b:free",
+      session_id: "s1", mode: "promo",
       promo_opt_in: true,
-      messages: [{ role: "user", content: "fix the bug" }],
+      agent: "busker-godot@1",
+      input: { type: "user_message", content: "fix the bug" },
     }),
   });
 

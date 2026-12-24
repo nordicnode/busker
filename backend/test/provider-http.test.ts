@@ -4,6 +4,11 @@ import { parseKillSwitchConfig } from "../src/kill-switch.ts";
 import { EMPTY_POOL, type DailyPaidPool } from "../src/pool.ts";
 import { PoolBudget } from "../src/budget/pool-budget.ts";
 import { handleCompletions, type RouteDeps } from "../src/routes.ts";
+import {
+  AGENT_MANIFEST_ID,
+  AGENT_SYSTEM_PROMPT,
+  AGENT_TOOLS,
+} from "../src/agent/manifest.ts";
 import { isProviderNotDispatched } from "../src/provider.ts";
 import {
   createHttpProvider,
@@ -79,17 +84,31 @@ test("e2e paid: real shape out, actual cost settled, key never echoed", async ()
   const provider = createHttpProvider(CONFIG, fetchFn);
   assert.ok(provider);
   const d = deps(50_000, { provider });
-  const messages = [
-    { role: "system", content: "be terse" },
-    { role: "user", content: "add a save system" },
-  ];
+  // A client-written prompt never reaches the wire: refused 400
+  // before reserve or fetch (server-owned agent).
+  const generic = await handleCompletions(
+    req({
+      session_id: "s1",
+      mode: "paid",
+      max_cost_usd_micros: 10_000,
+      route: "r1",
+      messages: [
+        { role: "system", content: "be terse" },
+        { role: "user", content: "add a save system" },
+      ],
+    }),
+    d,
+  );
+  assert.equal(generic.status, 400);
+  assert.equal(calls.length, 0);
   const res = await handleCompletions(
     req({
       session_id: "s1",
       mode: "paid",
       max_cost_usd_micros: 10_000,
       route: "r1",
-      messages,
+      agent: AGENT_MANIFEST_ID,
+      input: { type: "user_message", content: "add a save system" },
     }),
     d,
   );
@@ -100,7 +119,8 @@ test("e2e paid: real shape out, actual cost settled, key never echoed", async ()
   assert.equal(body.provider, "acme");
   assert.equal(d.budgetState.spentUsdMicros, EXPECTED_COST);
   assert.equal(d.budgetState.reservedUsdMicros, 0);
-  // Wire shape: one POST, messages byte-identical, opaque cache key.
+  // Wire shape: one POST, server system head + the user turn,
+  // server tool set, server model, opaque cache key.
   assert.equal(calls.length, 1);
   assert.equal(calls[0]?.url, "https://provider.example/v1/chat/completions");
   assert.equal(
@@ -111,7 +131,16 @@ test("e2e paid: real shape out, actual cost settled, key never echoed", async ()
     string,
     unknown
   >;
-  assert.deepEqual(sent.messages, messages);
+  assert.deepEqual(sent.messages, [
+    { role: "system", content: AGENT_SYSTEM_PROMPT },
+    { role: "user", content: "add a save system" },
+  ]);
+  assert.deepEqual(
+    (sent.tools as { function: { name: string } }[]).map((t) => t.function.name),
+    AGENT_TOOLS.map((t) => t.name),
+  );
+  assert.equal(body.agent, AGENT_MANIFEST_ID);
+  assert.match(String(body.history_mac), /^[A-Za-z0-9_-]{43}$/);
   assert.equal(sent.model, "acme/model-1");
   assert.equal(sent.stream, false);
   assert.match(String(sent.prompt_cache_key), /^[0-9a-f]{64}$/);
@@ -224,7 +253,8 @@ test("post-dispatch failure settles full reservation, no body echo", async () =>
       session_id: "s1",
       mode: "paid",
       max_cost_usd_micros: 10_000,
-      messages: [{ role: "user", content: "hi" }],
+      agent: AGENT_MANIFEST_ID,
+      input: { type: "user_message", content: "hi" },
     }),
     d,
   );
@@ -267,12 +297,14 @@ test("model mismatch returns reported figure for settle-and-refuse", async () =>
     provider: createHttpProvider(CONFIG, fetchFn),
   });
   const res = await handleCompletions(
+    // The server requests the adapter's own model; a result on
+    // any other is refused with the real capped spend settled.
     req({
       session_id: "s1",
       mode: "paid",
-      model: "acme/model-1",
       max_cost_usd_micros: 10_000,
-      messages: [{ role: "user", content: "hi" }],
+      agent: AGENT_MANIFEST_ID,
+      input: { type: "user_message", content: "hi" },
     }),
     d,
   );

@@ -60,7 +60,7 @@ function paidReq(maxCost = 200_000, extra: Record<string, unknown> = {}) {
       session_id: "s1",
       mode: "paid",
       max_cost_usd_micros: maxCost,
-      messages: [{ role: "user", content: "hi" }],
+      agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
       ...extra,
     }),
   });
@@ -201,14 +201,14 @@ test("completions: another user cannot pin my session id", async () => {
       authenticate: async () => ({ sub, tier: "free", typ: "session" }),
     });
   const first = await handleCompletions(
-    paidReq(1000, { route: "route-a", model: "a/b" }),
+    paidReq(1000, { route: "route-a" }),
     asUser("user-1") as never,
   );
   assert.equal(first.status, 200);
   // user-2 reuses session_id s1 asking route-b: not forced onto
   // user-1's pinned route-a.
   const second = await handleCompletions(
-    paidReq(1000, { route: "route-b", model: "a/b" }),
+    paidReq(1000, { route: "route-b" }),
     asUser("user-2") as never,
   );
   assert.equal(second.status, 200);
@@ -227,7 +227,7 @@ test("whitespace-only provider text never echoes; junk result settles full reser
   }
   const calls = { reserve: [] as Record<string, unknown>[], settle: [] as number[] };
   const res = await handleCompletions(
-    paidReq(1000, { model: "a/b" }),
+    paidReq(1000),
     deps({
       provider: {
         complete: async () => ({ ...good, text: "   " }),

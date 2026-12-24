@@ -35,7 +35,7 @@ const request = (tier = "guest") =>
       mode: "paid",
       tier,
       max_cost_usd_micros: 1000,
-      messages: [{ role: "user", content: "hi" }],
+      agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
     }),
   });
 

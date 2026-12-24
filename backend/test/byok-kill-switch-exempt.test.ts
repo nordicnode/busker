@@ -152,7 +152,7 @@ function post(path: string, body: unknown, headers: Record<string, string> = {})
 const base = {
   session_id: "s1",
   max_cost_usd_micros: 10_000,
-  messages: [{ role: "user", content: "fix the bug" }],
+  agent: "busker-godot@1", input: { type: "user_message", content: "fix the bug" },
 };
 
 test("paused + BYOK: device-flow sign-in issues a BYOK session", async () => {
@@ -230,7 +230,7 @@ test("paused + BYOK: promo is not BYOK-direct and stays paused", async () => {
   const res = await handleCompletions(
     post(
       "/v1/agent/completions",
-      { ...base, mode: "promo", max_cost_usd_micros: 0, model: "promo-model", promo_opt_in: true },
+      { ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true },
       headers,
     ),
     d,

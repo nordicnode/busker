@@ -15,6 +15,7 @@ import {
 import { parseRuntimeConfig } from "../src/runtime-config.ts";
 import { isPromoShapedModel } from "../src/provider.ts";
 import { parseCompletionRequest } from "../src/routes.ts";
+import { parseAgentEnvelope } from "../src/agent/envelope.ts";
 import {
   abuseActionForDecision,
   createRateLimiter,
@@ -130,6 +131,16 @@ test("uppercase promo naming is promo-shaped, never paid", () => {
       max_cost_usd_micros: 50_000,
       messages: [{ role: "user", content: "hi" }],
     }), null, model);
+  }
+  // On the server-owned agent envelope the route uses, no client
+  // model is accepted at all on paid, promo-shaped or not.
+  for (const model of ["x/model:FREE", "vendor/Promotional-1"]) {
+    const r = parseAgentEnvelope({
+      session_id: "s1", mode: "paid", model, max_cost_usd_micros: 50_000,
+      agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
+    });
+    assert.equal(r.ok, false, model);
+    assert.equal(!r.ok && r.rejection.reason, "client_model", model);
   }
   // Segment boundary still holds in any case.
   assert.equal(isPromoShapedModel("vendor/Promotional-1"), false);

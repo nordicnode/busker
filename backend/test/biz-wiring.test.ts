@@ -161,7 +161,7 @@ function req(body: unknown): Request {
 
 const base = {
   session_id: "s1",
-  messages: [{ role: "user", content: "fix the bug" }],
+  agent: "busker-godot@1", input: { type: "user_message", content: "fix the bug" },
 };
 
 test("route: BYOK named allowlisted model confirms with terms", async () => {
@@ -190,7 +190,7 @@ test("route: BYOK promo-shaped model refused 403, no reserve", async () => {
 
 test("route: promo opt-in refusal carries $0 terms + badge", async () => {
   const res = await handleCompletions(
-    req({ ...base, mode: "promo", model: "a/b:free" }),
+    req({ ...base, mode: "promo" }),
     deps({
       provider: createMockProvider("a/b:free"),
       promo: { models: ["a/b:free"], badge: PROMO_BADGE },
@@ -207,7 +207,7 @@ test("route: promo opt-in refusal carries $0 terms + badge", async () => {
 test("route: promo success carries terms, cost stays $0", async () => {
   const res = await handleCompletions(
     req({
-      ...base, mode: "promo", model: "a/b:free", promo_opt_in: true,
+      ...base, mode: "promo", promo_opt_in: true,
     }),
     deps({
       provider: createMockProvider("a/b:free"),

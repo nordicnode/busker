@@ -296,8 +296,9 @@ busker/
 7. Emit headers: `X-Busker-Budget-Remaining`, `X-Busker-Reset-At`.
 
 ### 6.5 Anti-resale request schema
-- Our endpoint accepts a request envelope that is tied to the CLI: `{session_id, turn_id, client_version, messages, tools, cache_key, hmac}`, where `hmac` is computed with a per-session key delivered at login. Not a security boundary against determined reverse-engineers, but it stops "point any OpenAI tool at it" abuse and is defensible under provider ToS.
-- Reject requests lacking tool definitions from our CLI's toolset signature (heuristic, flag not block in v1).
+- **Amended 2026-12-23: the server owns the agent.** A client-side secret/HMAC or prompt-byte check ships inside the client and gets extracted (freebuff2api re-implemented Freebuff's protocol, byte-checked system prompt included), so the original `{messages, tools, hmac}` envelope is superseded. On the sponsor-funded routes (promo, paid incl. Plus) the Worker supplies the system prompt, a versioned tool manifest (`backend/src/agent/manifest.ts`, `busker-godot@1`, tools mirror the CLI fork's read/write/edit/patch/glob/grep/shell/todowrite) and the model. The client sends only a turn envelope: `{session_id, mode, agent, max_cost_usd_micros?, promo_opt_in?, tier?, route?, input, history?, history_mac?}`, where `input` is a user message (optional file attachments) or results for the tool calls the server issued last turn. Client `system`/`messages`/`tools`/`model`/sampling fields are refused `400 agent_envelope_rejected` with a reason, never merged.
+- Prior turns come back exactly as the server returned them (`history_append`) with the server's `history_mac`: HMAC-SHA256 (key derived from `SESSION_JWT_SECRET`) over the canonical transcript, bound to account, session id and manifest id. No prompt content is stored server-side (7.3). Forged/edited/injected history, tool results for ids the server never issued, and model tool calls outside the manifest are refused. BYOK stays CLI-direct and keeps its own `$0 byok_direct` shape.
+- Not a boundary against someone driving Busker's own agent by hand; it makes the endpoint useless as a generic model backend. Per-account $ caps, signup gating and risk scoring (9.x) are the complementary layers.
 - Rate limit per user: max concurrent streams 2; max requests/min 20.
 
 ### 6.6 Model routing

@@ -305,7 +305,7 @@ test("kill-switch flip proof: KV flip pauses every mode, flip back restores", as
       body: JSON.stringify({
         session_id: "s1",
         mode: "byok",
-        messages: [{ role: "user", content: "hi" }],
+        agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
       }),
     });
 

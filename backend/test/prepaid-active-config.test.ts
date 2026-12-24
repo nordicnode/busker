@@ -190,7 +190,7 @@ test("pool-off stops paid Free 503, BYOK exempt", async () => {
         session_id: "s1",
         mode: "paid",
         max_cost_usd_micros: 1000,
-        messages: [{ role: "user", content: "hi" }],
+        agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
       }),
     }),
     deps({ poolEnabled: false }),
@@ -203,7 +203,7 @@ test("pool-off stops paid Free 503, BYOK exempt", async () => {
       body: JSON.stringify({
         session_id: "s1",
         mode: "byok",
-        messages: [{ role: "user", content: "hi" }],
+        agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
       }),
     }),
     deps({ poolEnabled: false }),

@@ -26,13 +26,22 @@ const request = (tier = "free", mode = "paid") =>
   new Request("https://busker.example/v1/agent/completions", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      session_id: "s1",
-      mode,
-      tier,
-      max_cost_usd_micros: mode === "promo" ? 0 : 1000,
-      messages: [{ role: "user", content: "hi" }],
-    }),
+    body: JSON.stringify(mode === "byok"
+      ? {
+        session_id: "s1",
+        mode,
+        tier,
+        max_cost_usd_micros: 1000,
+        messages: [{ role: "user", content: "hi" }],
+      }
+      : {
+        session_id: "s1",
+        mode,
+        tier,
+        max_cost_usd_micros: mode === "promo" ? 0 : 1000,
+        agent: "busker-godot@1",
+        input: { type: "user_message", content: "hi" },
+      }),
   });
 
 const LIMITS: Record<string, string> = {

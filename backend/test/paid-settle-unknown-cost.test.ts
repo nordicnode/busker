@@ -84,7 +84,7 @@ const req = (body: Json = {}) =>
       session_id: "s1",
       mode: "paid",
       max_cost_usd_micros: RESERVE,
-      messages: [{ role: "user", content: "fix the bug" }],
+      agent: "busker-godot@1", input: { type: "user_message", content: "fix the bug" },
       ...body,
     }),
   });
@@ -261,8 +261,11 @@ test("valid result exactly at the reservation settles it (boundary)", async () =
 });
 
 test("(#91) model mismatch settles the real reported cost, refuses the completion", async () => {
-  const h = harness({ complete: async () => good });
-  const res = await handleCompletions(req({ model: "other/model" }), h.d);
+  // Server-owned agent: the client can no longer name a model, so
+  // the mismatch is a provider answering on one the paid route never
+  // requests (promo-shaped); same settle-real-cost-and-refuse path.
+  const h = harness({ complete: async () => ({ ...good, model: "a/b:free" }) });
+  const res = await handleCompletions(req(), h.d);
   assert.equal(res.status, 502);
   const body = await res.json() as Json;
   assert.equal("completion" in body, false);

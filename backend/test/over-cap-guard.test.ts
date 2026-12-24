@@ -444,7 +444,7 @@ const paidReq = () =>
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       session_id: "s1", mode: "paid", max_cost_usd_micros: RESERVE,
-      messages: [{ role: "user", content: SECRET_PROMPT }],
+      agent: "busker-godot@1", input: { type: "user_message", content: SECRET_PROMPT },
     }),
   });
 

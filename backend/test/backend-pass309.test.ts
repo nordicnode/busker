@@ -55,7 +55,7 @@ function makeDeps(resultModel: string, over: Record<string, unknown> = {}) {
 
 const paidBody = {
   session_id: "s1", mode: "paid", max_cost_usd_micros: 10_000,
-  messages: [{ role: "user", content: "hi" }],
+  agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
 };
 
 test("paid result naming a promo model is refused, real cost settled", async () => {
