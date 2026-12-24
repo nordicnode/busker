@@ -21,13 +21,14 @@ import {
   forkReadiness,
   isPrewarmed,
   markPrewarmed,
-  runFork,
-} from "./busker/fork.mjs";
+} from "./busker/fork-light.mjs";
 import { join } from "node:path";
 import { BUN_INSTALL_URL, findBun, formatRuntimeStatus, runtimeStatus } from "./busker/runtime.mjs";
-// overlay.mjs (usage) and route-pin.mjs (doctor cache gate) are
-// imported lazily inside their commands: --version/--help/run are the
-// hot startup path and should not pay to load them.
+// overlay.mjs (usage), route-pin.mjs (doctor cache gate) and
+// fork.mjs (spawn/env-scrub/route-pin graph, ~68KB with deps) are
+// imported lazily inside the commands that need them:
+// --version/--help/doctor/godot are the hot startup path and
+// should not pay to parse them before printing anything.
 
 export const VERSION = "0.1.0";
 
@@ -63,14 +64,17 @@ const COMMAND_USAGE = {
   mini: "Usage: busker mini — interactive TUI via the OpenCode fork.",
 };
 
-export async function run(argv, { env = process.env, cwd = process.cwd(), out = console.log, err = console.error, fork = runFork, fetchFn = fetch, readiness = null } = {}) {
+export async function run(argv, { env = process.env, cwd = process.cwd(), out = console.log, err = console.error, fork = null, fetchFn = fetch, readiness = null } = {}) {
+  // Resolve the real fork spawner only on first spawn; injected
+  // forks (tests) never trigger the heavy import.
+  const spawnFork = async (...args) => (fork ?? (await import("./busker/fork.mjs")).runFork)(...args);
   const [cmd, ...rest] = argv;
   const wantsHelp = rest[0] === "--help" || rest[0] === "-h" || rest[0] === "help";
   // Fork readiness gate: a clean checkout has upstream source but no
   // node_modules, and the first run used to die inside bun with a raw
   // module-not-found. Fail fast with the exact fix instead. Injected
   // forks (tests) skip the gate unless readiness is passed explicitly.
-  const forkState = () => readiness ?? (fork === runFork ? forkReadiness() : { ready: true });
+  const forkState = () => readiness ?? (!fork ? forkReadiness() : { ready: true });
   const forkGate = () => {
     const state = forkState();
     if (state.ready) return true;
@@ -102,7 +106,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     }
     if (!forkGate()) return 1;
     if (!isPrewarmed(env)) err(FIRST_RUN_NOTICE);
-    const code = await fork(argv, { env, cwd });
+    const code = await spawnFork(argv, { env, cwd });
     if (code === null) {
       out("OpenCode fork not installed: cli/upstream missing. See cli/README.md.");
       return 1;
@@ -165,11 +169,11 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     if (!forkGate()) return 1;
     out("Prewarming the Busker fork (first-run bootstrap can take a few minutes)...");
     const code = model
-      ? await fork(["run", "--standalone", "--auto", "--model", model, "Reply with exactly: ok"], {
+      ? await spawnFork(["run", "--standalone", "--auto", "--model", model, "Reply with exactly: ok"], {
           env,
           cwd: mkdtempSync(join(tmpdir(), "busker-prewarm-")),
         })
-      : await fork(["models"], { env, cwd });
+      : await spawnFork(["models"], { env, cwd });
     if (code === null) {
       out("OpenCode fork not installed: cli/upstream missing. See cli/README.md.");
       return 1;
