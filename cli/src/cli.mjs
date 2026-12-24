@@ -40,7 +40,10 @@ export const BYOK_PROVIDERS = [
   // GOOGLE_GENERATIVE_AI_API_KEY; forkEnv maps either onto
   // GOOGLE_API_KEY, so doctor must count them as configured.
   { id: "google", env: "GOOGLE_API_KEY", aliases: ["GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"], label: "Google (paid)" },
-  { id: "openrouter", env: "OPENROUTER_API_KEY", label: "OpenRouter (pinned routes)" },
+  { id: "openrouter", env: "OPENROUTER_API_KEY", label: "OpenRouter (pinned routes + free models)" },
+  // Free model catalog (ADR-0010): NVIDIA's hosted API is meant for
+  // prototyping/evaluation; the user's own key, direct.
+  { id: "nvidia", env: "NVIDIA_API_KEY", label: "NVIDIA NIM (free models, prototyping)" },
 ];
 
 export function byokStatus(env = process.env) {
@@ -61,7 +64,7 @@ const COMMAND_USAGE = {
   godot: "Usage: busker godot — Godot launch-wedge pack status for this directory (or a parent project).",
   usage: "Usage: busker usage — tier / daily pool / your share from the backend (BUSKER_API_URL).",
   agent: "Usage: busker agent --mode promo --promo-opt-in [--attach path]... <msg> | busker agent --mode paid --max-cost-usd-micros <n> <msg> | busker agent --mode <promo|paid> --tool-results <file.json> | busker agent --mode <promo|paid> --execute-pending | busker agent --mode <promo|paid> --compact [--session id] [--new-session] [--json] [--execute-tools] [--approve-tools] [--max-tool-steps <1-32>] — sponsored server-owned agent turn(s) (system prompt/tools/model are the server's; signed transcript persists locally). --execute-tools runs read-only tool calls locally and continues; write/edit/patch/shell also need --approve-tools. --compact asks the server to replace a long signed transcript with a summary epoch (promo opt-in / paid ceiling still apply).",
-  config: "Usage: busker config [show | set-model provider/model | clear-model] — persisted non-secret preferences (default BYOK route). Keys are never stored.",
+  config: "Usage: busker config [show | set-model provider/model | clear-model | block-stealth on|off] — persisted non-secret preferences (default BYOK route, stealth free models). Keys are never stored.",
   run: "Usage: busker run [--model provider/model] <msg> — agent run via the OpenCode fork (BYOK).",
   mini: "Usage: busker mini — interactive TUI via the OpenCode fork.",
 };
@@ -123,7 +126,19 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
       }).renderOnce();
     } catch { /* inert chrome; the fork run proceeds regardless */ }
     if (!isPrewarmed(env)) err(FIRST_RUN_NOTICE);
-    const code = await spawnFork(argv, { env, cwd });
+    // Free model catalog (ADR-0010): refresh the cached list when it
+    // is older than 6 hours (short timeout; cache, then the bundled
+    // snapshot, otherwise), and warn before a stealth model is used.
+    // Real fork only (injected test forks never touch the network)
+    // and failure-isolated: the catalog never blocks a BYOK run.
+    let forkArgv = argv;
+    if (!fork) {
+      try {
+        const { freeModelsPreflight } = await import("./busker/free-models-cli.mjs");
+        forkArgv = (await freeModelsPreflight({ argv, env, fetchFn, err })).argv ?? argv;
+      } catch { /* catalog extras off; the run proceeds */ }
+    }
+    const code = await spawnFork(forkArgv, { env, cwd });
     if (code === null) {
       out("OpenCode fork not installed: cli/upstream missing. See cli/README.md.");
       return 1;
@@ -369,6 +384,19 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
       out(formatUserConfig(readUserConfig(env)));
       return 0;
     }
+    if (sub === "block-stealth") {
+      // Free model catalog (ADR-0010): hide and refuse stealth
+      // models (unreleased models whose prompts may be logged and
+      // used for training). BUSKER_BLOCK_STEALTH=1 does the same.
+      if (!["on", "off"].includes(value) || extra.length > 0) { out(COMMAND_USAGE.config); return 1; }
+      const { writeBlockStealth } = await import("./busker/user-config.mjs");
+      const result = writeBlockStealth(value === "on", env);
+      if (!result.ok) { out(`busker: could not write config (${result.path}).`); return 1; }
+      out(result.blockStealth
+        ? `Stealth models: blocked (saved to ${result.path})`
+        : `Stealth models: allowed, with a warning on first use (saved to ${result.path})`);
+      return 0;
+    }
     if (sub === "set-model" || sub === "clear-model") {
       const argsOk = sub === "set-model"
         ? typeof value === "string" && extra.length === 0
@@ -455,7 +483,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
         "  busker godot       Godot launch-wedge pack status for this directory",
         "  busker usage       tier / daily pool / your share from the backend (BUSKER_API_URL)",
         "  busker agent       sponsored server-owned agent turn (--mode promo --promo-opt-in | --mode paid --max-cost-usd-micros <n>)",
-        "  busker config      persisted default route (set-model provider/model | clear-model)",
+        "  busker config      persisted default route (set-model provider/model | clear-model), block-stealth on|off",
         "  busker run <msg>   agent run via the OpenCode fork (BYOK config: cli/src/busker/fork.mjs)",
         "  busker mini        interactive TUI via the OpenCode fork",
         "",

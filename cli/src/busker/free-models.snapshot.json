@@ -1,0 +1,298 @@
+{
+  "schema": 1,
+  "providers": {
+    "nvidia-free": {
+      "upstream": "nvidia",
+      "baseURL": "https://integrate.api.nvidia.com/v1",
+      "env": "NVIDIA_API_KEY",
+      "status": "fresh",
+      "models": [
+        {
+          "id": "minimaxai/minimax-m3.1-flash",
+          "name": "MiniMax-M3.1-Flash",
+          "context": 262144,
+          "output": 262144,
+          "flags": [
+            "free"
+          ],
+          "verifiedBy": "models.dev"
+        },
+        {
+          "id": "moonshotai/kimi-k3.1-pro",
+          "name": "Kimi K3.1 Pro",
+          "context": 1048576,
+          "output": 65536,
+          "flags": [
+            "free"
+          ],
+          "verifiedBy": "models.dev"
+        },
+        {
+          "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+          "name": "Nemotron 3 Nano Omni",
+          "context": 256000,
+          "output": 65536,
+          "flags": [
+            "free"
+          ],
+          "verifiedBy": "models.dev"
+        },
+        {
+          "id": "nvidia/nemotron-3-ultra-550b-a55b",
+          "name": "Nemotron 3 Ultra 550B A55B",
+          "context": 1000000,
+          "output": 65536,
+          "flags": [
+            "free"
+          ],
+          "verifiedBy": "models.dev"
+        },
+        {
+          "id": "nvidia/nemotron-3.5-bolt-e4b",
+          "name": "Nemotron 3.5 Bolt E4B",
+          "context": 65536,
+          "output": 65536,
+          "flags": [
+            "free"
+          ],
+          "verifiedBy": "models.dev"
+        },
+        {
+          "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+          "name": "Nemotron 3.5 Lightning 30B A3B",
+          "context": 1048576,
+          "output": 1048576,
+          "flags": [
+            "free"
+          ],
+          "verifiedBy": "models.dev"
+        },
+        {
+          "id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+          "name": "Nemotron 3.5 Super VL 120B A12B",
+          "context": 1048576,
+          "output": 131072,
+          "flags": [
+            "free"
+          ],
+          "verifiedBy": "models.dev"
+        },
+        {
+          "id": "poolside/laguna-xs-2.1",
+          "name": "Laguna XS 2.1",
+          "context": 262144,
+          "output": 16384,
+          "flags": [
+            "free"
+          ],
+          "verifiedBy": "models.dev"
+        },
+        {
+          "id": "qwen/qwen4-35b-a3b",
+          "name": "Qwen4 35B-A3B",
+          "context": 1048576,
+          "output": 1048576,
+          "flags": [
+            "free"
+          ],
+          "verifiedBy": "models.dev"
+        },
+        {
+          "id": "stepfun-ai/step-5-preview",
+          "name": "Step 5 Preview",
+          "context": 1048576,
+          "output": 1048576,
+          "flags": [
+            "free"
+          ],
+          "verifiedBy": "models.dev"
+        },
+        {
+          "id": "thinkingmachines/inkling-2-mini",
+          "name": "Inkling 2 Mini",
+          "context": 1048576,
+          "output": 65536,
+          "flags": [
+            "free"
+          ],
+          "verifiedBy": "models.dev"
+        },
+        {
+          "id": "thinkingmachines/inkling-2-small",
+          "name": "Inkling 2 Small",
+          "context": 1048576,
+          "output": 131072,
+          "flags": [
+            "free"
+          ],
+          "verifiedBy": "models.dev"
+        },
+        {
+          "id": "z-ai/glm-5.3-flash",
+          "name": "GLM-5.3-Flash",
+          "context": 1000000,
+          "output": 131072,
+          "flags": [
+            "free"
+          ],
+          "verifiedBy": "models.dev"
+        }
+      ],
+      "unverified": [
+        "bigcode/starcoder2-15b",
+        "fastino/gliner2-pii",
+        "google/gemma-3-12b-it",
+        "google/gemma-3-4b-it",
+        "nvidia/ai-synthetic-video-detector",
+        "nvidia/cosmos-reason2-8b",
+        "nvidia/embed-qa-4",
+        "nvidia/llama-3.1-nemoguard-8b-topic-control",
+        "nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1",
+        "nvidia/llama-3.2-nv-embedqa-1b-v1",
+        "nvidia/nemotron-3.5-decision-8b",
+        "nvidia/nemotron-3.5-embed-1b",
+        "nvidia/nemotron-3.5-embed-8b",
+        "nvidia/nv-embedqa-mistral-7b-v2",
+        "nvidia/nvclip",
+        "perplexity-ai/pplx-decider-v1.3",
+        "snowflake/arctic-embed-l"
+      ]
+    },
+    "openrouter-free": {
+      "upstream": "openrouter",
+      "baseURL": "https://openrouter.ai/api/v1",
+      "env": "OPENROUTER_API_KEY",
+      "status": "fresh",
+      "models": [
+        {
+          "id": "google/gemma-4-26b-a4b-it:free",
+          "name": "Google: Gemma 4 26B A4B (free)",
+          "context": 262144,
+          "output": 32768,
+          "flags": [
+            "free"
+          ]
+        },
+        {
+          "id": "google/gemma-4-31b-it:free",
+          "name": "Google: Gemma 4 31B (free)",
+          "context": 262144,
+          "output": 32768,
+          "flags": [
+            "free"
+          ]
+        },
+        {
+          "id": "liquid/lfm-3-1.7b:free",
+          "name": "LiquidAI: LFM3-1.7B (free)",
+          "context": 262144,
+          "output": 8192,
+          "flags": [
+            "free"
+          ]
+        },
+        {
+          "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+          "name": "NVIDIA: Nemotron 3 Nano Omni (free)",
+          "context": 256000,
+          "output": 65536,
+          "flags": [
+            "free"
+          ]
+        },
+        {
+          "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+          "name": "NVIDIA: Nemotron 3 Ultra (free)",
+          "context": 1000000,
+          "output": 65536,
+          "flags": [
+            "free"
+          ]
+        },
+        {
+          "id": "nvidia/nemotron-3.5-lightning:free",
+          "name": "NVIDIA: Nemotron 3.5 Lightning (free)",
+          "context": 1000000,
+          "output": 65536,
+          "flags": [
+            "free"
+          ]
+        },
+        {
+          "id": "nvidia/nemotron-3.5-super-vl:free",
+          "name": "NVIDIA: Nemotron 3.5 Super VL (free)",
+          "context": 1000000,
+          "output": 131072,
+          "flags": [
+            "free"
+          ]
+        },
+        {
+          "id": "openrouter/free",
+          "name": "Free Models Router",
+          "context": 200000,
+          "flags": [
+            "free",
+            "router"
+          ]
+        },
+        {
+          "id": "particle-ai/particle-1:free",
+          "name": "Particle AI: Particle-1 (free)",
+          "context": 1048576,
+          "output": 943718,
+          "flags": [
+            "free"
+          ]
+        },
+        {
+          "id": "prime-intellect/intellect-4:free",
+          "name": "Prime Intellect: INTELLECT-4 (free)",
+          "context": 1048576,
+          "output": 131072,
+          "flags": [
+            "free"
+          ]
+        },
+        {
+          "id": "recursive/flint-v1.1:free",
+          "name": "Recursive: Flint 1.1 (free)",
+          "context": 262144,
+          "output": 235929,
+          "flags": [
+            "free"
+          ]
+        },
+        {
+          "id": "z-ai/glm-5.3:free",
+          "name": "Z.ai: GLM 5.3 (free)",
+          "context": 1048576,
+          "output": 943718,
+          "flags": [
+            "free"
+          ]
+        },
+        {
+          "id": "~recursive/flint-latest:free",
+          "name": "Recursive: Flint Latest (free)",
+          "context": 262144,
+          "output": 235929,
+          "flags": [
+            "alias",
+            "free"
+          ]
+        },
+        {
+          "id": "~z-ai/glm-latest:free",
+          "name": "Z.ai: GLM Latest (free)",
+          "context": 1048576,
+          "output": 943718,
+          "flags": [
+            "alias",
+            "free"
+          ]
+        }
+      ]
+    }
+  }
+}

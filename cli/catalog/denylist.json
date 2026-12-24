@@ -1,0 +1,9 @@
+{
+  "_comment": "Curated denylist for the free model catalog (ADR-0010), applied last by scripts/build-free-models.mjs. `deny` holds exact model ids, or a trailing * for a prefix. Give every entry a reason below.",
+  "deny": [
+    "scaledown/toolcall:free"
+  ],
+  "reasons": {
+    "scaledown/toolcall:free": "Constrained decoding model that only returns tool calls and never writes text, so it cannot run an agent turn (OpenRouter description, 2026-12-23)."
+  }
+}

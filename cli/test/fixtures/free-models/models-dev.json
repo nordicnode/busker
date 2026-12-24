@@ -1,0 +1,174 @@
+{
+ "nvidia": {
+  "id": "nvidia",
+  "env": [
+   "NVIDIA_API_KEY"
+  ],
+  "npm": "@ai-sdk/openai-compatible",
+  "api": "https://integrate.api.nvidia.com/v1",
+  "name": "Nvidia",
+  "models": {
+   "moonshotai/kimi-k3.1-pro": {
+    "id": "moonshotai/kimi-k3.1-pro",
+    "name": "Kimi K3.1 Pro",
+    "description": "Multimodal Kimi model with a 1M-token context window and always-on reasoning, for coding, 3D creation and financial research",
+    "family": "kimi-pro",
+    "attachment": true,
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "high",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true,
+    "interleaved": {
+     "field": "reasoning_content"
+    },
+    "structured_output": true,
+    "temperature": false,
+    "release_date": "2026-10-23",
+    "last_updated": "2026-10-23",
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "video"
+     ],
+     "output": [
+      "text"
+     ]
+    },
+    "open_weights": true,
+    "limit": {
+     "context": 1048576,
+     "output": 65536
+    },
+    "cost": {
+     "input": 0,
+     "output": 0
+    },
+    "canonical_model_id": "moonshotai/kimi-k3.1-pro"
+   },
+   "minimaxai/minimax-m3.1-flash": {
+    "id": "minimaxai/minimax-m3.1-flash",
+    "name": "MiniMax-M3.1-Flash",
+    "description": "Frontier multimodal coding model with 1M context window and tunable thinking depth",
+    "family": "minimax-m-flash",
+    "attachment": true,
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true,
+    "interleaved": {
+     "field": "reasoning_content"
+    },
+    "structured_output": true,
+    "temperature": true,
+    "release_date": "2026-10-19",
+    "last_updated": "2026-10-19",
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "video"
+     ],
+     "output": [
+      "text"
+     ]
+    },
+    "open_weights": true,
+    "limit": {
+     "context": 262144,
+     "output": 262144
+    },
+    "cost": {
+     "input": 0,
+     "output": 0
+    },
+    "canonical_model_id": "minimax/MiniMax-M3.1-Flash"
+   },
+   "nvidia/nemotron-3-ultra-550b-a55b": {
+    "id": "nvidia/nemotron-3-ultra-550b-a55b",
+    "name": "Nemotron 3 Ultra 550B A55B",
+    "description": "Largest Nemotron 3 model for maximum open-weight reasoning and agent accuracy",
+    "family": "nemotron-ultra",
+    "attachment": false,
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "medium",
+       "high"
+      ]
+     },
+     {
+      "type": "budget_tokens",
+      "min": -1,
+      "max": 32768
+     }
+    ],
+    "tool_call": true,
+    "interleaved": {
+     "field": "reasoning_content"
+    },
+    "structured_output": true,
+    "temperature": true,
+    "knowledge": "2025-09",
+    "release_date": "2026-06-04",
+    "last_updated": "2026-06-04",
+    "modalities": {
+     "input": [
+      "text"
+     ],
+     "output": [
+      "text"
+     ]
+    },
+    "open_weights": true,
+    "limit": {
+     "context": 1000000,
+     "output": 65536
+    },
+    "cost": {
+     "input": 0,
+     "output": 0
+    },
+    "canonical_model_id": "nvidia/nemotron-3-ultra-550b-a55b"
+   },
+   "nvidia/embed-qa-4": {
+    "id": "nvidia/embed-qa-4",
+    "name": "Embed QA 4",
+    "tool_call": false,
+    "modalities": {
+     "input": [
+      "text"
+     ],
+     "output": [
+      "text"
+     ]
+    },
+    "limit": {
+     "context": 512,
+     "output": 0
+    }
+   }
+  }
+ }
+}

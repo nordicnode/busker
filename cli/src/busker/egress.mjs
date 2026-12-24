@@ -7,7 +7,8 @@
 // network egress is what the user explicitly configured: their own
 // BYOK provider (direct device -> provider, their key, their bill)
 // or an MCP server they configured, plus loopback for the local
-// fork serve/mock. Everything else — including unknown hosts — is
+// fork serve/mock, plus one read-only GET of Busker's own free model
+// catalog file (CATALOG_SOURCES, ADR-0010; no user data sent). Everything else — including unknown hosts — is
 // denied unless the caller marks it explicit user configuration,
 // and even explicit cannot re-enable a hard-denied upstream host
 // through this policy (forkEnv separately strips OPENCODE_API_KEY
@@ -42,6 +43,18 @@ export const BYOK_HOSTS = [
   "api.openai.com",
   "generativelanguage.googleapis.com",
   "openrouter.ai",
+  // NVIDIA NIM hosted API (build.nvidia.com key), OpenAI-compatible;
+  // used by the `nvidia-free` provider (ADR-0010).
+  "integrate.api.nvidia.com",
+];
+
+// Free model catalog (ADR-0010): one read-only JSON file Busker
+// publishes from CI. Allowed without explicit configuration, but
+// only for this exact host + path prefix, so the allowance can't be
+// used to reach anything else on a shared static host. The request
+// carries no user data (no key, prompt, path or identifier).
+export const CATALOG_SOURCES = [
+  { host: "raw.githubusercontent.com", pathPrefix: "/nordicnode/busker/catalog/" },
 ];
 
 function hostMatches(host, list) {
@@ -162,6 +175,18 @@ export function egressDecision(url, { explicit = false } = {}) {
       reason: "private/link-local/reserved IP denied even when explicit",
       host,
     };
+  }
+  if (
+    CATALOG_SOURCES.some(
+      (src) =>
+        host === src.host &&
+        parsed.pathname.startsWith(src.pathPrefix) &&
+        !parsed.pathname.includes("..") &&
+        !parsed.pathname.includes("%2"),
+    ) &&
+    !parsed.search
+  ) {
+    return { allow: true, category: "catalog", reason: "Busker free model catalog (read-only, no user data)", host };
   }
   if (hostMatches(host, DENIED_HOSTS)) {
     return {

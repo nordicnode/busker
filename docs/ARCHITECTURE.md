@@ -78,6 +78,31 @@ retaining the most recent exchanges verbatim (tool ids re-issued
 under the epoch). Junk/oversized/no-gain summaries refuse whole
 and settle the real cost like an invalid tool call.
 
+## Free model catalog (plan 6.3 item 10, ADR-0010)
+
+BYOK only, no backend in the path:
+
+```
+GitHub Action (nightly + manual)                     user's machine
+  cli/scripts/build-free-models.mjs                   busker CLI wrapper
+   OpenRouter /api/v1/models  --+                       | cached 6 h in ~/.cache/busker
+   NVIDIA /v1/models          --+-> free-models.json -> | (else last cache, else bundled
+   models.dev (metadata)      --+   on `catalog` branch |  snapshot), injected as
+   denylist, drop guard            (commit on change)   |  openrouter-free / nvidia-free
+                                                        v
+                                     fork -> openrouter.ai / integrate.api.nvidia.com
+                                     (user's own key, direct; fetch shim handles
+                                      404/410 fallback + stealth warning/block)
+```
+
+The Worker is not involved and Busker pays for no inference
+(ADR-0007). The catalog host is the only non-configured CLI egress:
+`raw.githubusercontent.com/nordicnode/busker/catalog/` (GET, no user
+data). While the repo is private that URL 404s and clients use the
+bundled snapshot. Code: `cli/src/busker/free-models.mjs` (catalog,
+cache, config), `free-models-fetch.mjs` (fallback/stealth shim),
+`free-models-cli.mjs` (wrapper preflight).
+
 ## Data (plan 7)
 
 `backend/migrations/0001_init.sql` creates the section 7.1 tables verbatim.

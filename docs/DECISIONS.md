@@ -224,3 +224,88 @@ branch in routes.ts whether or not the settle landed):
   up to about a minute to reach other isolates (KV propagation,
   30 s edge cache). Plus is comp-only at launch, so this window is
   accepted; the in-isolate latch covers failed writes.
+
+## ADR-0010: Auto-updating free + stealth model catalog, BYOK only (2026-12-23)
+
+Mikey asked for the free (and "stealth") models on OpenRouter and
+NVIDIA NIM to show up in Busker automatically and stay current, and
+explicitly authorized plan/docs updates for it (overrides the docs
+freeze for this feature only).
+
+**Funding stays zero (ADR-0007).** These are the user's own
+OpenRouter / NVIDIA keys, called direct from their machine like any
+BYOK provider. Busker never holds a provider key for them, never
+pools or proxies the calls, and exposes no OpenAI-compatible
+endpoint (plan 0.3). The catalog is a list of model ids, nothing more.
+
+**Build (CI, nightly + manual).** `.github/workflows/free-models.yml`
+runs `cli/scripts/build-free-models.mjs`:
+- OpenRouter `GET /api/v1/models` (public): keep models whose every
+  pricing field (prompt, completion, request, image, overrides, ...)
+  is 0 or absent, that list `tools` in `supported_parameters`, and
+  that output text only. Expired `expiration_date` is dropped, a
+  future one is flagged `leaving-soon`. Stealth = id under
+  `openrouter/` (not the `openrouter/free` / `openrouter/auto`
+  routers) or a description saying stealth/cloaked. `~` rolling
+  aliases are kept and flagged `alias`.
+- NVIDIA `GET /v1/models` (public, no pricing, mixes chat with
+  embedding/safety/vision models): keep ids models.dev lists as
+  text-output tool-calling models, or that NVIDIA's own listing
+  declares `supports_tools` with a context window. Other new ids get
+  a 1-token tool-call probe only if the optional `NVIDIA_API_KEY`
+  repo secret exists; otherwise they are listed as `unverified` and
+  excluded. The job succeeds without the secret.
+- `cli/catalog/denylist.json` is applied last (each entry with a reason).
+- Drop protection: if a provider's fetch fails, or its count falls by
+  more than half against the previous file, that provider keeps its
+  previous entries (minus anything expired).
+- Output is sorted with no wall-clock fields, so an unchanged night
+  produces a byte-identical file and nothing is committed.
+
+**Publish: the `catalog` branch.** The workflow commits
+`free-models.json` to a `catalog` branch (never `main`) only when it
+changed, using the built-in `GITHUB_TOKEN`; no new secret, service or
+spend. Chosen over GitHub Pages (Pages on a private repo needs a
+paid plan) and over a Worker route (it would need a Cloudflare token
+as a repo secret, a deploy, and would put Busker's Worker in the path
+of a client feature for no gain). The CLI reads
+`https://raw.githubusercontent.com/nordicnode/busker/catalog/free-models.json`.
+**While the repo is private that URL returns 404**, so clients use
+their cache and then the snapshot bundled in the CLI
+(`cli/src/busker/free-models.snapshot.json`) until the repo is
+public, or `BUSKER_FREE_MODELS_URL` points at another https host.
+Refresh the snapshot at release time with the same script.
+
+**CLI.** `cli/src/busker/free-models.mjs` keeps the catalog in the
+user's cache dir for 6 hours (refreshed with a 2.5 s timeout only when
+the user has an OpenRouter or NVIDIA key), falling back to the last
+good cache, then the bundled snapshot. The remote file is untrusted:
+only `openrouter-free` and `nvidia-free` are read, base URLs and key
+env names are pinned in code, ids/names/numbers are validated. The
+two providers are injected through the overlay's fork config
+(`buskerConfigContent`, OpenCode v1 provider shape with
+`@ai-sdk/openai-compatible`), capped at 30 models each, with picker
+labels `Free` / `Stealth` / `Leaving soon (date)`; no upstream core
+patch. If the free-provider config ever fails the fork config gate,
+the plain BYOK config is injected without it.
+`cli/src/busker/free-models-fetch.mjs` (installed by fork-entry.mjs
+before upstream loads) handles, for catalog models only: a 404/410
+retries with the next free model on the same provider (at most twice,
+user told, swap remembered for the session) and marks the catalog for
+refresh; the first stealth use prints a one-time warning that prompts
+may be logged and used for training; `busker config block-stealth on`
+or `BUSKER_BLOCK_STEALTH=1` hides stealth models and refuses them
+locally. `BUSKER_FREE_MODELS=0` turns the feature off.
+
+**Egress.** `integrate.api.nvidia.com` joins the BYOK hosts
+(explicit-only, exact host). The catalog file is the one
+non-configured destination: `raw.githubusercontent.com` under
+`/nordicnode/busker/catalog/` only, GET, no query, no credentials, no
+user data. models.dev stays denied for the CLI (only CI reads it).
+
+**Caveats, said plainly in user docs.** Free models can disappear or
+change without notice; providers apply per-minute and daily request
+limits (OpenRouter documents them per account); stealth models may
+log prompts for training; NVIDIA's hosted free API is meant for
+prototyping and evaluation, so check NVIDIA's terms before relying
+on it.

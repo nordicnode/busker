@@ -2,7 +2,7 @@
 
 > Product name: **Busker** — a busker plays for free and is paid by the crowd; Busker is a free coding agent paid for by sponsors.
 > Owner: Mikey Bailey (GitHub: nordicnode), Chico, California
-> Version: 1.3 — 2026-12-23 (zero-loss ADR-0007; flat community sponsorship, Godot tooling at launch, docs freeze, data opt-in to labs never sponsors; overrides earlier versions wherever they conflict)
+> Version: 1.4 — 2026-12-23 (adds the auto-updating free + stealth model catalog for OpenRouter and NVIDIA NIM, user keys only, ADR-0010; 1.3: zero-loss ADR-0007, flat community sponsorship, Godot tooling at launch, docs freeze, data opt-in to labs never sponsors; overrides earlier versions wherever they conflict)
 > Audience: an autonomous agent team. Read Sections 0–2 fully before picking up any task. Every task in Section 13 has an ID, an owner lane, dependencies and acceptance criteria.
 
 ---
@@ -24,7 +24,7 @@
    - **Radical transparency.** Users can always see why their budget is what it is: today's pool, yesterday's revenue, our costs, and which providers serve them (`/usage`, public Open Books page).
    - The runtime kill-switch and revenue-pegged daily paid pool (Section 9.5) must exist before any external user gets access. Paid models for Free users stay off until a direct sponsor or ad network has actually paid (money received, not just signed).
    - Pull requests open as drafts; HAL reviews and merges (Mikey delegated merging 2026-12-23, ADR-0006, confirmed 2026-12-23). Never push to `main` directly.
-   - **Docs/ADR freeze:** no new docs or ADRs except launch-blocking ones. Code outranks paperwork until a usable BYOK CLI + Godot pack is in Godot devs' hands; the riskiest unknown is whether people use it.
+   - **Docs/ADR freeze:** no new docs or ADRs except launch-blocking ones. Code outranks paperwork until a usable BYOK CLI + Godot pack is in Godot devs' hands; the riskiest unknown is whether people use it. (Exception authorized by Mikey 2026-12-23: the free model catalog, ADR-0010.)
 4. **Unknowns are flagged `⚠ UNVERIFIED`.** Treat those numbers as hypotheses to test, not facts.
 5. **Definition of done** for any task: code merged behind a passing CI, docs updated, acceptance criteria demonstrably met (test, log, or screenshot noted in the PR).
 
@@ -83,7 +83,7 @@ We build a free AI coding agent for the terminal. Users get strong, cheap open-w
 | Guest | $0, no account | 3 prompts total | $0 promo models only (badge + opt-in if logging/training) | House ads |
 | Free | $0, GitHub sign-in | $0 promo models; paid models only from the revenue-pegged daily pool (5.6), split across active Free users — pool is $0 until a sponsor/ad network has actually paid | Promo models at launch; DeepSeek V4.1 Flash class from the pool once funded | House ads first |
 | Plus | $5–8/mo (test both) | ~5–10× Free | + one stronger model (e.g. DeepSeek V4 Pro, GLM 5.3) | No |
-| BYOK | $0 or $2/mo | User's own key, direct CLI→provider, no cap from us | Any | Optional/house ads only |
+| BYOK | $0 or $2/mo | User's own key, direct CLI→provider, no cap from us | Any, plus the free model catalog (6.3 item 10): free OpenRouter/NVIDIA NIM models on the user's own free key, subject to those providers' own limits | Optional/house ads only |
 
 Launch is zero-cost to us: BYOK + $0 promo models + house ads (waitlist, GitHub star, Plus waitlist, sponsor-us page) **plus the Godot pack (3.5)**. Empty pool → Free/Guest fall back to promo models or BYOK with a clear message, never a bare hard stop.
 
@@ -271,6 +271,7 @@ busker/
 7. **Telemetry:** opt-out flag `busker config set telemetry false`; event schema in Section 7.4.
 8. **Updates:** self-update check; minimum-supported-version header so backend can force upgrades (kill old ad-less forks).
 9. **Distribution:** npm (`npm i -g busker-cli`), Homebrew tap, curl installer, GitHub Releases binaries.
+10. **Free model catalog (ADR-0010).** Two extra BYOK providers, `openrouter-free` and `nvidia-free`, list the free tool-calling models on OpenRouter and NVIDIA NIM. The list is built nightly in CI (`cli/scripts/build-free-models.mjs`, `.github/workflows/free-models.yml`) and published to the `catalog` branch; the CLI caches it for 6 h in the user's cache dir, falling back to the last cache and then a snapshot bundled at build time. Picker labels: Free / Stealth / Leaving soon. A vanished model (404/410) falls back to the next free model on the same provider and triggers a refresh. Stealth models (unreleased, prompts may be logged for training) warn on first use and can be blocked (`busker config block-stealth on`). The user's own key, direct to the provider: Busker pays nothing and proxies nothing.
 
 ### 6.4 Backend (Cloudflare Worker, TypeScript)
 **Endpoints** (all require `Authorization: Bearer <session JWT>` except auth):
@@ -304,6 +305,9 @@ busker/
 ### 6.6 Model routing
 ```
 if user.tier == "byok": route to user's provider directly from CLI (backend not in path)
+    # incl. openrouter-free / nvidia-free (free model catalog, ADR-0010):
+    # same direct path, user's own key; on 404/410 the CLI falls back to the
+    # next free catalog model on the same provider (never to a paid model)
 elif now in DeepSeek off-peak window: deepseek direct (deepseek-flash)
 else: fireworks flex (deepseek v4.1 flash 1214) → fallback fireworks standard → fallback gpt-6-luna
 ```
@@ -489,6 +493,8 @@ Weekly decision rule (Section 5.6) is computed automatically and posted to the t
 - **Google Gemini:** no sublicensing/API-clone clients. (Not planned anyway.)
 - **DeepSeek:** product use OK; resale needs authorisation.
 - **Together:** no standalone resale.
+- **NVIDIA NIM (build.nvidia.com hosted API):** ⚠ UNVERIFIED — understood to be free for prototyping/evaluation with rate limits, not for production; LEGAL to read NVIDIA's current API trial terms before launch. Busker only lists models for the user's own key (ADR-0010) and says so in user docs.
+- **OpenRouter free models:** request caps per minute and per day (tiered by credits the user bought; OpenRouter limits docs, checked 2026-12-23); stealth models may log prompts/completions for training. Users see both warnings (ADR-0010).
 - Design rules derived: no OpenAI-compatible endpoint; agent loop lives in our product; tokens bound to our client.
 
 ### 11.2 Advertising law
@@ -714,5 +720,9 @@ Build / legal / credits
 - https://privacy.ca.gov/laws-and-regulations/monetary-thresholds-in-the-ccpa
 - https://www.cloudflare.com/forstartups/ · https://aws.amazon.com/startups/credits · https://cloud.google.com/startup/benefits
 - https://www.together.ai/startup-accelerator · https://openrouter.ai/startups
+
+Free model catalog (ADR-0010, fetched 2026-12-23)
+- https://openrouter.ai/api/v1/models · https://openrouter.ai/docs/api-reference/limits (free-model request caps)
+- https://integrate.api.nvidia.com/v1/models · https://models.dev/api.json (NVIDIA tool/context metadata)
 
 _End of plan.md_
