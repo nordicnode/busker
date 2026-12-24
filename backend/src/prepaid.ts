@@ -190,17 +190,54 @@ export interface PrepaidStore {
   listRows(): Promise<PrepaidRow[]>;
 }
 
+/** Hard ceiling for one prepaid funding read; lower-only. */
+export const PREPAID_OP_TIMEOUT_MS = 2_000;
+/** Funding rows counted at most; one more row throws, never a
+ * partial list (a hidden auto-recharge row would unfreeze). */
+export const PREPAID_MAX_ROWS = 100_000;
+
+const PREPAID_OP_TIMED_OUT = Symbol("busker.prepaid.op_timed_out");
+
+export function resolvePrepaidOpTimeoutMs(value: unknown): number {
+  if (value === undefined) return PREPAID_OP_TIMEOUT_MS;
+  if (
+    !Number.isSafeInteger(value) ||
+    (value as number) < 1 ||
+    (value as number) > PREPAID_OP_TIMEOUT_MS
+  ) {
+    throw new Error("prepaid_bad_op_timeout");
+  }
+  return value as number;
+}
+
 /** D1 reader over migration 0009. Broken store throws (fail closed
- * at the caller); never fabricates a balance. */
-export function createD1PrepaidStore(db: D1Database): PrepaidStore {
+ * at the caller); never fabricates a balance.
+ * PASS 333 selective hardening (nordicnode0012@gmail.com Space59
+ * PASS 333 vs 547065e, funding abd9f1ea; repo-native, not
+ * verbatim): the funding read is bounded in time and rows. A
+ * hung provider_prepaid_topups query previously hung its caller
+ * forever; now it races PREPAID_OP_TIMEOUT_MS (lower-only, junk
+ * bound throws prepaid_bad_op_timeout at construction) and a
+ * timeout throws prepaid_op_timed_out, so the caller fails
+ * closed to $0 usable. A late landing is ignored and a late
+ * rejection swallowed. */
+export function createD1PrepaidStore(
+  db: D1Database,
+  options: { opTimeoutMs?: number } = {},
+): PrepaidStore {
+  const opTimeoutMs = resolvePrepaidOpTimeoutMs(
+    (options as { opTimeoutMs?: unknown } | null)?.opTimeoutMs,
+  );
   return {
     async listRows() {
-      const result = await db
+      const read = Promise.resolve(db
         .prepare(
           `SELECT kind, amount_usd_micros, auto_recharge, evidence_ref,
                   writer_id, confirmer_id
-             FROM provider_prepaid_topups ORDER BY created_at_ms, topup_id`,
+             FROM provider_prepaid_topups ORDER BY created_at_ms, topup_id
+             LIMIT ?`,
         )
+        .bind(PREPAID_MAX_ROWS + 1)
         .all<{
           kind: string;
           amount_usd_micros: number;
@@ -208,8 +245,35 @@ export function createD1PrepaidStore(db: D1Database): PrepaidStore {
           evidence_ref: string;
           writer_id: string;
           confirmer_id: string | null;
-        }>();
-      return (result.results ?? []).map((r) => ({
+        }>());
+      read.catch(() => undefined);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let result: Awaited<typeof read>;
+      try {
+        const raced = await Promise.race([
+          read,
+          new Promise<typeof PREPAID_OP_TIMED_OUT>((resolve) => {
+            timer = setTimeout(
+              () => resolve(PREPAID_OP_TIMED_OUT),
+              opTimeoutMs,
+            );
+            (timer as { unref?: () => void }).unref?.();
+          }),
+        ]);
+        if (raced === PREPAID_OP_TIMED_OUT) {
+          throw new Error("prepaid_op_timed_out");
+        }
+        result = raced;
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+      if (
+        !Array.isArray(result.results) ||
+        result.results.length > PREPAID_MAX_ROWS
+      ) {
+        throw new Error("prepaid_rows_unbounded");
+      }
+      return result.results.map((r) => ({
         kind: r.kind as PrepaidRow["kind"],
         amountUsdMicros: r.amount_usd_micros,
         autoRecharge: r.auto_recharge !== 0,

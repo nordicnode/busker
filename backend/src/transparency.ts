@@ -1,5 +1,6 @@
 import { addDays, type NightlyDb } from "./nightly.ts";
 import {
+  EMPTY_POOL,
   recognisedRevenueUsdMicros,
   type DailyPaidPool,
   type RevenueEntry,
@@ -21,6 +22,21 @@ import {
 // Never prompts, code, per-user data, or payment references. Any
 // unreadable ledger figure is null, never invented; the pool figure
 // itself comes from the fail-closed KV record.
+//
+// PASS 333 selective hardening (nordicnode0012@gmail.com Space59
+// PASS 333 vs 547065e, funding abd9f1ea / cache-stats fdf33629;
+// Space publishes no read/download actions, so repo-native port,
+// not verbatim): every funding/cache-stats op here is bounded in
+// time. A hung revenue_ledger (funding) or usage_ledger
+// (cache-stats/spend) D1 query previously hung this public
+// endpoint forever; now each op races TRANSPARENCY_OP_TIMEOUT_MS
+// (lower-only override, junk bound = no D1 read at all, figures
+// null), a timeout nulls the aggregates fail-closed, a late
+// landing is ignored and a late rejection swallowed. Funding
+// rows are LIMIT-capped like the nightly job: past the cap the
+// ledger is never partially counted. The pool read, cost-ledger
+// reconciliation and Open Books preview are bounded the same
+// way; their timeouts null only their own figure (pool $0).
 
 export interface TransparencyDeps {
   loadPool(): Promise<DailyPaidPool>;
@@ -28,6 +44,61 @@ export interface TransparencyDeps {
   today(): string;
   /** Clock for the Open Books preview stamp; tests pin it. */
   nowIso?: () => string;
+  /** Lower-only: safe integer 1..TRANSPARENCY_OP_TIMEOUT_MS.
+   * Junk = garbled config: no D1 read, every figure null. */
+  opTimeoutMs?: number;
+}
+
+/** Hard ceiling for one transparency funding/cache-stats op. */
+export const TRANSPARENCY_OP_TIMEOUT_MS = 2_000;
+/** Funding rows counted at most; one more row nulls the figures. */
+export const TRANSPARENCY_MAX_FUNDING_ROWS = 100_000;
+
+const TRANSPARENCY_OP_TIMED_OUT =
+  Symbol("busker.transparency.op_timed_out");
+
+export function resolveTransparencyOpTimeoutMs(
+  value: unknown,
+): number {
+  if (value === undefined) return TRANSPARENCY_OP_TIMEOUT_MS;
+  if (
+    !Number.isSafeInteger(value) ||
+    (value as number) < 1 ||
+    (value as number) > TRANSPARENCY_OP_TIMEOUT_MS
+  ) {
+    throw new Error("transparency_bad_op_timeout");
+  }
+  return value as number;
+}
+
+/** Race one op against its bound. Timeout throws
+ * transparency_op_timed_out into the caller's fail-closed path;
+ * a late landing is ignored, a late rejection swallowed. */
+async function boundedTransparencyOp<T>(
+  op: Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  const tracked = Promise.resolve(op);
+  tracked.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raced = await Promise.race([
+      tracked,
+      new Promise<typeof TRANSPARENCY_OP_TIMED_OUT>((resolve) => {
+        timer = setTimeout(
+          () => resolve(TRANSPARENCY_OP_TIMED_OUT),
+          timeoutMs,
+        );
+        (timer as { unref?: () => void }).unref?.();
+      }),
+    ]);
+    if (raced === TRANSPARENCY_OP_TIMED_OUT) {
+      throw new Error("transparency_op_timed_out");
+    }
+    return raced;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 interface RevenueRow {
@@ -51,7 +122,27 @@ export async function handleTransparency(
 ): Promise<Response> {
   const today = deps.today();
   const yesterday = addDays(today, -1);
-  const pool = await deps.loadPool();
+  let opTimeoutMs: number | null;
+  try {
+    opTimeoutMs = resolveTransparencyOpTimeoutMs(
+      (deps as TransparencyDeps | null)?.opTimeoutMs,
+    );
+  } catch {
+    // Junk bound is garbled config: read nothing, publish nulls
+    // and a $0 pool rather than unbounded figures.
+    opTimeoutMs = null;
+  }
+  let pool: DailyPaidPool = EMPTY_POOL;
+  if (opTimeoutMs !== null) {
+    try {
+      pool = await boundedTransparencyOp(
+        Promise.resolve(deps.loadPool()),
+        opTimeoutMs,
+      );
+    } catch {
+      pool = EMPTY_POOL;
+    }
+  }
 
   let revenueBySource: Record<string, number> | null = null;
   let recognisedTotal: number | null = null;
@@ -64,14 +155,23 @@ export async function handleTransparency(
   let costLedgerReconciliation: CostLedgerReconciliationReport | null =
     null;
   try {
-    const revenue = await deps.db
+    if (opTimeoutMs === null) {
+      throw new Error("transparency_bad_op_timeout");
+    }
+    const revenue = await boundedTransparencyOp(deps.db
       .prepare(
         "SELECT source, amount_usd_micros, refunded_usd_micros, received_at," +
           " period_start, period_end FROM revenue_ledger" +
-          " WHERE substr(received_at, 1, 10) <= ?",
+          " WHERE substr(received_at, 1, 10) <= ? LIMIT ?",
       )
-      .bind(yesterday)
-      .all<RevenueRow>();
+      .bind(yesterday, TRANSPARENCY_MAX_FUNDING_ROWS + 1)
+      .all<RevenueRow>(), opTimeoutMs);
+    if (
+      !Array.isArray(revenue.results) ||
+      revenue.results.length > TRANSPARENCY_MAX_FUNDING_ROWS
+    ) {
+      throw new Error("transparency_funding_rows_unbounded");
+    }
     revenueBySource = {};
     recognisedTotal = 0;
     const sources = new Set(revenue.results.map((r) => r.source));
@@ -90,7 +190,7 @@ export async function handleTransparency(
       recognisedTotal += recognised;
     }
 
-    const spend = await deps.db
+    const spend = await boundedTransparencyOp(deps.db
       .prepare(
         "SELECT route, COUNT(*) AS requests," +
           " COALESCE(SUM(input_tokens), 0) AS input_tokens," +
@@ -104,7 +204,7 @@ export async function handleTransparency(
         route: string; cost: number; requests?: number;
         input_tokens?: number; cached_tokens?: number;
         output_tokens?: number;
-      }>();
+      }>(), opTimeoutMs);
     spendByRoute = {};
     spendTotal = 0;
     for (const row of spend.results) {
@@ -131,7 +231,7 @@ export async function handleTransparency(
     // report a fresh pool as already spent.) Strictly validated:
     // junk aggregate rows null today's figures, never floored into
     // invented money.
-    const todaySpend = await deps.db
+    const todaySpend = await boundedTransparencyOp(deps.db
       .prepare(
         "SELECT route, COUNT(*) AS requests," +
           " COALESCE(SUM(input_tokens), 0) AS input_tokens," +
@@ -145,7 +245,7 @@ export async function handleTransparency(
         route: string; cost: number; requests?: number;
         input_tokens?: number; cached_tokens?: number;
         output_tokens?: number;
-      }>();
+      }>(), opTimeoutMs);
     const todayRows = validateUsageRows(todaySpend.results.map((row) => ({
       route: row.route,
       requests: row.requests,
@@ -169,18 +269,21 @@ export async function handleTransparency(
     // junk/negative cost sum must null the reconciliation, never
     // be floored to $0 and "match". Loader never throws; an
     // unreadable ledger nulls only this figure.
-    costLedgerReconciliation = await loadCostLedgerReconciliation(
-      deps.db,
-      yesterday,
-      spend.results.map((row) => ({
-        route: row.route,
-        requests: row.requests,
-        inputTokens: row.input_tokens,
-        cachedTokens: row.cached_tokens,
-        outputTokens: row.output_tokens,
-        costUsdMicros: row.cost,
-      })),
-    );
+    costLedgerReconciliation = await boundedTransparencyOp(
+      loadCostLedgerReconciliation(
+        deps.db,
+        yesterday,
+        spend.results.map((row) => ({
+          route: row.route,
+          requests: row.requests,
+          inputTokens: row.input_tokens,
+          cachedTokens: row.cached_tokens,
+          outputTokens: row.output_tokens,
+          costUsdMicros: row.cost,
+        })),
+      ),
+      opTimeoutMs,
+    ).catch(() => null);
   } catch {
     revenueBySource = null;
     recognisedTotal = null;
@@ -199,11 +302,16 @@ export async function handleTransparency(
   // with named blockers when a figure cannot be stated
   // honestly. Isolated: its failure never nulls the
   // aggregates above.
-  const openBooksDaily = await loadOpenBooksDaily(
-    deps.db,
-    yesterday,
-    deps.nowIso?.() ?? new Date().toISOString(),
-  );
+  const openBooksDaily = opTimeoutMs === null
+    ? null
+    : await boundedTransparencyOp(
+        loadOpenBooksDaily(
+          deps.db,
+          yesterday,
+          deps.nowIso?.() ?? new Date().toISOString(),
+        ),
+        opTimeoutMs,
+      ).catch(() => null);
 
   const infra = pool.fixedInfraUsdMicros;
   const net =
