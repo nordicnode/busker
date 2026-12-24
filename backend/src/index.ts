@@ -52,6 +52,11 @@ import {
   handlePlusSignup,
   type EntitlementDeps,
 } from "./entitlement.ts";
+import {
+  createD1EntitlementGrantWriter,
+  entitlementGrantConfigView,
+  handleEntitlementGrant,
+} from "./entitlement-grant.ts";
 import { createD1ActiveFreeCounter } from "./active-free.ts";
 import { loadRuntimeConfig, waitlistView } from "./runtime-config.ts";
 import { handleWaitlistJoin } from "./waitlist-join.ts";
@@ -103,7 +108,9 @@ export { GuestQuota } from "./guest-quota.ts";
 // at $0. Refresh tokens revocable via migration 0007.
 // Entitlement (src/entitlement.ts, migration 0008): read-only
 // mock/operator-comp Plus, fail-closed free, signup always 501, no
-// spend authority. Guest quota DO (src/guest-quota.ts, exact 3/day,
+// spend authority. Grant writer (src/entitlement-grant.ts) is
+// wired inert: POST /v1/entitlement/grant validates + previews
+// only, writer hard-disabled, nothing stored, status stays free. Guest quota DO (src/guest-quota.ts, exact 3/day,
 // pool-first, spend_authorized false) is wired into paid guest
 // completions (HMAC-hashed JWT subject; absent DO/secret fails
 // closed), alerts (src/alerts.ts + migration 0010 D1 state) observe
@@ -309,6 +316,9 @@ export default {
           first_run: firstRunConfigView(),
           provider_retry: providerRetryConfigView(),
           compaction: compactionConfigView(),
+          // Entitlement grant writer terms: mock/operator-comp
+          // only, writer hard-disabled, no payment/spend.
+          entitlement_grant: entitlementGrantConfigView(),
           models: [],
         }),
         {
@@ -354,6 +364,16 @@ export default {
       // Read-only Plus entitlement (mock/operator-comp only, fail
       // closed to free, spend_authority false; migration 0008).
       return handleEntitlementStatus(request, entitlementDeps(env));
+    }
+    if (url.pathname === "/v1/entitlement/grant") {
+      // Inert grant preview (src/entitlement-grant.ts): writer
+      // hard-disabled, validates + previews, stores nothing.
+      return handleEntitlementGrant(request, {
+        writer: createD1EntitlementGrantWriter(env.DB),
+        authenticate: (req) => authenticate(req, authDeps(env)),
+        loadKillSwitch: () => loadKillSwitchConfig(env),
+        nowSeconds: () => Math.floor(Date.now() / 1000),
+      });
     }
     if (url.pathname === "/v1/entitlement/plus/signup") {
       // Always 501: no payment/signup path exists.
