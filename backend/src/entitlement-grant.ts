@@ -24,6 +24,17 @@
 //   authenticated user could ask, so preview is own-subject
 //   only) plus Mikey's go-ahead; no env/KV flag flips it.
 // Zero-loss: no payment, no signup, no spend on any path.
+//
+// PASS 361 selective (nordicnode0012@gmail.com admin
+// b6cf6e0a body/auth/D1 bounded, repo-native, not verbatim):
+// body/auth were bounded in PASS 357, but the writer's own
+// D1 ops (find/insert/replace/re-read) awaited unbounded,
+// so a hung D1 wedged the admin grant path. Every writer
+// D1 op now races ENTITLEMENT_GRANT_DB_TIMEOUT_MS
+// (lower-only dbTimeoutMs; junk config is unavailable
+// before any D1 call). A timed-out write reports
+// unavailable, never granted: a late landing is classified
+// honestly on replay (already_granted/conflict).
 import { boundedOp, readBoundedText } from "./bounded-body.ts";
 import {
   resolveEntitlementRpcTimeoutMs,
@@ -33,6 +44,18 @@ import {
 export const ENTITLEMENT_GRANT_ROUTE = "/v1/entitlement/grant";
 export const ENTITLEMENT_GRANT_MAX_BODY_BYTES = 1024;
 export const ENTITLEMENT_GRANT_MAX_SECONDS = 366 * 24 * 60 * 60;
+/** Hard ceiling for one writer D1 op; config may only lower it. */
+export const ENTITLEMENT_GRANT_DB_TIMEOUT_MS = 2_000;
+
+/** Lower-only writer D1 override, else null (fail closed). */
+export function resolveEntitlementGrantDbTimeoutMs(
+  value: unknown,
+): number | null {
+  if (value === undefined) return ENTITLEMENT_GRANT_DB_TIMEOUT_MS;
+  if (!Number.isSafeInteger(value) || (value as number) < 1 ||
+      (value as number) > ENTITLEMENT_GRANT_DB_TIMEOUT_MS) return null;
+  return value as number;
+}
 /** Hard off. Not env/KV: flipping this is a code change. */
 export const ENTITLEMENT_GRANT_WRITER_ENABLED = false;
 
@@ -150,14 +173,25 @@ function replaceable(row: EntitlementRow, nowSeconds: number): boolean {
 
 export function createD1EntitlementGrantWriter(
   db: GrantDb,
+  opts: { dbTimeoutMs?: unknown } = {},
 ): EntitlementGrantWriter {
+  const timeoutMs = resolveEntitlementGrantDbTimeoutMs(opts?.dbTimeoutMs);
+  const bounded = <T>(op: () => Promise<T>): Promise<T> => {
+    if (timeoutMs === null) {
+      return Promise.reject(new Error("entitlement_grant_bad_db_timeout"));
+    }
+    return boundedOp(
+      (async () => op())(), timeoutMs,
+      "entitlement_grant_db_timed_out");
+  };
   const result = (outcome: EntitlementGrantOutcome) => ({
     outcome,
     granted: outcome === "granted" || outcome === "already_granted",
     spend_authority: false as const,
   });
   async function find(userId: string): Promise<EntitlementRow | null> {
-    return db.prepare(SELECT_SQL).bind(userId).first<EntitlementRow>();
+    return bounded(
+      () => db.prepare(SELECT_SQL).bind(userId).first<EntitlementRow>());
   }
   return {
     async grant(input, nowSeconds) {
@@ -178,17 +212,17 @@ export function createD1EntitlementGrantWriter(
       }
       try {
         if (!existing) {
-          await db.prepare(INSERT_SQL).bind(
+          await bounded(() => db.prepare(INSERT_SQL).bind(
             grant.user_id, grant.source, grant.grant_ref,
             grant.starts_at, grant.expires_at,
-          ).run();
+          ).run());
           return result("granted");
         }
         if (!replaceable(existing, nowSeconds)) return result("conflict");
-        const replaced = await db.prepare(REPLACE_SQL).bind(
+        const replaced = await bounded(() => db.prepare(REPLACE_SQL).bind(
           grant.source, grant.grant_ref, grant.starts_at,
           grant.expires_at, grant.user_id, existing.grant_ref,
-        ).run();
+        ).run());
         // changes !== 1 means a concurrent writer moved first;
         // report conflict rather than claim a grant we did not make.
         return result(replaced.meta?.changes === 1 ? "granted" : "conflict");
