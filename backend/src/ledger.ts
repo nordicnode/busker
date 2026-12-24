@@ -67,6 +67,9 @@ const KEYS = new Set([
   "day", "provider_request_id", "model", "reason", "ts",
 ]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+// Real model ids are provider/model (usage-ledger.ts shape); the
+// plain ID charset made every real settle unstoreable.
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 function isRealDay(day: string): boolean {
@@ -101,10 +104,14 @@ export function validateLedgerEvent(input: unknown): LedgerEvent | null {
   if (actual !== null && (!Number.isInteger(actual) || (actual as number) < 0)) return null;
   if (typeof e.day !== "string" || !DAY.test(e.day) || !isRealDay(e.day)) return null;
   if (typeof e.ts !== "string" || Number.isNaN(Date.parse(e.ts))) return null;
-  for (const k of ["provider_request_id", "model"] as const) {
-    const v = e[k] ?? null;
-    if (v !== null && !id(v)) return null;
-  }
+  const providerRequestId = e.provider_request_id ?? null;
+  if (providerRequestId !== null && !id(providerRequestId)) return null;
+  const model = e.model ?? null;
+  if (
+    model !== null &&
+    (typeof model !== "string" || !MODEL.test(model) ||
+      model.includes("//") || model.endsWith("/") || model.endsWith(":"))
+  ) return null;
   const reason = e.reason ?? null;
   if (reason !== null &&
       (typeof reason !== "string" || reason.length > 200 ||
@@ -171,6 +178,92 @@ export async function insertEvent(
     )
     .run();
   return true;
+}
+
+export interface LedgerEventsPort {
+  /** True when the event is durably recorded (or already was). */
+  record(event: LedgerEvent): Promise<boolean>;
+}
+
+/** D1 writer (migration 0008 ledger_events). One retry: the
+ * primary-key ignore makes a replayed insert a no-op, so a
+ * transient D1 failure gets a second chance without ever
+ * double-counting a reserve or settle. Junk is refused before
+ * SQL by insertEvent's validation, never clamped into the books. */
+export function createD1LedgerEvents(db: D1Database): LedgerEventsPort {
+  return {
+    async record(event) {
+      if (!validateLedgerEvent(event)) return false;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          return await insertEvent(db, event);
+        } catch {
+          // Retry once, then report failure; the caller never
+          // turns an audit-write failure into a second spend.
+        }
+      }
+      return false;
+    },
+  };
+}
+
+export interface LedgerEventInput {
+  requestId: string;
+  ceilingUsdMicros: number;
+  funding: LedgerFunding;
+  day: string;
+  model?: string | null;
+  ts: string;
+}
+
+/** Global-scope reserve event for one admitted request. The
+ * deterministic event id makes writer retries/replays idempotent.
+ * Null refuses (junk id/day/amount) rather than inventing a row.
+ * Global only: ledger_events has no user column, and the readers
+ * (cost-ledger reconciliation, Open Books) sum global scope;
+ * a user-scope mirror would double-count if ever summed. */
+export function buildReserveEvent(input: LedgerEventInput): LedgerEvent | null {
+  return validateLedgerEvent({
+    event_id: `${input.requestId}:reserve`,
+    request_id: input.requestId,
+    scope: "global",
+    kind: "reserve",
+    funding: input.funding,
+    amount_usd_micros: input.ceilingUsdMicros,
+    ceiling_usd_micros: input.ceilingUsdMicros,
+    actual_usd_micros: null,
+    day: input.day,
+    provider_request_id: null,
+    model: input.model ?? null,
+    reason: null,
+    ts: input.ts,
+  });
+}
+
+/** Global-scope settle event: amount pinned actual - ceiling,
+ * reason carries the cost provenance so estimated settles
+ * (reserved_unknown / provider_over_cap) stay labelled. */
+export function buildSettleEvent(
+  input: LedgerEventInput & {
+    actualUsdMicros: number;
+    costSource: SettleCostSource;
+  },
+): LedgerEvent | null {
+  return validateLedgerEvent({
+    event_id: `${input.requestId}:settle`,
+    request_id: input.requestId,
+    scope: "global",
+    kind: "settle",
+    funding: input.funding,
+    amount_usd_micros: input.actualUsdMicros - input.ceilingUsdMicros,
+    ceiling_usd_micros: input.ceilingUsdMicros,
+    actual_usd_micros: input.actualUsdMicros,
+    day: input.day,
+    provider_request_id: null,
+    model: input.model ?? null,
+    reason: costSourceReason(input.costSource),
+    ts: input.ts,
+  });
 }
 
 export interface ReconcileResult {
