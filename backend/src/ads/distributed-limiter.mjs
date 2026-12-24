@@ -44,6 +44,14 @@
 // must bind the SAME database; separate databases multiply the
 // bound undetectably (pinned in tests, as with shared-store).
 // No network/clock/env access here beyond the injected binding.
+// PASS 326 selective hardening (nordicnode0012@gmail.com Space59
+// PASS 326 tar c85bf516 vs 29ccfb9, rate-limit dbea6c22 spec cd904e18;
+// repo-native port, not verbatim): check/peek are bounded in
+// time. A hung D1 binding previously hung the request path
+// forever; now it denies rate_limit_unavailable at the bound,
+// a late landing is ignored (its stamp, if the insert landed,
+// still counts against the window — fail closed) and a late
+// rejection is swallowed.
 
 import {
   RATE_LIMIT_SURFACES,
@@ -55,6 +63,9 @@ import {
 
 const SURFACE_SET = new Set(RATE_LIMIT_SURFACES);
 const DEFAULT_MAX_KEYS = 10_000;
+/** Hard ceiling for one check/peek; config may only lower it. */
+export const RATE_LIMIT_CHECK_TIMEOUT_MS = 2_000;
+const CHECK_TIMED_OUT = Symbol("rate_limit_check_timed_out");
 const MAX_MAX_KEYS = 1_000_000;
 const BRAND = new WeakSet();
 const NAMED = new Map();
@@ -133,6 +144,7 @@ const changesOf = (result) => {
 // IS the multi-isolate answer) but junk values throw at wiring.
 export function createDistributedAdsRateLimiter({
   db, limits, maxKeys = DEFAULT_MAX_KEYS, instances, deployment,
+  checkTimeoutMs = RATE_LIMIT_CHECK_TIMEOUT_MS,
 } = {}) {
   if (!db || typeof db.prepare !== "function")
     throw new TypeError(
@@ -145,6 +157,9 @@ export function createDistributedAdsRateLimiter({
     throw new TypeError("rate limit config invalid: deployment");
   if (instances !== undefined && !isPosInt(instances))
     throw new TypeError("rate limit config invalid: instances");
+  if (!isPosInt(checkTimeoutMs) ||
+      checkTimeoutMs > RATE_LIMIT_CHECK_TIMEOUT_MS)
+    throw new TypeError("rate limit config invalid: checkTimeoutMs");
   const maxWindowMs = Math.max(
     ...RATE_LIMIT_SURFACES.map((s) => resolved[s].windowMs));
 
@@ -205,7 +220,12 @@ export function createDistributedAdsRateLimiter({
     return { used, oldest, newest, buckets };
   }
 
-  async function evaluate(input, commit) {
+  async function evaluate(input, commit, live = { active: true }) {
+    // After a timeout the verdict is already denied; a late
+    // landing must not record a second verdict in the snapshot.
+    const deniedLive = (surface, reason, extra) =>
+      live.active ? denied(surface, reason, extra)
+        : deny(surface, reason, extra);
     const v = validate(input);
     if (v.verdict) return v.verdict;
     const { surface, nowMs, cost, limit, windowMs } = v;
@@ -237,7 +257,7 @@ export function createDistributedAdsRateLimiter({
           row = await windowStmt.first();
         }
         if (admitted === null || admitted > 1)
-          return denied(surface, "rate_limit_unavailable",
+          return deniedLive(surface, "rate_limit_unavailable",
             { limit, windowMs });
       } else {
         row = await s.prepare(DISTRIBUTED_LIMITER_SQL.window)
@@ -245,11 +265,11 @@ export function createDistributedAdsRateLimiter({
       }
       const w = shapeWindow(row);
       if (!w)
-        return denied(surface, "rate_limit_unavailable",
+        return deniedLive(surface, "rate_limit_unavailable",
           { limit, windowMs });
 
       if (commit && admitted === 1) {
-        record(surface, null);
+        if (live.active) record(surface, null);
         return Object.freeze({
           allowed: true, distributed: true, surface, reason: null,
           limit, windowMs,
@@ -260,16 +280,16 @@ export function createDistributedAdsRateLimiter({
       // Denied (or peek): name the exact reason from the same
       // state the admission statement saw.
       if (w.newest !== null && w.newest > nowMs)
-        return denied(surface, "rate_limit_clock_invalid",
+        return deniedLive(surface, "rate_limit_clock_invalid",
           { limit, windowMs });
       if (w.used + cost > limit)
-        return denied(surface, "rate_limited", {
+        return deniedLive(surface, "rate_limited", {
           limit, windowMs,
           retryAfterMs: w.oldest === null ? windowMs
             : Math.max(1, w.oldest + windowMs - nowMs),
         });
       if (w.used === 0 && w.buckets >= maxKeys)
-        return denied(surface, "rate_limit_capacity",
+        return deniedLive(surface, "rate_limit_capacity",
           { limit, windowMs, retryAfterMs: windowMs });
       if (!commit) {
         return Object.freeze({
@@ -281,21 +301,45 @@ export function createDistributedAdsRateLimiter({
       // Admission refused but state says it should have passed:
       // a concurrent writer changed state between statements, or
       // the binding lied. Fail closed, never guess allowed.
-      return denied(surface, "rate_limit_unavailable",
+      return deniedLive(surface, "rate_limit_unavailable",
         { limit, windowMs });
     } catch {
-      return denied(surface, "rate_limit_unavailable",
+      return deniedLive(surface, "rate_limit_unavailable",
         { limit, windowMs });
     }
+  }
+
+  async function boundedEvaluate(input, commit) {
+    const live = { active: true };
+    const work = evaluate(input, commit, live);
+    void Promise.resolve(work).catch(() => {});
+    // AbortSignal.timeout: no clock/timer globals in module
+    // (source-scan contract), host runtime owns the deadline.
+    const signal = globalThis.AbortSignal.timeout(checkTimeoutMs);
+    const raced = await Promise.race([
+      work,
+      new Promise((resolve) => {
+        if (signal.aborted) resolve(CHECK_TIMED_OUT);
+        else signal.addEventListener("abort",
+          () => resolve(CHECK_TIMED_OUT), { once: true });
+      }),
+    ]);
+    if (raced !== CHECK_TIMED_OUT) return raced;
+    live.active = false;
+    let surface = null;
+    try { surface = input?.surface ?? null; } catch { /* junk */ }
+    const known = SURFACE_SET.has(surface) ? resolved[surface] : null;
+    return denied(surface, "rate_limit_unavailable", known
+      ? { limit: known.limit, windowMs: known.windowMs } : {});
   }
 
   const limiter = Object.freeze({
     distributed: true,
     limits: resolved,
     // Records the request when admitted. Denials record nothing.
-    check: (input) => evaluate(input, true),
+    check: (input) => boundedEvaluate(input, true),
     // Same verdict without recording.
-    peek: (input) => evaluate(input, false),
+    peek: (input) => boundedEvaluate(input, false),
     // Global expiry sweep for host cron; per-bucket pruning also
     // happens on every check. Returns rows deleted, or null on
     // database failure (never throws into serving).
