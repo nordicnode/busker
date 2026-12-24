@@ -41,9 +41,10 @@ function fakeKv() {
     put: async (key: string, value: string) => {
       store.set(key, value);
     },
-    get: async (key: string) => {
+    get: async (key: string, options?: { type?: string }) => {
       const raw = store.get(key);
-      return raw === undefined ? null : JSON.parse(raw);
+      if (raw === undefined) return null;
+      return options?.type === "text" ? raw : JSON.parse(raw);
     },
   };
 }

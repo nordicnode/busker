@@ -27,6 +27,15 @@
 // kill-switch state at close is not recorded, so it reports
 // the schema's honest "unknown".
 //
+// PASS 355 selective hardening (nordicnode0012@gmail.com
+// Space59 vs main 23ef369, revenue-pool 5ab18039 body
+// bounded; repo-native, not verbatim): row counts/time were
+// bounded in PASS 347, but row bodies were not — a revenue
+// or usage row with a multi-megabyte source/model/date
+// string was sliced, compared, and carried into entries
+// whole. Oversize string fields now refuse the aggregate
+// as aggregate_invalid before any of that work.
+//
 // PASS 347 selective hardening (nordicnode0012@gmail.com Space59
 // vs ed852f5, revenue-pool b677ac07, guest-quota 013fa650;
 // repo-native, not verbatim): revenue/pool D1 ops are bounded
@@ -174,7 +183,15 @@ export async function loadOpenBooksDaily(
       const refunded = row.refunded_usd_micros ?? 0;
       if (!isCount(row.amount_usd_micros) || !isCount(refunded)
         || refunded > row.amount_usd_micros
-        || typeof row.source !== "string") {
+        || typeof row.source !== "string" || row.source.length > 64
+        || typeof row.received_at !== "string" ||
+        row.received_at.length > 64
+        || (row.period_start !== null &&
+          (typeof row.period_start !== "string" ||
+            row.period_start.length > 64))
+        || (row.period_end !== null &&
+          (typeof row.period_end !== "string" ||
+            row.period_end.length > 64))) {
         return preview(dayUtc, null, ["aggregate_invalid"]);
       }
       entries.push({
@@ -246,7 +263,8 @@ export async function loadOpenBooksDaily(
     let paidTokensOut = 0;
     let cachedTokens = 0;
     for (const row of usage.results) {
-      if (typeof row.model !== "string" || !isCount(row.calls)
+      if (typeof row.model !== "string" || row.model.length > 256
+        || !isCount(row.calls)
         || !isCount(row.input_tokens) || !isCount(row.cached_tokens)
         || !isCount(row.output_tokens) || !isCount(row.cost)
         || row.cached_tokens > row.input_tokens) {
