@@ -33,7 +33,7 @@
 //   Busker trash in the user's state dir (the overlay carries no
 //   deletion primitive at all; see the retention source scan).
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
   lstatSync,
@@ -361,11 +361,31 @@ function moveToTrash(abs, env) {
   return dest;
 }
 
+// A hardlinked target must never be edited/written/deleted by
+// the executor: rename-based atomic write would silently break
+// the link (the other name keeps stale content, possibly outside
+// the project), and trashing one name destroys the shared file's
+// project entry. Refuse and let a human remove the link deliberately.
+function hardlinkRefusal(abs) {
+  try {
+    const stat = lstatSync(abs);
+    return stat.isFile() && stat.nlink > 1;
+  } catch {
+    return false;
+  }
+}
+
 function atomicWriteProjectFile(abs, content, env) {
   mkdirSync(dirname(abs), { recursive: true });
-  const tmp = join(dirname(abs), `.busker-write-${process.pid}-${Date.now()}`);
+  // Unpredictable tmp name opened O_EXCL (flag wx): a planted
+  // symlink at a guessed tmp path must never redirect the write
+  // outside the project.
+  const tmp = join(
+    dirname(abs),
+    `.busker-write-${process.pid}-${randomBytes(12).toString("hex")}`,
+  );
   try {
-    writeFileSync(tmp, content, { encoding: "utf8", mode: 0o644 });
+    writeFileSync(tmp, content, { encoding: "utf8", mode: 0o644, flag: "wx" });
     renameSync(tmp, abs);
   } catch (error) {
     try { moveToTrash(tmp, env); } catch { /* leave the hidden tmp */ }
@@ -380,6 +400,9 @@ function toolWrite(call, args, root, env) {
   }
   if (existsSync(target.abs) && statSync(target.abs).isDirectory()) {
     return fail(call, `is a directory: ${target.rel}`);
+  }
+  if (hardlinkRefusal(target.abs)) {
+    return fail(call, `refusing to write a hardlinked file: ${target.rel}`);
   }
   try {
     atomicWriteProjectFile(target.abs, args.content, env);
@@ -398,6 +421,9 @@ function toolEdit(call, args, root, env) {
       return fail(call, `refusing to edit through a symlink: ${target.rel}`);
     }
   } catch { /* existence was checked by confinePath */ }
+  if (hardlinkRefusal(target.abs)) {
+    return fail(call, `refusing to edit a hardlinked file: ${target.rel}`);
+  }
   let content;
   try {
     content = readTextFile(target.abs);
@@ -751,6 +777,14 @@ function toolPatch(call, args, root, env) {
     });
     if (!target || target.rel === ".") {
       return fail(call, `patch path refused: ${hunk.path}`);
+    }
+    try {
+      if (lstatSync(resolve(root, hunk.path)).isSymbolicLink()) {
+        return fail(call, `refusing to patch through a symlink: ${target.rel}`);
+      }
+    } catch { /* add target may not exist yet */ }
+    if (hardlinkRefusal(target.abs)) {
+      return fail(call, `refusing to patch a hardlinked file: ${target.rel}`);
     }
     try {
       if (hunk.type === "add") {
