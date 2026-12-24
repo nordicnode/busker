@@ -28,6 +28,24 @@ dependency-free Node overlay shell with
   would need the default (explicit `--model` still proceeds;
   `set-model` is the recovery path), and a corrupt pin never blocks
   an explicit valid route.
+- `busker agent` — one sponsored server-owned agent turn
+  (`POST /v1/agent/completions`, plan 6.5): the Worker owns the
+  system prompt, tool manifest (`busker-godot@1`) and model, so the
+  CLI sends only a turn envelope, never system/messages/tools/
+  model/sampling. Promo needs `--mode promo --promo-opt-in` (the
+  log/train badge is shown); paid needs `--mode paid
+  --max-cost-usd-micros <n>` as an explicit per-turn ceiling and
+  stays pool-gated fail-closed ($0 until a sponsor has paid).
+  `--attach <project-file>` adds file context (credential files and
+  paths outside the project are refused); server-issued tool calls
+  are printed pending and answered with `--tool-results
+  <file.json>`. The signed transcript (`history_append` +
+  `history_mac`) persists 0600 in the user's state dir per session
+  (default session is an opaque project-path hash; `--session id`
+  and `--new-session` override), and only advances after a response
+  that validates against the turn sent. Needs `BUSKER_API_URL` +
+  session token; provider keys are never read or sent (BYOK stays
+  fork-direct).
 - `busker godot` — Godot launch-wedge pack status (B-035 in
   `cli/godot/pack.md`), with one real task proven end to end:
   `cli/godot/sample-save/` "add a save system" passes

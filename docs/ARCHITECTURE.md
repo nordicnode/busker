@@ -44,7 +44,17 @@ a turn envelope (user message or tool results) plus the transcript
 the server signed last turn (`history_mac`, HMAC bound to account,
 session and manifest; nothing stored). Client-written
 system/messages/tools/model/sampling are refused 400. BYOK keeps its
-`byok_direct` shape. The CLI does not call this endpoint yet.
+`byok_direct` shape. The CLI calls this endpoint as `busker agent`
+(`cli/src/busker/server-agent.mjs`): explicit `--mode promo
+--promo-opt-in` (badge shown) or `--mode paid
+--max-cost-usd-micros <n>`, optional project-file `--attach`, and
+`--tool-results <file.json>` to answer server-issued tool calls by
+id. The signed transcript persists privately (0600) in the user's
+state dir keyed by session (default: opaque project-path hash) and
+only advances after a response that validates against the turn
+sent; local tool execution remains the fork's job, so a pending
+tool call is printed for the executor rather than run by the
+overlay.
 
 ## Data (plan 7)
 
