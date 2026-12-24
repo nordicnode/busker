@@ -113,13 +113,17 @@ function safeLabel(value, max = 64) {
 export function formatUsage(body = {}) {
   const tier = safeLabel(body.tier) ?? "unknown (not signed in)";
   const share = body.your_share_usd_micros;
+  // BYOK never draws the sponsor pool: no share, no cap from Busker.
+  const byok = tier === "byok" || body.byok_direct === true;
   const lines = [
     `Tier: ${tier}`,
     `Day: ${safeLabel(body.day, 32) ?? "unknown"}`,
     `Daily paid pool: ${usd(body.daily_paid_pool_usd_micros)} (yesterday's revenue: ${usd(body.yesterday_revenue_usd_micros)})`,
-    share === null || share === undefined
-      ? "Your share / daily cap: unknown (server active-user counts not available yet)"
-      : `Your share / daily cap: ${usd(share)}`,
+    byok
+      ? "Your share / daily cap: not applicable (BYOK: your own key goes straight to your provider; no cap from Busker, never the sponsor pool)"
+      : share === null || share === undefined
+        ? "Your share / daily cap: unknown (server active-user counts not available yet)"
+        : `Your share / daily cap: ${usd(share)}`,
   ];
   if (Number.isSafeInteger(body.active_free_users) && body.active_free_users >= 0) {
     lines.push(`Active free users (server count): ${body.active_free_users}`);
