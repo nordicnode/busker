@@ -14,6 +14,13 @@
 // clamped. Prepaid balance never raises the daily pool or caps.
 // Provider-side auto-recharge actually being off remains operator
 // attestation, not proven here. Nothing here spends or tops up.
+// Wired into completions admission (src/routes.ts via
+// createPrepaidAdmission + index.ts): paid Free/Guest spendable
+// pool shrinks to the prepaid ceiling below, Plus paid is bounded
+// per request; an empty/frozen prepaid record admits no paid
+// dispatch at all. Net is topups minus clawbacks, not decremented
+// by spend, so cross-day cumulative draw still relies on the
+// provider-side prepaid balance actually depleting/stopping.
 
 export const PREPAID_HARD_CAP_USD_MICROS = 10_000_000; // $10/month
 export const PREPAID_DAILY_HARD_CAP_USD_MICROS = 1_000_000; // $1/day
@@ -98,7 +105,22 @@ export function evaluatePrepaid(rows: readonly PrepaidRow[]): PrepaidStatus {
   let auto = 0;
   let bad = 0;
   let frozen = false;
+  if (!Array.isArray(rows)) {
+    return {
+      netUsdMicros: 0,
+      usableUsdMicros: 0,
+      frozen: true,
+      autoRechargeRows: 0,
+      badRows: 1,
+      capUsdMicros: PREPAID_HARD_CAP_USD_MICROS,
+    };
+  }
   for (const row of rows) {
+    if (typeof row !== "object" || row === null) {
+      bad += 1;
+      frozen = true;
+      continue;
+    }
     if (row.autoRecharge !== false) {
       auto += 1;
       frozen = true;
@@ -158,7 +180,20 @@ export function authorizePrepaid(input: {
   poolUsdMicros: number;
   requestedUsdMicros: number;
 }): PrepaidDecision {
-  if (!input.caps.valid) {
+  // Caps are re-validated, not trusted via `valid` alone: a junk
+  // cap figure (NaN/fractional/above-hard) with valid:true used
+  // to flow into Math.min and could admit with a NaN ceiling.
+  const caps = input.caps;
+  if (
+    !caps ||
+    caps.valid !== true ||
+    !Number.isSafeInteger(caps.dailyCapUsdMicros) ||
+    caps.dailyCapUsdMicros < 0 ||
+    caps.dailyCapUsdMicros > PREPAID_DAILY_HARD_CAP_USD_MICROS ||
+    !Number.isSafeInteger(caps.monthlyCapUsdMicros) ||
+    caps.monthlyCapUsdMicros < 0 ||
+    caps.monthlyCapUsdMicros > PREPAID_HARD_CAP_USD_MICROS
+  ) {
     return { allowed: false, reason: "prepaid_caps_invalid", maxUsdMicros: 0 };
   }
   const status = evaluatePrepaid(input.rows);
@@ -166,9 +201,9 @@ export function authorizePrepaid(input: {
     return { allowed: false, reason: "prepaid_frozen", maxUsdMicros: 0 };
   }
   if (
-    !Number.isInteger(input.poolUsdMicros) ||
+    !Number.isSafeInteger(input.poolUsdMicros) ||
     input.poolUsdMicros <= 0 ||
-    !Number.isInteger(input.requestedUsdMicros) ||
+    !Number.isSafeInteger(input.requestedUsdMicros) ||
     input.requestedUsdMicros <= 0
   ) {
     return { allowed: false, reason: "pool_empty", maxUsdMicros: 0 };
@@ -208,6 +243,40 @@ export function resolvePrepaidOpTimeoutMs(value: unknown): number {
     throw new Error("prepaid_bad_op_timeout");
   }
   return value as number;
+}
+
+/** Completions admission port (src/routes.ts RouteDeps.prepaid).
+ * One fresh read per admission decision; a broken store throws
+ * and the caller fails paid closed, never fabricates a balance. */
+export interface PrepaidAdmissionPort {
+  authorize(input: {
+    poolUsdMicros: number;
+    requestedUsdMicros: number;
+  }): Promise<PrepaidDecision>;
+}
+
+export function createPrepaidAdmission(
+  store: PrepaidStore,
+  caps: PrepaidCaps,
+): PrepaidAdmissionPort {
+  // Snapshot caps once: flipping getters cannot widen a cap
+  // between construction and admission.
+  const snapshot: PrepaidCaps = {
+    dailyCapUsdMicros: caps?.dailyCapUsdMicros as number,
+    monthlyCapUsdMicros: caps?.monthlyCapUsdMicros as number,
+    valid: caps?.valid === true,
+  };
+  return {
+    async authorize(input) {
+      const rows = await store.listRows();
+      return authorizePrepaid({
+        rows,
+        caps: snapshot,
+        poolUsdMicros: input.poolUsdMicros,
+        requestedUsdMicros: input.requestedUsdMicros,
+      });
+    },
+  };
 }
 
 /** D1 reader over migration 0009. Broken store throws (fail closed

@@ -41,6 +41,10 @@ import {
   type LedgerEvent,
   type LedgerEventsPort,
 } from "./ledger.ts";
+import type {
+  PrepaidAdmissionPort,
+  PrepaidDecision,
+} from "./prepaid.ts";
 
 // Request handlers for the first wired backend slice. Kept free of
 // Cloudflare imports so they unit-test under Node; index.ts injects the
@@ -54,6 +58,13 @@ import {
 //   Guest stay paused; anonymous/unauthenticated stays paused;
 // - paid Free/Guest reserves max cost against today's revenue-pegged
 //   pool before any provider work, pool $0 => promo/BYOK fallback;
+// - prepaid admission (src/prepaid.ts, migration 0009): paid
+//   dispatch draws only on manually topped-up provider prepaid
+//   (never auto-recharge). Free/Guest spendable pool shrinks to
+//   min(pool, prepaid daily/monthly caps, usable prepaid net) so
+//   the cumulative reserve bound cannot exceed prepaid; Plus paid
+//   is bounded per request by the same ceiling. Empty/frozen/
+//   invalid prepaid admits no paid dispatch (promo/BYOK exempt);
 // - BYOK never touches the pool (it goes CLI -> provider directly, so
 //   this endpoint only confirms that routing, it never sees a key);
 //   a signed-in BYOK-tier user is a valid session (never 503'd), and
@@ -508,6 +519,16 @@ export interface RouteDeps {
    * quota), 1..ADMISSION_RPC_TIMEOUT_MS. A junk value fails
    * each surface closed on its existing 503. */
   admissionRpcTimeoutMs?: number;
+  /**
+   * Prepaid admission (src/prepaid.ts, migration 0009). Index
+   * always sets the D1-backed port with env caps; omitted only
+   * in unit tests of the pool logic. An explicitly null/junk
+   * port, a broken/hung store, or a junk decision fails paid
+   * closed (503 prepaid_unavailable); empty/frozen prepaid
+   * refuses before any reserve, guest quota, or provider work.
+   * BYOK/promo never reach this gate.
+   */
+  prepaid?: PrepaidAdmissionPort | null;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -1036,6 +1057,128 @@ function effectivePool(
   return pool.poolUsdMicros <= (cap as number)
     ? pool
     : { ...pool, poolUsdMicros: cap as number };
+}
+
+type PrepaidGate =
+  | { kind: "absent" }
+  | { kind: "unavailable" }
+  | { kind: "decision"; decision: PrepaidDecision };
+
+const PREPAID_REFUSAL_REASONS: ReadonlySet<string> = new Set([
+  "prepaid_frozen",
+  "prepaid_caps_invalid",
+  "pool_empty",
+  "prepaid_empty",
+]);
+
+/** Prepaid admission, bounded like every admission RPC and
+ * re-validated single-read: a junk decision (NaN/fractional/
+ * above-pool ceiling, unknown reason, flipping getters) is
+ * unavailable, never an admission. Absent dep = unit tests of
+ * the pool logic only; index always wires the D1 port. */
+async function prepaidGate(
+  deps: RouteDeps,
+  poolUsdMicros: number,
+  requestedUsdMicros: number,
+): Promise<PrepaidGate> {
+  let port: RouteDeps["prepaid"];
+  try {
+    port = deps.prepaid;
+  } catch {
+    return { kind: "unavailable" };
+  }
+  if (port === undefined) return { kind: "absent" };
+  try {
+    if (typeof port !== "object" || port === null) {
+      return { kind: "unavailable" };
+    }
+    const authorize: unknown = port.authorize;
+    if (typeof authorize !== "function") return { kind: "unavailable" };
+    const raw: unknown = await boundedAdmission(
+      Promise.resolve(
+        (authorize as PrepaidAdmissionPort["authorize"]).call(port, {
+          poolUsdMicros,
+          requestedUsdMicros,
+        }),
+      ),
+      admissionRpcTimeoutMs(deps),
+    );
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      return { kind: "unavailable" };
+    }
+    const d = raw as Record<string, unknown>;
+    const allowed = d.allowed;
+    const maxUsdMicros = d.maxUsdMicros;
+    const reason = d.reason;
+    const ceiling = Math.min(poolUsdMicros, requestedUsdMicros, 1_000_000);
+    if (allowed === true) {
+      return Number.isSafeInteger(maxUsdMicros) &&
+          (maxUsdMicros as number) >= 1 &&
+          (maxUsdMicros as number) <= ceiling
+        ? {
+            kind: "decision",
+            decision: { allowed: true, maxUsdMicros: maxUsdMicros as number },
+          }
+        : { kind: "unavailable" };
+    }
+    if (
+      allowed === false &&
+      maxUsdMicros === 0 &&
+      typeof reason === "string" &&
+      PREPAID_REFUSAL_REASONS.has(reason)
+    ) {
+      return {
+        kind: "decision",
+        decision: {
+          allowed: false,
+          reason: reason as Extract<
+            PrepaidDecision,
+            { allowed: false }
+          >["reason"],
+          maxUsdMicros: 0,
+        },
+      };
+    }
+    return { kind: "unavailable" };
+  } catch {
+    return { kind: "unavailable" };
+  }
+}
+
+/** Prepaid refusal response: empty is a 402 funding refusal,
+ * frozen/invalid caps are operator-side 503s. Never a bare hard
+ * stop — promo/BYOK fallback is always named. No prepaid balance
+ * figure is echoed. */
+function prepaidRefusal(
+  decision: Extract<PrepaidDecision, { allowed: false }>,
+  fallback: string[],
+): Response {
+  const empty =
+    decision.reason === "prepaid_empty" || decision.reason === "pool_empty";
+  return json(
+    {
+      error: empty ? "prepaid_empty" : decision.reason,
+      message: empty
+        ? "Paid models are paused: no prepaid provider balance is available. Promo and BYOK still work."
+        : "Paid models are paused by the operator; promo and BYOK still work.",
+      daily_paid_pool_usd_micros: 0,
+      fallback,
+    },
+    empty ? 402 : 503,
+  );
+}
+
+function prepaidUnavailable(fallback: string[]): Response {
+  return json(
+    {
+      error: "prepaid_unavailable",
+      message:
+        "Paid models are paused; promo and BYOK still work.",
+      daily_paid_pool_usd_micros: 0,
+      fallback,
+    },
+    503,
+  );
 }
 
 function todaySafe(deps: RouteDeps): string | null {
@@ -1686,6 +1829,34 @@ export async function handleCompletions(
         501,
       );
     }
+    // Plus never draws the sponsor pool, but its dispatch still
+    // draws Busker's provider prepaid balance: bound the worst
+    // case (max cost) by usable prepaid + caps before dispatch.
+    const plusPrepaid = await prepaidGate(
+      deps,
+      1_000_000,
+      parsed.maxCostUsdMicros,
+    );
+    if (plusPrepaid.kind === "unavailable") {
+      return prepaidUnavailable(["byok"]);
+    }
+    if (plusPrepaid.kind === "decision") {
+      if (!plusPrepaid.decision.allowed) {
+        return prepaidRefusal(plusPrepaid.decision, ["byok"]);
+      }
+      if (plusPrepaid.decision.maxUsdMicros < parsed.maxCostUsdMicros) {
+        return json(
+          {
+            error: "prepaid_insufficient",
+            message:
+              "Paid models are paused: the prepaid provider balance does not cover this request. BYOK still works.",
+            daily_paid_pool_usd_micros: 0,
+            fallback: ["byok"],
+          },
+          402,
+        );
+      }
+    }
     let result;
     try {
       result = validateProviderResult(
@@ -1827,7 +1998,7 @@ export async function handleCompletions(
   // Daily cap binds the reserve below: an operator lowering
   // global_daily_cap_micro_usd in KV shrinks today's spendable
   // pool immediately, whatever the pool record says.
-  const pool = loadedPool ? effectivePool(deps, loadedPool) : null;
+  let pool = loadedPool ? effectivePool(deps, loadedPool) : null;
   if (!pool || !day) {
     return json(
       {
@@ -1838,6 +2009,29 @@ export async function handleCompletions(
       },
       503,
     );
+  }
+  if (pool.poolUsdMicros > 0) {
+    // Prepaid admission: today's spendable pool shrinks to the
+    // prepaid ceiling (min of pool, prepaid caps, usable net),
+    // so the cumulative reserve bound below can never commit
+    // more than the manually topped-up prepaid behind it. Runs
+    // before reserve/guest-quota, so a prepaid refusal burns
+    // neither. Pool $0 keeps its existing refusal above/below
+    // without a prepaid read.
+    const gate = await prepaidGate(
+      deps,
+      pool.poolUsdMicros,
+      pool.poolUsdMicros,
+    );
+    if (gate.kind === "unavailable") {
+      return prepaidUnavailable(["promo", "byok"]);
+    }
+    if (gate.kind === "decision") {
+      if (!gate.decision.allowed) {
+        return prepaidRefusal(gate.decision, ["promo", "byok"]);
+      }
+      pool = { ...pool, poolUsdMicros: gate.decision.maxUsdMicros };
+    }
   }
   if (parsed.maxCostUsdMicros > pool.poolUsdMicros) {
     // A hold larger than today's whole pool can never be

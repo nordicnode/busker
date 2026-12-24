@@ -72,6 +72,11 @@ import {
   rateLimitConfigFromEnv,
   rateLimitConfigValid,
 } from "./abuse/rate-limit.ts";
+import {
+  createD1PrepaidStore,
+  createPrepaidAdmission,
+  parsePrepaidCaps,
+} from "./prepaid.ts";
 
 // House ads stay disabled until HAL flips this on approved
 // destinations/approver (Mikey's call). Placeholder creatives are
@@ -134,7 +139,10 @@ export { AbuseLimiter } from "./abuse-limiter.ts";
 // Prepaid/active/config (src/prepaid.ts, src/active-free.ts,
 // src/runtime-config.ts, migration 0009): prepaid manual-only
 // caps ($1/day, $10/mo, auto-recharge unstoreable, frozen on
-// auto/bad rows; no writer/spend wired), server-counted active
+// auto/bad rows; no topup writer, but completions admission is
+// wired — paid Free/Guest spendable pool shrinks to the prepaid
+// ceiling and Plus paid is bounded per request, so an empty
+// prepaid table admits no paid dispatch), server-counted active
 // Free denominator for /v1/usage share, KV pool/ads flags
 // fail-closed (absent/garbled = off) gating paid Free/Guest and
 // house ads, /v1/config waitlist descriptor + POST
@@ -252,6 +260,12 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
     // ledger_events reserve/settle audit writer feeding the
     // cost-ledger reconciliation + Open Books estimated split.
     ledgerEvents: createD1LedgerEvents(env.DB),
+    // Prepaid admission: D1 topup rows (migration 0009) + lower-
+    // only env caps. Empty table = $0 usable = no paid dispatch.
+    prepaid: createPrepaidAdmission(
+      createD1PrepaidStore(env.DB),
+      parsePrepaidCaps(env),
+    ),
   };
 }
 
