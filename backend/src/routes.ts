@@ -4,6 +4,7 @@ import type { DailyPaidPool } from "./pool.ts";
 import { poolSharePerActiveUser } from "./active-free.ts";
 import {
   POOL_FALLBACK_MESSAGE,
+  type CostSource,
   type ReserveDecision,
 } from "./budget/pool-budget.ts";
 import {
@@ -20,6 +21,8 @@ import type { SessionTracker } from "./session.ts";
 import {
   hasUnsafeControls,
   isPromoModel,
+  isPromoShapedModel,
+  isProviderNotDispatched,
   isSaneProviderId,
   SessionRoutePins,
   validateProviderResult,
@@ -42,6 +45,13 @@ import {
 //   settles at $0 with provider_not_configured; promo is $0-only,
 //   allowlisted models, badge + explicit opt-in required; paid
 //   settles actual cost capped at the reservation.
+// - Zero-loss settle policy (ADR-0009, supersedes PASS255's $0
+//   settle of junk results): $0 only when the request provably never
+//   left (pre-dispatch). After dispatch, a junk result, throw,
+//   timeout or network error settles the FULL reservation flagged
+//   cost_source=reserved_unknown; a reported cost above the
+//   reservation is refused and settles the full reservation
+//   (provider_over_cap). Junk figures are never echoed.
 // - PASS 255 selective hardening: strict bounded completion schema
 //   (unknown/credential fields refused, never ignored), provider
 //   results validated in every mode before settle/echo, provider
@@ -112,6 +122,16 @@ import {
 //   the authenticated subject, so one user cannot pin another
 //   user's session id to a route or pollute its cache stats.
 
+// - PASS 296 selective hardening (Space PASS 296 tar 3ba64153 vs
+//   e1b3402, repo-native): the body stream decodes as fatal
+//   UTF-8 — invalid bytes refuse instead of silently mutating
+//   the prompt with replacement characters.
+// - PASS 302 selective hardening (Space PASS 302 tar af4e297e
+//   vs 2b88fdb, repo-native): paid mode naming a promo-shaped
+//   model (":free" / "/promo") is refused at parse — promo
+//   models run only on the promo route, allowlisted, badged
+//   and opted into, never against the sponsor pool.
+
 export interface BudgetPort {
   reserve(input: {
     day: string;
@@ -120,7 +140,13 @@ export interface BudgetPort {
     tier: string;
     maxCostUsdMicros: number;
   }): Promise<ReserveDecision>;
-  settle(reservationId: string, actualCostUsdMicros: number): Promise<void>;
+  /** meta.costSource flags how the amount was derived (see
+   * CostSource); ports that predate it may ignore the third arg. */
+  settle(
+    reservationId: string,
+    actualCostUsdMicros: number,
+    meta?: { costSource: CostSource },
+  ): Promise<void>;
   /** Real settled/reserved state for pool alerts; absent = unknown. */
   status?(): Promise<{
     day: string;
@@ -297,6 +323,12 @@ function parseCompletionRequestInner(value: unknown): CompletionRequest | null {
   }
   const model = modelValue === undefined ? null : modelValue;
   if (model !== null && !isSaneProviderId(model)) return null;
+  // A promo-shaped model on the paid route would reserve pool
+  // money for a logging/training-terms model with no badge or
+  // opt-in ever shown (Plus included: it shares this parse).
+  if (mode === "paid" && model !== null && isPromoShapedModel(model)) {
+    return null;
+  }
   return {
     sessionId,
     mode,
@@ -642,6 +674,16 @@ async function readCompletionsJson(
         const { done, value } = await reader.read();
         if (done) break;
         if (!value) continue;
+        // Chunk-count cap too: millions of 1-byte chunks stay
+        // under the byte cap while burning memory/CPU per chunk.
+        if (chunks.length >= 65_536) {
+          try {
+            await reader.cancel();
+          } catch {
+            // Already over the cap; refusal stands either way.
+          }
+          return { ok: false, tooLarge: true };
+        }
         total += value.byteLength;
         if (total > COMPLETIONS_BODY_MAX_BYTES) {
           try {
@@ -659,7 +701,12 @@ async function readCompletionsJson(
         bytes.set(chunk, offset);
         offset += chunk.byteLength;
       }
-      return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) };
+      return {
+        ok: true,
+        value: JSON.parse(
+          new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes),
+        ),
+      };
     }
     const text = await request.text();
     if (new TextEncoder().encode(text).length > COMPLETIONS_BODY_MAX_BYTES) {
@@ -843,8 +890,14 @@ export async function handleCompletions(
     let promoProvider: ProviderPort | null = null;
     try {
       const promo = deps.promo;
-      if (promo && Array.isArray(promo.models)) promoModels = [...promo.models];
-      if (typeof promo?.badge === "string") promoBadge = promo.badge;
+      // Single-read snapshot: models/badge getters cannot flip
+      // between the typeof check and the value actually used.
+      const modelsRaw: unknown = promo?.models;
+      const badgeRaw: unknown = promo?.badge;
+      if (Array.isArray(modelsRaw) && modelsRaw.length <= 64) {
+        promoModels = [...modelsRaw];
+      }
+      if (typeof badgeRaw === "string") promoBadge = badgeRaw;
       promoProvider = deps.provider ?? null;
     } catch {
       promoModels = [];
@@ -971,6 +1024,9 @@ export async function handleCompletions(
     }
     if (
       !result || result.costUsdMicros > parsed.maxCostUsdMicros ||
+      // PASS309: promo-shaped result on the paid route ran on
+      // logging/training terms with no badge/opt-in: refuse.
+      isPromoShapedModel(result.model) ||
       (parsed.model !== null && result.model !== parsed.model)
     ) {
       return json({ error: "provider_error", fallback: ["byok"] }, 502);
@@ -1152,12 +1208,15 @@ export async function handleCompletions(
   // Settle is attempted exactly once per reservation: a failed
   // settle is never retried as $0 (that could release real spend).
   let settleAttempted = false;
-  const settleOnce = async (amount: number): Promise<boolean> => {
+  const settleOnce = async (
+    amount: number,
+    costSource: CostSource,
+  ): Promise<boolean> => {
     if (settleAttempted) return false;
     settleAttempted = true;
     try {
       if (!budgetSettle) return false;
-      await budgetSettle(reservationId, amount);
+      await budgetSettle(reservationId, amount, { costSource });
       return true;
     } catch {
       return false;
@@ -1176,7 +1235,9 @@ export async function handleCompletions(
           return {
             allowed: d.allowed,
             release: async () => {
-              if (d.allowed && d.reservationId) await settleOnce(0);
+              if (d.allowed && d.reservationId) {
+                await settleOnce(0, "not_dispatched");
+              }
             },
           };
         },
@@ -1297,8 +1358,9 @@ export async function handleCompletions(
   const paidComplete = providerComplete(paidProvider);
   if (!paidComplete) {
     // Admitted by the pool, but no paid provider route configured.
-    // Settle at $0 so the reservation is released, nothing spent.
-    await settleOnce(0);
+    // Settle at $0 so the reservation is released, nothing spent
+    // (provably pre-dispatch: there is no provider to send to).
+    await settleOnce(0, "not_dispatched");
     await observePoolAlerts(deps, pool, day);
     return json(
       {
@@ -1313,64 +1375,169 @@ export async function handleCompletions(
       501,
     );
   }
-  let actual = 0;
+  // ---- Dispatch boundary (zero-loss settle policy, ADR-0007/0008) ----
+  // Everything above this line provably never reached a provider
+  // (validation, kill-switch, pool $0, alerts, no provider config,
+  // guest refusal): those paths settle/release at $0. From the
+  // moment paidComplete() is invoked the request MAY have reached
+  // the provider and been billed. Without a trustworthy cost, the
+  // only safe number is the worst case: the FULL reservation,
+  // flagged cost_source=reserved_unknown so the books show it as an
+  // estimate. (Previously PASS255 settled these at $0, which
+  // released money the provider may already have charged.) The
+  // single exception is a provider adapter proving it sent nothing
+  // (ProviderNotDispatchedError, see src/provider.ts).
+  let rawResult: unknown;
+  let dispatchThrew = false;
+  let dispatchError: unknown = null;
   try {
-    const result = validateProviderResult(
-      await paidComplete({
-        sessionId: parsed.sessionId,
-        route: pinnedRoute,
-        mode: "paid",
-        model: parsed.model,
-        messages: parsed.messages,
-        maxCostUsdMicros: parsed.maxCostUsdMicros,
-      }),
-    );
-    if (
-      !result ||
-      result.costUsdMicros > parsed.maxCostUsdMicros ||
-      (parsed.model !== null && result.model !== parsed.model)
-    ) {
-      // Cost above the reservation is provider overspend, not a
-      // figure to clamp: refuse, settle $0 in the catch below.
-      throw new Error("invalid provider result");
-    }
-    actual = result.costUsdMicros;
-    if (!(await settleOnce(actual))) {
-      // Settle failed: never retry as $0, never echo the completion
-      // as paid-for. Reservation expiry reconciles the hold.
-      await observePoolAlerts(deps, pool, day);
-      return json(
-        { ...guestField, error: "budget_unavailable", fallback: ["promo", "byok"] },
-        502,
-      );
-    }
-    await observePoolAlerts(deps, pool, day);
-    await recordCacheTurn(result.inputTokens, result.cachedTokens);
-    return json({
-      ...guestField,
-      status: "ok",
-      mode: "paid",
-      session_id: parsed.sessionId,
+    rawResult = await paidComplete({
+      sessionId: parsed.sessionId,
       route: pinnedRoute,
-      model: result.model,
-      provider: result.provider,
-      cost_usd_micros: actual,
-      daily_paid_pool_usd_micros: pool.poolUsdMicros,
-      usage: {
-        input_tokens: result.inputTokens,
-        output_tokens: result.outputTokens,
-        cached_tokens: result.cachedTokens,
-      },
-      completion: { role: "assistant", content: result.text },
+      mode: "paid",
+      model: parsed.model,
+      messages: parsed.messages,
+      maxCostUsdMicros: parsed.maxCostUsdMicros,
     });
-  } catch {
-    await settleOnce(0);
+  } catch (err) {
+    // Throw, timeout, network error after send, or abort.
+    dispatchThrew = true;
+    dispatchError = err;
+  }
+  let result: ReturnType<typeof validateProviderResult> = null;
+  if (!dispatchThrew) {
+    try {
+      result = validateProviderResult(rawResult);
+    } catch {
+      result = null;
+    }
+  }
+  const reserved = parsed.maxCostUsdMicros;
+  const settleFailed = async (): Promise<Response> => {
+    // Settle failed: never retried (or retried as $0), never echo
+    // the completion as paid-for. Reservation expiry charges the
+    // full hold (RESERVATION_TTL_MS), the same worst case.
     await observePoolAlerts(deps, pool, day);
     return json(
-      { ...guestField, error: "provider_error", message: "Provider failed; nothing was spent.", fallback: ["promo", "byok"] },
+      { ...guestField, error: "budget_unavailable", fallback: ["promo", "byok"] },
+      502,
+    );
+  };
+
+  if (dispatchThrew && isProviderNotDispatched(dispatchError)) {
+    // Provably pre-dispatch: the adapter refused before sending.
+    if (!(await settleOnce(0, "not_dispatched"))) return settleFailed();
+    await observePoolAlerts(deps, pool, day);
+    return json(
+      {
+        ...guestField,
+        error: "provider_error",
+        message: "The request was refused before it was sent to the provider. Nothing was spent.",
+        cost_usd_micros: 0,
+        cost_source: "not_dispatched",
+        fallback: ["promo", "byok"],
+      },
       502,
     );
   }
+
+  if (!result) {
+    // Reached (or may have reached) the provider, but the reply is
+    // an error or junk: charge the worst case. Never echo any number
+    // from a junk result; the only figure shown is our reservation.
+    if (!(await settleOnce(reserved, "reserved_unknown"))) {
+      return settleFailed();
+    }
+    await observePoolAlerts(deps, pool, day);
+    return json(
+      {
+        ...guestField,
+        error: "provider_error",
+        message:
+          "The provider failed after the request was sent, so its real cost is unknown. The full reserved amount was counted against today's sponsor pool, because the provider may have billed it.",
+        cost_usd_micros: reserved,
+        cost_source: "reserved_unknown",
+        fallback: ["promo", "byok"],
+      },
+      502,
+    );
+  }
+
+  if (result.costUsdMicros > reserved) {
+    // Provider overspend: the completion is refused (PASS278: not
+    // clamped into a paid-for answer), and the pool is charged the
+    // whole reservation (zero overshoot, ADR-0008) — at least that
+    // much was spent. The excess is outside the pool's control and
+    // must be capped by the provider's prepaid limit.
+    if (!(await settleOnce(reserved, "provider_over_cap"))) {
+      return settleFailed();
+    }
+    await observePoolAlerts(deps, pool, day);
+    return json(
+      {
+        ...guestField,
+        error: "provider_error",
+        message:
+          "The provider reported a cost above this request's reservation; the completion was refused and the full reserved amount was counted against today's pool.",
+        cost_usd_micros: reserved,
+        cost_source: "provider_over_cap",
+        fallback: ["promo", "byok"],
+      },
+      502,
+    );
+  }
+
+  const actual = result.costUsdMicros;
+  if (
+    // PASS309: a promo-shaped model returned on the paid route ran
+    // on logging/training terms with no badge/opt-in, even when
+    // the client named no model: refuse like a mismatch, settle
+    // the real capped spend.
+    isPromoShapedModel(result.model) ||
+    (parsed.model !== null && result.model !== parsed.model)
+  ) {
+    // (#91) The provider ran and reported a validated cost for a
+    // model we did not ask for: refuse the completion, but settle
+    // the real (<= reservation) spend so the pool is not
+    // undercounted. A $0 settle would release money actually spent.
+    if (!(await settleOnce(actual, "provider_reported"))) {
+      return settleFailed();
+    }
+    await observePoolAlerts(deps, pool, day);
+    return json(
+      {
+        ...guestField,
+        error: "provider_error",
+        message: "Provider returned a different model; the completion was refused.",
+        cost_usd_micros: actual,
+        cost_source: "provider_reported",
+        fallback: ["promo", "byok"],
+      },
+      502,
+    );
+  }
+
+  if (!(await settleOnce(actual, "provider_reported"))) return settleFailed();
+  await observePoolAlerts(deps, pool, day);
+  await recordCacheTurn(result.inputTokens, result.cachedTokens);
+  return json({
+    ...guestField,
+    status: "ok",
+    mode: "paid",
+    session_id: parsed.sessionId,
+    route: pinnedRoute,
+    model: result.model,
+    provider: result.provider,
+    cost_usd_micros: actual,
+    cost_source: "provider_reported",
+    daily_paid_pool_usd_micros: pool.poolUsdMicros,
+    usage: {
+      input_tokens: result.inputTokens,
+      output_tokens: result.outputTokens,
+      cached_tokens: result.cachedTokens,
+    },
+    completion: { role: "assistant", content: result.text },
+  });
 }
 
 export async function handleUsage(
