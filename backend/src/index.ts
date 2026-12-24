@@ -16,7 +16,10 @@ import { parsePromoConfig, providerFromEnv, SessionRoutePins } from "./provider.
 import {
   byokConfigView,
   godotConfigView,
+  houseWiring,
+  killWiring,
   promoConfigView,
+  routerWiring,
 } from "./biz-wiring.ts";
 import {
   authenticate,
@@ -220,6 +223,35 @@ export default {
           byok: byokConfigView(),
           promo: promoConfigView(parsePromoConfig(env.PROMO_MODELS)),
           godot: godotConfigView(),
+          // BIZ router/house/kill wiring (router31/house40/
+          // kill40 selective): modes the CLI may offer, house
+          // slot terms, and kill surfaces from the one live KV
+          // switch. Serving disabled, pool $0 fail-closed.
+          router: routerWiring({
+            paused,
+            poolEnabled: runtime.valid && runtime.poolEnabled,
+            paidEnabled: runtime.valid && runtime.paidEnabled,
+            poolUsdMicros: pool.poolUsdMicros,
+            dailyCapUsdMicros: runtime.valid
+              ? runtime.dailyCapUsdMicros : 0,
+            promoConfigured:
+              promoConfigView(parsePromoConfig(env.PROMO_MODELS)).enabled,
+            disabledRoutes: [...killSwitch.disabledRoutes],
+          }),
+          house: houseWiring({
+            adsEnabled:
+              HOUSE_ADS_ENABLED && runtime.valid && runtime.adsEnabled,
+            paused,
+          }),
+          kill: killWiring({
+            valid: runtime.valid,
+            paused,
+            signupsEnabled: killSwitch.signupsEnabled,
+            poolEnabled: runtime.valid && runtime.poolEnabled,
+            paidEnabled: runtime.valid && runtime.paidEnabled,
+            adsEnabled:
+              HOUSE_ADS_ENABLED && runtime.valid && runtime.adsEnabled,
+          }),
           models: [],
         }),
         {
