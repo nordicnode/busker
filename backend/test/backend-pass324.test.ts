@@ -178,6 +178,27 @@ test("transient heartbeat failure never aborts a healthy attempt", async () => {
   }
 });
 
+test("hold loss after generation does not convert actual to ceiling", async () => {
+  // Provider ignores the abort signal and returns a valid result:
+  // generation completed, so settle the actual cost, not ceiling.
+  const provider = {
+    complete: async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      return okResult;
+    },
+  };
+  const { d, settled } = deps({
+    provider: provider as never,
+    heartbeatMs: 5,
+    holdHeartbeat: async () => ({
+      ok: false, status: 404, code: "hold_unknown",
+    }),
+  });
+  const res = await handleCompletions(req(), d);
+  assert.equal(res.status, 200);
+  assert.deepEqual(settled, [["res1", 24]]);
+});
+
 test("heartbeat period is lower-only and definitive codes are exact", async () => {
   for (const bad of [200_001, 0, "5", 1.5]) {
     assert.throws(
