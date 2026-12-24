@@ -40,6 +40,18 @@
 //
 // Direct/paid counters are absent by design: house-only at launch,
 // aggregate direct cap is Mikey decision #6, not invented here.
+//
+// PASS 341 selective hardening (nordicnode0012@gmail.com Space59
+// delta 59 tar f195b0bc vs 3c04164, ads 2cb89d6c ops bounded;
+// repo-native, not verbatim — Space has no read/download actions):
+// every D1 op here (house counters + receipt redemptions) races
+// HOUSE_COUNTERS_OP_TIMEOUT_MS (lower-only override, junk throws at
+// wiring). A hung D1 previously hung the impression/next paths
+// forever; now it throws house_counters_op_timed_out at the bound —
+// shared-store maps that to its 503 unavailable contract,
+// viewableTodayHouseTotal/schemaInfo keep failing closed at the
+// cap / not-ready, a late insert landing still counts exactly once
+// (dedupe/cap SQL), and a late rejection is swallowed.
 
 import { DAILY_VIEWABLE_CAP, PLACEHOLDER_HOUSE_CREATIVES } from "./house.mjs";
 import {
@@ -48,6 +60,40 @@ import {
 } from "./impression.mjs";
 
 export const HOUSE_DAILY_VIEWABLE_CAP = DAILY_VIEWABLE_CAP;
+
+/** Hard ceiling for one house-counters D1 op; config may only
+ * lower it. */
+export const HOUSE_COUNTERS_OP_TIMEOUT_MS = 2_000;
+const HOUSE_COUNTERS_TIMED_OUT = Symbol("house_counters_op_timed_out");
+
+function resolveHouseCountersOpTimeoutMs(value) {
+  if (value === undefined) return HOUSE_COUNTERS_OP_TIMEOUT_MS;
+  if (!Number.isSafeInteger(value) || value < 1 ||
+      value > HOUSE_COUNTERS_OP_TIMEOUT_MS)
+    throw new TypeError("house counters config invalid: opTimeoutMs");
+  return value;
+}
+
+// Race one D1 op against the bound. AbortSignal.timeout keeps
+// timer globals out of the module (same shape as
+// distributed-limiter.mjs); a late rejection is swallowed, never
+// unhandled, and a late landing is left to the dedupe/cap SQL.
+async function boundedHouseOp(work, opTimeoutMs) {
+  const op = Promise.resolve(work);
+  void op.catch(() => {});
+  const signal = globalThis.AbortSignal.timeout(opTimeoutMs);
+  const raced = await Promise.race([
+    op,
+    new Promise((resolve) => {
+      if (signal.aborted) resolve(HOUSE_COUNTERS_TIMED_OUT);
+      else signal.addEventListener("abort",
+        () => resolve(HOUSE_COUNTERS_TIMED_OUT), { once: true });
+    }),
+  ]);
+  if (raced === HOUSE_COUNTERS_TIMED_OUT)
+    throw new Error("house_counters_op_timed_out");
+  return raced;
+}
 
 export const HOUSE_COUNTER_SQL = Object.freeze({
   // ON CONFLICT DO NOTHING (not INSERT OR IGNORE, which would also
@@ -103,16 +149,22 @@ export function d1Session(db, constraint = "first-primary") {
 
 // Insert + counter read-back as one atomic batch when the
 // session/binding offers batch(); otherwise insert then read.
-async function insertAndReadCounters(session, insertStmt, countersStmt) {
+async function insertAndReadCounters(
+  session, insertStmt, countersStmt, opTimeoutMs,
+) {
   if (typeof session.batch === "function") {
-    const [inserted, read] = await session.batch([insertStmt, countersStmt]);
+    const [inserted, read] = await boundedHouseOp(
+      session.batch([insertStmt, countersStmt]), opTimeoutMs);
     return {
       changes: inserted?.meta?.changes,
       row: read?.results?.[0] ?? null,
     };
   }
-  const inserted = await insertStmt.run();
-  return { changes: inserted?.meta?.changes, row: await countersStmt.first() };
+  const inserted = await boundedHouseOp(insertStmt.run(), opTimeoutMs);
+  return {
+    changes: inserted?.meta?.changes,
+    row: await boundedHouseOp(countersStmt.first(), opTimeoutMs),
+  };
 }
 
 const countersBrand = new WeakSet();
@@ -147,16 +199,20 @@ const isDuplicateError = (err) =>
 // creative rows once real creatives exist).
 export function createD1HouseCounters(
   db,
-  { creatives = PLACEHOLDER_HOUSE_CREATIVES } = {},
+  { creatives = PLACEHOLDER_HOUSE_CREATIVES, opTimeoutMs } = {},
 ) {
   if (!db || typeof db.prepare !== "function")
     throw new Error("createD1HouseCounters requires a D1 binding (db.prepare)");
+  const opMs = resolveHouseCountersOpTimeoutMs(opTimeoutMs);
 
   async function readCounters(session, { installDayHash, localDate }) {
-    const row = await session
-      .prepare(HOUSE_COUNTER_SQL.counters)
-      .bind(installDayHash, localDate)
-      .first();
+    const row = await boundedHouseOp(
+      session
+        .prepare(HOUSE_COUNTER_SQL.counters)
+        .bind(installDayHash, localDate)
+        .first(),
+      opMs,
+    );
     return toCounters(row);
   }
 
@@ -170,9 +226,10 @@ export function createD1HouseCounters(
   // (fail-closed signal for host wiring checks, never a guess).
   async function schemaInfo() {
     try {
-      const row = await d1Session(db)
-        .prepare(HOUSE_RECEIPT_SQL.schemaMeta)
-        .first();
+      const row = await boundedHouseOp(
+        d1Session(db).prepare(HOUSE_RECEIPT_SQL.schemaMeta).first(),
+        opMs,
+      );
       const schemaVersion = Number.isInteger(row?.schema_version)
         ? row.schema_version : null;
       const cap = Number.isInteger(row?.house_daily_viewable_cap)
@@ -236,6 +293,7 @@ export function createD1HouseCounters(
         ),
         session.prepare(HOUSE_COUNTER_SQL.counters)
           .bind(bucket.installDayHash, bucket.localDate),
+        opMs,
       );
       if (changes === 0)
         return {
@@ -259,10 +317,13 @@ export function createD1HouseCounters(
   }
 
   async function creativeStats({ localDate }) {
-    const { results } = await d1Session(db)
-      .prepare(HOUSE_COUNTER_SQL.creativeStats)
-      .bind(localDate)
-      .all();
+    const { results } = await boundedHouseOp(
+      d1Session(db)
+        .prepare(HOUSE_COUNTER_SQL.creativeStats)
+        .bind(localDate)
+        .all(),
+      opMs,
+    );
     return (results ?? []).map((row) => ({
       creativeId: row.creative_id,
       served: row.served ?? 0,
@@ -274,9 +335,10 @@ export function createD1HouseCounters(
   // Approved house creatives in next.mjs creative shape. Empty while
   // placeholders are pending/.example: nothing serves.
   async function servableCreatives() {
-    const { results } = await d1Session(db)
-      .prepare(HOUSE_COUNTER_SQL.servableCreatives)
-      .all();
+    const { results } = await boundedHouseOp(
+      d1Session(db).prepare(HOUSE_COUNTER_SQL.servableCreatives).all(),
+      opMs,
+    );
     return (results ?? []).map((row) => ({
       id: row.id,
       headline: row.headline,
@@ -321,20 +383,24 @@ const isLocalDate = (t) => {
 // stub module itself is not on main; this store is the D1 half.
 export function createD1ReceiptRedemptions(
   db,
-  { creatives = PLACEHOLDER_HOUSE_CREATIVES } = {},
+  { creatives = PLACEHOLDER_HOUSE_CREATIVES, opTimeoutMs } = {},
 ) {
   if (!db || typeof db.prepare !== "function")
     throw new Error(
       "createD1ReceiptRedemptions requires a D1 binding (db.prepare)");
+  const opMs = resolveHouseCountersOpTimeoutMs(opTimeoutMs);
   const knownIds = new Set(
     (Array.isArray(creatives) ? creatives : [])
       .map((c) => c?.id).filter((id) => typeof id === "string" && id));
 
   async function readCounters(session, { bucketHash, localDate }) {
-    const row = await session
-      .prepare(HOUSE_RECEIPT_SQL.counters)
-      .bind(bucketHash, localDate)
-      .first();
+    const row = await boundedHouseOp(
+      session
+        .prepare(HOUSE_RECEIPT_SQL.counters)
+        .bind(bucketHash, localDate)
+        .first(),
+      opMs,
+    );
     return {
       viewable: row?.viewable ?? 0,
       clicked: row?.clicked ?? 0,
@@ -383,6 +449,7 @@ export function createD1ReceiptRedemptions(
             issuedAt, expiresAt, redeemedAt),
         session.prepare(HOUSE_RECEIPT_SQL.counters)
           .bind(bucketHash, localDate),
+        opMs,
       );
       if (changes === 0)
         return {
