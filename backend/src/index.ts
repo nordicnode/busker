@@ -33,6 +33,11 @@ import {
   usageAccountingConfigView,
 } from "./biz-tool-edit-usage.ts";
 import {
+  compactionConfigView,
+  firstRunConfigView,
+  providerRetryConfigView,
+} from "./biz-first-retry-compaction.ts";
+import {
   authenticate,
   createD1RefreshStore,
   createD1UserStore,
@@ -324,6 +329,13 @@ export default {
             applies_to: ["free", "guest"],
             exempt: ["byok", "promo", "plus"],
           },
+          // BIZ first-run/retry/compaction (first25/
+          // retry41/compaction41 selective): no-account
+          // route choice, coarse same-route retry with
+          // capped backoff, cache compaction thresholds.
+          first_run: firstRunConfigView(),
+          provider_retry: providerRetryConfigView(),
+          compaction: compactionConfigView(),
           models: [],
         }),
         {
