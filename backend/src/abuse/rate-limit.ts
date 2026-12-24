@@ -27,6 +27,13 @@
 // instead of retaining every lease forever (nothing calls
 // prune on the admission path, so the lease list — scanned on
 // every admit — grew without bound).
+// PASS 326 selective hardening (nordicnode0012@gmail.com Space59
+// PASS 326 tar c85bf516 vs 29ccfb9, rate-limit dbea6c22 spec cd904e18;
+// repo-native port, not verbatim): the lease list scanned on
+// every admit/settle is bounded. A store returning an
+// unbounded lease array made each check scan/write it whole;
+// past the cap admit/settle deny store_unavailable and prune
+// (settled/expired/corrupt dropped) is the recovery path.
 // PASS 322 selective hardening (nordicnode0012@gmail.com Space59
 // vs main d805ca5, repo-native): config is snapshotted at
 // construction (a flipping/mutated getter cannot validate one
@@ -164,8 +171,12 @@ function validLease(v: unknown): v is Lease {
     && isInt(l.reservedMicros) && l.reservedMicros > 0
     && isInt(l.expiresAtMs) && l.expiresAtMs >= 0 && typeof l.settled === "boolean";
 }
+/** Leases scanned per check at most; past this, fail closed. */
+export const MAX_LEASES_SCANNED = 100_000;
+
 function validLeases(v: unknown): v is Lease[] {
-  return Array.isArray(v) && v.every(validLease) && new Set(v.map((l) => l.leaseId)).size === v.length;
+  return Array.isArray(v) && v.length <= MAX_LEASES_SCANNED
+    && v.every(validLease) && new Set(v.map((l) => l.leaseId)).size === v.length;
 }
 
 /** A completion lease is a concurrency slot, not a reservation
