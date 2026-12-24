@@ -157,11 +157,21 @@ const junkResult = {
   costUsdMicros: Number.NaN, cachedTokens: 0, inputTokens: 1, outputTokens: 1,
 };
 
-test("paid junk provider result settles $0, never NaN", async () => {
+// POLICY CHANGE (zero-loss settle, ADR-0007/0008): PASS255 settled a
+// junk paid result at $0. But a junk result means the request
+// already reached the provider and may have been billed, so a $0
+// settle released money that might be spent (fail-open). A junk
+// result now settles the FULL reservation, flagged
+// cost_source=reserved_unknown; it is still never NaN, and the junk
+// figure is never echoed.
+test("paid junk provider result settles the full reservation, never NaN or $0", async () => {
   const { deps: d, settled } = deps({ complete: async () => junkResult });
   const res = await handleCompletions(req(base), d);
   assert.equal(res.status, 502);
-  assert.deepEqual(settled, [["res1", 0]]);
+  assert.deepEqual(settled, [["res1", 10_000]]);
+  const text = await res.text();
+  assert.match(text, /reserved_unknown/);
+  assert.doesNotMatch(text, /NaN/);
 });
 
 test("promo/plus provider throw or junk is 502, not uncaught/echoed", async () => {

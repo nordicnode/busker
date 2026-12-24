@@ -11,6 +11,37 @@
 
 export const LEDGER_HARD_CAP_MICROS = 10_000_000;
 
+// Settle cost provenance (zero-loss settle policy, routes.ts): a
+// settle event carries reason "cost_source:<source>". Worst-case
+// sources (reserved_unknown, provider_over_cap) must settle exactly
+// the ceiling (the full reservation) and are summed separately so
+// Open Books can label them as estimates, never hide them.
+export const COST_SOURCE_REASON_PREFIX = "cost_source:";
+export const SETTLE_COST_SOURCES = [
+  "provider_reported", "reserved_unknown", "provider_over_cap", "not_dispatched",
+] as const;
+export type SettleCostSource = (typeof SETTLE_COST_SOURCES)[number];
+const ESTIMATED_SETTLE_SOURCES: ReadonlySet<string> = new Set([
+  "reserved_unknown", "provider_over_cap",
+]);
+
+export function costSourceReason(source: SettleCostSource): string {
+  return COST_SOURCE_REASON_PREFIX + source;
+}
+
+/** Parsed cost source of a settle reason: undefined = no cost_source
+ * tag (legacy/other reason), null = a cost_source tag that is junk. */
+export function settleCostSource(
+  reason: string | null,
+): SettleCostSource | null | undefined {
+  if (reason === null || !reason.startsWith(COST_SOURCE_REASON_PREFIX)) {
+    return undefined;
+  }
+  const v = reason.slice(COST_SOURCE_REASON_PREFIX.length);
+  return (SETTLE_COST_SOURCES as readonly string[]).includes(v)
+    ? v as SettleCostSource : null;
+}
+
 export type LedgerKind = "reserve" | "settle" | "release" | "expire" | "adjust";
 export type LedgerFunding = "paid" | "promo" | "byok";
 
@@ -86,6 +117,16 @@ export function validateLedgerEvent(input: unknown): LedgerEvent | null {
   if (e.kind === "reserve" && amt !== ceil) return null;
   if (e.kind === "settle" && (act === null || amt !== act - ceil)) return null;
   if ((e.kind === "release" || e.kind === "expire") && amt !== -ceil) return null;
+  // A cost_source tag must be known, and a worst-case settle must be
+  // exactly the full ceiling: an "estimated" settle below the
+  // reservation would be the old fail-open $0 under a new label.
+  const source = settleCostSource(reason as string | null);
+  if (source === null) return null;
+  if (source !== undefined) {
+    if (e.kind !== "settle") return null;
+    if (ESTIMATED_SETTLE_SOURCES.has(source) && act !== ceil) return null;
+    if (source === "not_dispatched" && act !== 0) return null;
+  }
   if (funding === "paid") {
     if (ceil > LEDGER_HARD_CAP_MICROS) return null;
     if (act !== null && act > LEDGER_HARD_CAP_MICROS) return null;
@@ -134,6 +175,10 @@ export async function insertEvent(
 
 export interface ReconcileResult {
   paidSettledMicros: number;
+  /** Part of paidSettledMicros charged as a worst case (cost unknown
+   * after dispatch, or provider reported above the reservation). */
+  paidEstimatedMicros: number;
+  paidEstimatedSettles: number;
   discrepancies: string[];
 }
 
@@ -158,6 +203,8 @@ export function reconcileLedger(events: unknown[], day: string): ReconcileResult
   }
   const discrepancies: string[] = [];
   let paidSettled = 0;
+  let paidEstimated = 0;
+  let paidEstimatedSettles = 0;
   const byKey = new Map<string, LedgerEvent[]>();
   for (const e of valid) {
     const key = `${e.request_id}:${e.scope}`;
@@ -180,6 +227,11 @@ export function reconcileLedger(events: unknown[], day: string): ReconcileResult
       }
       if (t.kind === "settle" && t.funding === "paid") {
         paidSettled += t.actual_usd_micros ?? 0;
+        const source = settleCostSource(t.reason);
+        if (source && ESTIMATED_SETTLE_SOURCES.has(source)) {
+          paidEstimated += t.actual_usd_micros ?? 0;
+          paidEstimatedSettles += 1;
+        }
       }
       if (t.kind === "settle" && t.provider_request_id) {
         const pkey = `${t.scope}:${t.provider_request_id}`;
@@ -191,5 +243,10 @@ export function reconcileLedger(events: unknown[], day: string): ReconcileResult
       }
     }
   }
-  return { paidSettledMicros: paidSettled, discrepancies: discrepancies.sort() };
+  return {
+    paidSettledMicros: paidSettled,
+    paidEstimatedMicros: paidEstimated,
+    paidEstimatedSettles,
+    discrepancies: discrepancies.sort(),
+  };
 }
