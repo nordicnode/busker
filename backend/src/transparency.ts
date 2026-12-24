@@ -4,6 +4,10 @@ import {
   type DailyPaidPool,
   type RevenueEntry,
 } from "./pool.ts";
+import {
+  providerCacheMetrics,
+  usagePoolTransparency,
+} from "./data-core.ts";
 
 // Public transparency surface (ADR-0007, docs/TRANSPARENCY.md):
 // aggregates only — yesterday's recognised revenue by source,
@@ -45,6 +49,8 @@ export async function handleTransparency(
   let recognisedTotal: number | null = null;
   let spendByRoute: Record<string, number> | null = null;
   let spendTotal: number | null = null;
+  let cacheMetrics: ReturnType<typeof providerCacheMetrics> = null;
+  let poolTransparency: ReturnType<typeof usagePoolTransparency> = null;
   try {
     const revenue = await deps.db
       .prepare(
@@ -74,11 +80,19 @@ export async function handleTransparency(
 
     const spend = await deps.db
       .prepare(
-        "SELECT route, COALESCE(SUM(cost_usd_micros), 0) AS cost" +
+        "SELECT route, COUNT(*) AS requests," +
+          " COALESCE(SUM(input_tokens), 0) AS input_tokens," +
+          " COALESCE(SUM(cached_input_tokens), 0) AS cached_tokens," +
+          " COALESCE(SUM(output_tokens), 0) AS output_tokens," +
+          " COALESCE(SUM(cost_usd_micros), 0) AS cost" +
           " FROM usage_ledger WHERE substr(ts, 1, 10) = ? GROUP BY route",
       )
       .bind(yesterday)
-      .all<{ route: string; cost: number }>();
+      .all<{
+        route: string; cost: number; requests?: number;
+        input_tokens?: number; cached_tokens?: number;
+        output_tokens?: number;
+      }>();
     spendByRoute = {};
     spendTotal = 0;
     for (const row of spend.results) {
@@ -86,11 +100,28 @@ export async function handleTransparency(
       spendByRoute[row.route] = cost;
       spendTotal += cost;
     }
+    // DATA core: cache/provider metrics + pool transparency over the
+    // same aggregate rows. Junk/missing token sums null the metrics
+    // only; spend figures above keep their existing behaviour.
+    const usageRows = spend.results.map((row) => ({
+      route: row.route,
+      requests: row.requests,
+      inputTokens: row.input_tokens,
+      cachedTokens: row.cached_tokens,
+      outputTokens: row.output_tokens,
+      costUsdMicros: Math.max(0, Math.floor(row.cost) || 0),
+    }));
+    cacheMetrics = providerCacheMetrics(usageRows);
+    poolTransparency = usagePoolTransparency(
+      usageRows, pool.poolUsdMicros,
+    );
   } catch {
     revenueBySource = null;
     recognisedTotal = null;
     spendByRoute = null;
     spendTotal = null;
+    cacheMetrics = null;
+    poolTransparency = null;
   }
 
   const infra = pool.fixedInfraUsdMicros;
@@ -110,6 +141,12 @@ export async function handleTransparency(
     spend_by_route_usd_micros: spendByRoute,
     fixed_infra_usd_micros: infra,
     net_usd_micros: net,
+    cache_metrics: cacheMetrics,
+    pool_remaining_usd_micros:
+      poolTransparency?.remainingUsdMicros ?? null,
+    pool_overspend_usd_micros:
+      poolTransparency?.overspendUsdMicros ?? null,
+    pool_utilisation_bps: poolTransparency?.utilisationBps ?? null,
     paid_providers: pool.providers,
     out_of_pocket_cap_usd_micros_per_month: 10_000_000,
   });
