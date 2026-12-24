@@ -472,6 +472,12 @@ that backend, and is never printed or echoed in errors. Output
 shows tier, day, daily paid pool, yesterday's revenue, your
 share/daily cap (unknown until server active-user counts exist,
 never faked), and paid providers (none while the pool is $0).
+`busker usage` and `busker doctor` also surface the backend's
+abuse-params status from the public `GET /v1/config` (no token
+sent): whether the HAL-set `ABUSE_*` limits for paid Free/Guest
+are configured, or `params_unset` with the missing/invalid param
+names — limit values are never shown, and an unreachable backend
+renders "unknown" without failing either command.
 
 House ads render in `cli/src/busker/overlay.mjs` as labelled
 `[Ad] Sponsored` CLI chrome on stderr with an OSC8 link — separate

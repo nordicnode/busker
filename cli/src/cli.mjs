@@ -329,14 +329,21 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     };
     const { fetchHouseAdLine, fetchTransparency, fetchUsage, formatUsage } =
       await import("./busker/overlay.mjs");
+    const { fetchAbuseParams } = await import("./busker/abuse-params.mjs");
     const { body, error } = await fetchUsage({ env, fetchFn });
     if (error) { out(error); return 1; }
-    // Public pool transparency is best-effort: a failed aggregates
-    // fetch must not break `busker usage`, it renders as unknown.
-    const transparency = await fetchTransparency({ env, fetchFn });
+    // Public pool transparency and abuse-params status are
+    // best-effort: a failed fetch must not break `busker usage`,
+    // it renders as unknown. Abuse params are names/reasons only;
+    // limit values are never shown.
+    const [transparency, abuseParams] = await Promise.all([
+      fetchTransparency({ env, fetchFn }),
+      fetchAbuseParams({ env, fetchFn }),
+    ]);
     out(formatUsage(
       body,
       transparency.error ? { unavailable: true } : transparency.body,
+      abuseParams.error ? { unavailable: true } : abuseParams.body,
     ));
     const adLine = await fetchHouseAdLine({
       env, fetchFn, tier: body.tier,
@@ -484,6 +491,17 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     out(isPrewarmed(env) ? "Fork prewarm: done" : "Fork prewarm: not done (first run will be slow; run `busker prewarm`)");
     const { createForkChrome } = await import("./busker/fork-chrome.mjs");
     out(createForkChrome({ env }).statusLine());
+    // Abuse-params status from the backend's public /v1/config
+    // (names/reasons only, values never shown, no token sent).
+    // Best-effort and time-bounded: no BUSKER_API_URL, an
+    // unreachable backend, or a junk payload renders "unknown"
+    // and doctor still exits 0 — BYOK doctor must work offline.
+    const { fetchAbuseParams, formatAbuseParams } =
+      await import("./busker/abuse-params.mjs");
+    const abuseParams = await fetchAbuseParams({ env, fetchFn });
+    out(formatAbuseParams(
+      abuseParams.error ? { unavailable: true } : abuseParams.body,
+    ));
     if (!byokStatus(env).some((p) => p.configured)) {
       out("No BYOK key set. Set one of the env vars above to use your own provider key.");
     }
