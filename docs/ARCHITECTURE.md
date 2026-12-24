@@ -105,7 +105,7 @@ redeploy: `wrangler kv key put --binding CONFIG kill-switch
 Fields: `paused` (hard stop, every tier), `signups_enabled` (defaults
 false), `model_routes_disabled`. wrangler.toml `[vars]` are bootstrap
 defaults only; garbled KV or a read error fails closed (paused).
-Alerts are D1-backed (migration 0010/0011): pool/cache/provider-cap observes, an unacked critical blocks paid Free/Guest, and external delivery is the ALERT_WEBHOOK_URL sink (public https only, unset = inert, transition-only, allowlisted payload). Transparency: `/v1/config`, `/v1/usage`
+Alerts are D1-backed (migration 0010/0011): pool/cache/provider-cap observes (provider-cap caller/source: with a configured real deepseek/fireworks provider, cap = min(monthly cap, usable prepaid net) vs month-to-date settled usage_ledger spend + live holds, observed alongside pool alerts; unsupported/unconfigured observes nothing, frozen/empty prepaid = cap $0 critical), an unacked critical blocks paid Free/Guest, and external delivery is the ALERT_WEBHOOK_URL sink (public https only, unset = inert, transition-only, allowlisted payload). Transparency: `/v1/config`, `/v1/usage`
 and `/v1/transparency` (public aggregates) expose today's pool and
 yesterday's revenue; see docs/TRANSPARENCY.md.
 
