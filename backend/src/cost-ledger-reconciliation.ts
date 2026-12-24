@@ -12,6 +12,17 @@
 // no reconciliation figure is invented, and a missing figure never
 // reads as "matched").
 
+// PASS 355 selective hardening (nordicnode0012@gmail.com
+// Space59 vs main 23ef369, crosscheck ce1c55ce body bounded;
+// repo-native, not verbatim): this loader's D1 read was
+// unbounded standalone (only the transparency caller raced
+// it), so any other caller hung on a wedged binding. Now the
+// read races RECONCILIATION_DB_TIMEOUT_MS (lower-only, junk
+// reads nothing and returns null), a late landing is ignored
+// and a late rejection swallowed. Event bodies are bounded
+// in validateLedgerEvent before any copy/regex work.
+
+import { boundedOp } from "./bounded-body.ts";
 import { validateUsageRows } from "./data-core.ts";
 import { reconcileLedger } from "./ledger.ts";
 import type { NightlyDb } from "./nightly.ts";
@@ -21,6 +32,7 @@ import type { NightlyDb } from "./nightly.ts";
  * this surface, so the result is null rather than a partial sum
  * presented as the day's total. */
 export const RECONCILIATION_MAX_EVENTS = 10_000;
+export const RECONCILIATION_DB_TIMEOUT_MS = 2_000;
 
 export interface CostLedgerReconciliationReport {
   day: string;
@@ -58,18 +70,38 @@ export async function loadCostLedgerReconciliation(
   db: NightlyDb,
   day: string,
   usageRowsInput: unknown,
+  options: { dbTimeoutMs?: number } = {},
 ): Promise<CostLedgerReconciliationReport | null> {
   const rows = validateUsageRows(usageRowsInput);
   if (!rows) return null;
+  let timeoutMs: unknown;
+  try {
+    timeoutMs = (options as { dbTimeoutMs?: unknown } | null)
+      ?.dbTimeoutMs;
+  } catch {
+    return null;
+  }
+  if (timeoutMs !== undefined &&
+      (!Number.isSafeInteger(timeoutMs) || (timeoutMs as number) < 1 ||
+        (timeoutMs as number) > RECONCILIATION_DB_TIMEOUT_MS)) {
+    return null;
+  }
+  const bound = timeoutMs === undefined
+    ? RECONCILIATION_DB_TIMEOUT_MS
+    : (timeoutMs as number);
   let events: unknown[];
   try {
-    const result = await db
-      .prepare(
-        `SELECT ${EVENT_COLUMNS} FROM ledger_events` +
-          " WHERE day = ? AND scope = 'global' LIMIT ?",
-      )
-      .bind(day, RECONCILIATION_MAX_EVENTS + 1)
-      .all<Record<string, unknown>>();
+    const result = await boundedOp(
+      db
+        .prepare(
+          `SELECT ${EVENT_COLUMNS} FROM ledger_events` +
+            " WHERE day = ? AND scope = 'global' LIMIT ?",
+        )
+        .bind(day, RECONCILIATION_MAX_EVENTS + 1)
+        .all<Record<string, unknown>>(),
+      bound,
+      "reconciliation_db_timed_out",
+    );
     events = result.results;
   } catch {
     return null;
