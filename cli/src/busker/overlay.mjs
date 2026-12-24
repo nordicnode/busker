@@ -97,16 +97,27 @@ const usd = (micros) =>
     ? `$${(micros / 1_000_000).toFixed(micros !== 0 && Math.abs(micros) < 10_000 ? 4 : 2)}`
     : "unknown";
 
+// Server-supplied strings are printed to the user's terminal:
+// strip C0/C1/DEL and bidi/format controls so a hostile or buggy
+// backend cannot inject ANSI/OSC8 escapes or fake extra lines
+// (bug hunt 2026-12-23). Length-capped; empty after strip = absent.
+const TERMINAL_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+function safeLabel(value, max = 64) {
+  if (typeof value !== "string") return null;
+  const clean = value.replace(TERMINAL_UNSAFE, "").trim().slice(0, max);
+  return clean || null;
+}
+
 // Plain rendering of /v1/usage. Nulls stay honest: share is unknown
 // until the server has active-user counts, never faked client-side.
 export function formatUsage(body = {}) {
-  const tier = typeof body.tier === "string" && body.tier ? body.tier : "unknown (not signed in)";
+  const tier = safeLabel(body.tier) ?? "unknown (not signed in)";
   const share = body.your_share_usd_micros;
   // BYOK never draws the sponsor pool: no share, no cap from Busker.
   const byok = tier === "byok" || body.byok_direct === true;
   const lines = [
     `Tier: ${tier}`,
-    `Day: ${typeof body.day === "string" && body.day ? body.day : "unknown"}`,
+    `Day: ${safeLabel(body.day, 32) ?? "unknown"}`,
     `Daily paid pool: ${usd(body.daily_paid_pool_usd_micros)} (yesterday's revenue: ${usd(body.yesterday_revenue_usd_micros)})`,
     byok
       ? "Your share / daily cap: not applicable (BYOK: your own key goes straight to your provider; no cap from Busker, never the sponsor pool)"
@@ -114,10 +125,12 @@ export function formatUsage(body = {}) {
         ? "Your share / daily cap: unknown (server active-user counts not available yet)"
         : `Your share / daily cap: ${usd(share)}`,
   ];
-  if (typeof body.active_free_users === "number") {
+  if (Number.isSafeInteger(body.active_free_users) && body.active_free_users >= 0) {
     lines.push(`Active free users (server count): ${body.active_free_users}`);
   }
-  const providers = Array.isArray(body.paid_providers) ? body.paid_providers.filter((p) => typeof p === "string") : [];
+  const providers = Array.isArray(body.paid_providers)
+    ? body.paid_providers.map((p) => safeLabel(p)).filter(Boolean).slice(0, 16)
+    : [];
   lines.push(
     providers.length
       ? `Paid providers: ${providers.join(", ")}`
