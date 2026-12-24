@@ -229,6 +229,11 @@ export function waitlistJoinFlow(input: unknown): WaitlistJoinPreview {
   if (typeof r.signups_available !== "boolean"
       || typeof r.consent !== "boolean")
     throw new BizCoreError("signups_available/consent must be bool");
+  // Agree with waitlistView (runtime-config.ts): signups are
+  // available exactly in the open state. An incoherent pair is
+  // garbled config, never a position preview or ready outcome.
+  if ((r.state === "open") !== r.signups_available)
+    throw new BizCoreError("waitlist state/signups_available incoherent");
   const age = r.github_age_days === null ? null
     : cents("github_age_days", r.github_age_days, 100_000);
   const queue = cents("queue_length", r.queue_length, 10_000_000);
