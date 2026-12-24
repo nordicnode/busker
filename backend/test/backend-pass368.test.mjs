@@ -77,7 +77,7 @@ test("shared-abuse late rejection is swallowed", async () => {
     { bucketKey: "bucket-1", nowMs: NOW, type: "next" });
   assert.equal(verdict.reason, "abuse_unavailable");
   reject(new Error("late"));
-  await new Promise((r) => setTimeout(r, 30));
+  await new Promise((r) => globalThis.setTimeout(r, 30));
 });
 
 test("retention hung D1 fails closed, no partial counts", async () => {
