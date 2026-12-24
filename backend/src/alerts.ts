@@ -7,7 +7,9 @@
 // another's standing critical and open the paid gate. Legacy
 // "provider" rows are NOT resolved by the new observer. Cache
 // observer: per-session healthy/ineligible never resolves another
-// session's alert; only aggregate proof resolves. No external
+// session's alert; only that route's cross-session aggregate
+// proof resolves it (scope = pinned route; legacy scope "cache"
+// rows are not resolved by route-scoped observes). No external
 // delivery/sink is configured; no provider-cap caller/source yet.
 // null = malformed, do-not-reconcile (never resolves live alerts);
 // [] = healthy/ineligible (resolves). Payloads are allowlisted
@@ -153,7 +155,18 @@ export function alertsFromPoolStatus(status: unknown): Alert[] | null {
 
 /** Cache hit rate below 85% warns (exact 85% silent, one token below
  * warns; BigInt-exact). Eligible only from 5 turns INTERIM. */
-export function alertsFromCacheStats(stats: unknown): Alert[] | null {
+const SANE_ROUTE = /^[A-Za-z0-9][A-Za-z0-9._\-/:]*$/;
+function saneRoute(v: unknown): v is string {
+  return typeof v === "string" && v.length >= 1 && v.length <= 128 &&
+    SANE_ROUTE.test(v) && !v.includes("//") && !v.endsWith("/") &&
+    !v.endsWith(":");
+}
+
+export function alertsFromCacheStats(
+  stats: unknown,
+  route?: unknown,
+): Alert[] | null {
+  if (route !== undefined && !saneRoute(route)) return null;
   const s = snapshot(stats);
   if (!s || hasContentKey(s)) return null;
   const turns = intField(s.turns);
@@ -182,9 +195,10 @@ export function alertsFromCacheStats(stats: unknown): Alert[] | null {
     i === 0 ? 10_000 : Math.min(10_000, Math.floor((c * 10_000) / i));
   return [{
     kind: "cache_hit_rate_low", severity: "warning", source: "cache",
-    scope: "cache",
+    scope: route === undefined ? "cache" : route,
     payload: {
       code: cum && win ? "both" : cum ? "cumulative" : "window",
+      ...(route === undefined ? {} : { route }),
       input_tokens: input, cached_tokens: cached,
       hit_rate_bps: bps(cached, input),
       window_hit_rate_bps: bps(wCached, wInput),
@@ -317,16 +331,19 @@ export async function observeProviderCapAlerts(args: unknown): Promise<ObserveVe
 }
 
 /** Cache observer: verdict-only, never throws. Per-session low
- * raises/dedupes under source cache; empty desired no-ops unless
- * aggregate === true (only aggregate proof resolves). Malformed =
- * 503 do-not-reconcile. Warning never blocks the paid gate. */
+ * raises/dedupes under source cache scoped to its pinned route;
+ * empty desired no-ops unless aggregate === true (only that
+ * route's cross-session aggregate proof resolves its alert;
+ * resolving is scope-exact, so a healthy route never clears a
+ * low route). Malformed = 503 do-not-reconcile. Warning never
+ * blocks the paid gate. */
 export async function observeCacheAlerts(args: unknown): Promise<ObserveVerdict> {
   const fail: ObserveVerdict = {
     ok: false, observed: false, status: 503, error: "cache_alert_unavailable",
   };
   const a = readExactArgs(
     args,
-    ["alerts", "stats", "aggregate", "observeTimeoutMs"],
+    ["alerts", "stats", "aggregate", "observeTimeoutMs", "route"],
   );
   if (!a) return fail;
   let observeTimeoutMs: number;
@@ -335,7 +352,7 @@ export async function observeCacheAlerts(args: unknown): Promise<ObserveVerdict>
   } catch {
     return fail;
   }
-  const desired = alertsFromCacheStats(a.stats);
+  const desired = alertsFromCacheStats(a.stats, a.route);
   if (desired === null) return fail;
   if (desired.length === 0 && a.aggregate !== true) {
     return { ok: true, observed: false, status: 200, source: "cache", alerts: [] };
@@ -344,7 +361,12 @@ export async function observeCacheAlerts(args: unknown): Promise<ObserveVerdict>
   if (!alerts || typeof alerts.observe !== "function") return fail;
   try {
     await boundedObserve(
-      Promise.resolve(alerts.observe.call(alerts, "cache", desired)),
+      Promise.resolve(
+        alerts.observe.call(
+          alerts, "cache", desired,
+          a.route === undefined ? undefined : (a.route as string),
+        ),
+      ),
       observeTimeoutMs,
     );
   } catch {
@@ -367,11 +389,16 @@ export class AlertStore {
     this.sink = sink;
   }
 
-  observe(source: Alert["source"], alerts: Alert[] | null): void {
+  observe(
+    source: Alert["source"],
+    alerts: Alert[] | null,
+    scope?: string,
+  ): void {
     if (alerts === null) return;
     const seen = new Set<string>();
     for (const alert of alerts) {
       if (alert.source !== source) continue;
+      if (scope !== undefined && alert.scope !== scope) continue;
       const key = `${alert.source}:${alert.kind}:${alert.scope}`;
       seen.add(key);
       if (!this.active.has(key)) {
@@ -380,7 +407,13 @@ export class AlertStore {
       }
     }
     for (const [key, alert] of this.active) {
-      if (alert.source === source && !seen.has(key)) this.active.delete(key);
+      // Scope-exact reconcile: a route-scoped cache observe
+      // resolves only that route's alerts, never another
+      // route's standing low-rate warning.
+      if (alert.source === source && !seen.has(key) &&
+          (scope === undefined || alert.scope === scope)) {
+        this.active.delete(key);
+      }
     }
   }
 
@@ -422,7 +455,11 @@ export class AlertStore {
  * guard uses (src/over-cap-guard.ts); a port without it cannot
  * record an over-cap alert and the guard fails closed. */
 export interface AlertPort {
-  observe(source: Alert["source"], alerts: Alert[] | null): Promise<void>;
+  observe(
+    source: Alert["source"],
+    alerts: Alert[] | null,
+    scope?: string,
+  ): Promise<void>;
   paidGateBlocked(): Promise<boolean>;
   raise?(alert: Alert): Promise<boolean>;
 }
@@ -492,11 +529,13 @@ async function observeD1(
   nowMs: () => number,
   source: Alert["source"],
   alerts: Alert[],
+  scope?: string,
 ): Promise<void> {
   const now = nowMs();
   const seen = new Set<string>();
   for (const alert of alerts) {
     if (alert.source !== source) continue;
+    if (scope !== undefined && alert.scope !== scope) continue;
     const key = `${alert.source}:${alert.kind}:${alert.scope}`;
     seen.add(key);
     await db
@@ -523,13 +562,23 @@ async function observeD1(
       )
       .run();
   }
-  const active = await db
-    .prepare(
-      `SELECT alert_key FROM alert_state
-        WHERE source = ? AND resolved_at_ms IS NULL`,
-    )
-    .bind(source)
-    .all<{ alert_key: string }>();
+  // Scope-exact reconcile (cache routes): only that scope's
+  // rows are candidates for resolution.
+  const active = scope === undefined
+    ? await db
+      .prepare(
+        `SELECT alert_key FROM alert_state
+          WHERE source = ? AND resolved_at_ms IS NULL`,
+      )
+      .bind(source)
+      .all<{ alert_key: string }>()
+    : await db
+      .prepare(
+        `SELECT alert_key FROM alert_state
+          WHERE source = ? AND scope = ? AND resolved_at_ms IS NULL`,
+      )
+      .bind(source, scope)
+      .all<{ alert_key: string }>();
   for (const row of active.results ?? []) {
     if (!seen.has(row.alert_key)) {
       await db
@@ -558,10 +607,10 @@ export function createD1AlertStore(
       ?.observeTimeoutMs,
   );
   return {
-    async observe(source, alerts) {
+    async observe(source, alerts, scope) {
       if (alerts === null) return;
       await boundedObserve(
-        observeD1(db, nowMs, source, alerts),
+        observeD1(db, nowMs, source, alerts, scope),
         observeTimeoutMs,
       );
     },

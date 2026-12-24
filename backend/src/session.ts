@@ -10,8 +10,10 @@
 // identical replay is replay:true uncounted, differing replay is
 // 409 turn_already_recorded, ttl over cap refused never clamped,
 // returned pin is a copy, cache_key opaque (no content/session id).
-// In-memory per isolate; no cross-session aggregator exists, so a
-// raised cache alert resolves only via aggregate observe or ack.
+// In-memory per isolate. aggregateStats is the cross-session
+// aggregator: live sessions on one pinned route summed, so a
+// raised cache alert resolves only via that route's aggregate
+// observe or ack (routes.ts wiring).
 //
 // PASS 284 selective hardening (Space PASS 284 tar 855bd30a vs
 // 34ff94d, repo-native): capacity/id/route/expiry/token bounds
@@ -45,6 +47,11 @@ export interface SessionPin {
   epoch: number;
   cache_key: string;
   expires_at_ms: number;
+}
+
+export interface AggregateSessionStats extends SessionStats {
+  sessions: number;
+  route: string;
 }
 
 export interface SessionStats {
@@ -308,6 +315,57 @@ export class SessionTracker {
       }
     }
     return this.stats(st);
+  }
+
+  /** Cross-session aggregate for one pinned route: sums every
+   * live session currently pinned to `route` (any owner; counts
+   * only, no ids leave). Expired leases are purged, never
+   * counted, so a dead low session cannot hold the route's
+   * alert open and a dead healthy one cannot resolve it.
+   * Junk route/clock or an overflowing sum = null (caller
+   * must not observe: no aggregate proof either way). */
+  aggregateStats(route: unknown, now?: number): AggregateSessionStats | null {
+    if (!saneId(route)) return null;
+    if (now !== undefined && (!Number.isSafeInteger(now) || now <= 0)) {
+      return null;
+    }
+    let sessions = 0;
+    let turns = 0;
+    let input = 0;
+    let cached = 0;
+    let windowInput = 0;
+    let windowCached = 0;
+    for (const [key, st] of this.sessions) {
+      if (now !== undefined && st.pin.expires_at_ms <= now) {
+        this.sessions.delete(key);
+        continue;
+      }
+      if (st.pin.route !== route) continue;
+      sessions += 1;
+      turns += st.turns;
+      input += st.input;
+      cached += st.cached;
+      windowInput += st.windowInput;
+      windowCached += st.windowCached;
+      if (!Number.isSafeInteger(turns) || !Number.isSafeInteger(input) ||
+          !Number.isSafeInteger(cached) ||
+          !Number.isSafeInteger(windowInput) ||
+          !Number.isSafeInteger(windowCached)) {
+        return null;
+      }
+    }
+    return {
+      sessions,
+      route,
+      turns,
+      input_tokens: input,
+      cached_tokens: cached,
+      window_input_tokens: windowInput,
+      window_cached_tokens: windowCached,
+      hit_rate_bps: input === 0
+        ? 10_000
+        : Number((BigInt(cached) * 10_000n) / BigInt(input)),
+    };
   }
 
   private stats(st: SessionState): SessionStats {

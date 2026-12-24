@@ -14,6 +14,7 @@ import {
 } from "./guest-quota.ts";
 import {
   alertsFromPoolStatus,
+  CACHE_ALERT_MIN_TURNS,
   observeCacheAlerts,
   type AlertPort,
 } from "./alerts.ts";
@@ -456,8 +457,11 @@ export interface RouteDeps {
   /** Runtime daily cap for pool-alert ceiling; absent = $1 hard cap. */
   dailyCapUsdMicros?: number;
   /** Session pin + cache turn stats (src/session.ts). Index sets
-   * it; recordTurn stats feed observeCacheAlerts per-session
-   * (never aggregate, verdict never changes admission/settle). */
+   * it; recordTurn stats feed observeCacheAlerts per-session,
+   * then the cross-session aggregate for the pinned route is
+   * observed as aggregate proof (the only thing that resolves
+   * that route's cache alert). Verdicts never change
+   * admission/settle. */
   sessionTracker?: SessionTracker;
   /**
    * Over-cap guard (src/over-cap-guard.ts, ADR-0009 amendment).
@@ -1551,8 +1555,29 @@ export async function handleCompletions(
         await observeCacheAlerts({
           alerts: alertsDep,
           stats: rec.stats,
+          route: pinnedRoute,
           observeTimeoutMs: deps.postAdmissionRpcTimeoutMs,
         });
+        // Cross-session aggregate for this pinned route: the
+        // route's sustained hit rate across every live session
+        // is the alert metric (docs/CACHING.md), and only this
+        // aggregate proof resolves the route's alert — one
+        // healthy session never clears another's low rate, and
+        // an ineligible aggregate (< CACHE_ALERT_MIN_TURNS
+        // turns across sessions) proves nothing either way.
+        const aggregate = sessionTracker.aggregateStats(
+          pinnedRoute, Date.now(),
+        );
+        if (aggregate && aggregate.turns >= CACHE_ALERT_MIN_TURNS &&
+            aggregate.input_tokens > 0) {
+          await observeCacheAlerts({
+            alerts: alertsDep,
+            stats: aggregate,
+            aggregate: true,
+            route: pinnedRoute,
+            observeTimeoutMs: deps.postAdmissionRpcTimeoutMs,
+          });
+        }
       }
     } catch {
       // Cache alert verdict never changes admission/settle.
