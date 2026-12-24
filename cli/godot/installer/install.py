@@ -37,8 +37,8 @@ import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 
-# busker-consolidated-v7.tar.gz, 621253 bytes (verified 2026-12-23).
-PINNED_SHA256 = "04da3de023392b2da99dc0cfe22f46d1bdc8ee6d6428f79d611c5e6fb381f3ef"
+# busker-consolidated-v8.tar.gz, 621806 bytes (verified 2026-12-23).
+PINNED_SHA256 = "8d67d66124e12dc773153e6288623b809b4839b2a2799a99c0550af2dc4d84f2"
 MANIFEST_NAME = "MANIFEST.sha256"
 MAX_MEMBERS = 10000
 MAX_TOTAL_BYTES = 512 * 1024 * 1024
@@ -196,7 +196,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Install the Busker consolidated tarball locally "
                     "(checksum + manifest verified, atomic, no sudo, no PATH edits).")
-    parser.add_argument("tarball", help="path to busker-consolidated-v7.tar.gz")
+    parser.add_argument("tarball", help="path to busker-consolidated-v8.tar.gz")
     parser.add_argument("target", help="target directory to install into")
     parser.add_argument("--expect-sha256", default=PINNED_SHA256,
                         help="expected tarball SHA-256 (default: pinned v5)")

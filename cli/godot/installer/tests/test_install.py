@@ -13,8 +13,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 INSTALLER = HERE.parent / "install.py"
-REAL_TARBALL = HERE.parent.parent / "busker-consolidated-v7.tar.gz"
-PINNED = "04da3de023392b2da99dc0cfe22f46d1bdc8ee6d6428f79d611c5e6fb381f3ef"
+REAL_TARBALL = HERE.parent.parent / "busker-consolidated-v8.tar.gz"
+PINNED = "8d67d66124e12dc773153e6288623b809b4839b2a2799a99c0550af2dc4d84f2"
 sys.path.insert(0, str(HERE.parent))
 import install as installer  # noqa: E402
 
@@ -169,18 +169,19 @@ class InstallTest(unittest.TestCase):
             capture_output=True, text=True)
         self.assertEqual(again.returncode, 5)
 
-    def test_pinned_hash_is_v7_everywhere(self):
+    def test_pinned_hash_is_v8_everywhere(self):
         # Stale-pin guard: installer, its README, and the loader README
-        # must all name the same consolidated-v7 tarball and hash.
+        # must all name the same consolidated-v8 tarball and hash.
         self.assertEqual(installer.PINNED_SHA256, PINNED)
         godot = HERE.parent.parent
         for rel in ("installer/README.md", "loader/README.md",
                     "installer/install.py", "loader/loader.py"):
             text = (godot / rel).read_text()
-            self.assertIn("busker-consolidated-v7", text, rel)
+            self.assertIn("busker-consolidated-v8", text, rel)
             self.assertNotIn("busker-consolidated-v1", text, rel)
             self.assertNotIn("busker-consolidated-v5", text, rel)
             self.assertNotIn("busker-consolidated-v6", text, rel)
+            self.assertNotIn("busker-consolidated-v7", text, rel)
         for rel in ("installer/README.md", "loader/README.md"):
             self.assertIn(PINNED, (godot / rel).read_text(), rel)
 
