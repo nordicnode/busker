@@ -9,6 +9,32 @@
 // Payment-source rows resolve free and migration 0008 CHECK-refuses
 // storing one. spend_authority is always false: Plus never bypasses
 // pool $0 or the $1/day + $10/month hard caps.
+//
+// PASS 357 selective (nordicnode0012@gmail.com entitlement
+// 1937b9af body/auth bounded, repo-native, not verbatim):
+// kill-switch load, authenticate and the store read awaited
+// unbounded, and the plus-signup body was request.text()
+// with no size or time cap at all. Every dep now races
+// ENTITLEMENT_RPC_TIMEOUT_MS (lower-only rpcTimeoutMs; junk
+// config fails closed 503 before any dep is called), only an
+// explicit paused:false proceeds, and the signup body
+// streams under PLUS_SIGNUP_MAX_BODY_BYTES. Timeout/failure
+// is the existing fail-closed verdict, never fabricated Plus.
+import { boundedOp, readBoundedText } from "./bounded-body.ts";
+
+/** Hard ceiling for one entitlement RPC; config may only lower it. */
+export const ENTITLEMENT_RPC_TIMEOUT_MS = 2_000;
+export const PLUS_SIGNUP_MAX_BODY_BYTES = 1_024;
+
+/** Lower-only entitlement RPC override, else null (fail closed). */
+export function resolveEntitlementRpcTimeoutMs(
+  value: unknown,
+): number | null {
+  if (value === undefined) return ENTITLEMENT_RPC_TIMEOUT_MS;
+  if (!Number.isSafeInteger(value) || (value as number) < 1 ||
+      (value as number) > ENTITLEMENT_RPC_TIMEOUT_MS) return null;
+  return value as number;
+}
 
 export type EntitlementPlan = "free" | "plus";
 
@@ -86,6 +112,44 @@ export interface EntitlementDeps {
   authenticate(request: Request): Promise<{ sub: string } | Response>;
   loadKillSwitch(): Promise<{ paused: boolean }>;
   nowSeconds(): number;
+  /** Lower-only RPC bound, 1..ENTITLEMENT_RPC_TIMEOUT_MS. */
+  rpcTimeoutMs?: unknown;
+}
+
+/** Bounded kill-switch + auth gate shared by both routes. */
+async function entitlementGate(
+  request: Request,
+  deps: EntitlementDeps,
+): Promise<{ sub: string; timeoutMs: number } | Response> {
+  const timeoutMs = resolveEntitlementRpcTimeoutMs(deps?.rpcTimeoutMs);
+  if (timeoutMs === null) {
+    return json({ error: "entitlement_unavailable" }, 503);
+  }
+  let kill: { paused: boolean };
+  try {
+    kill = await boundedOp(
+      (async () => deps.loadKillSwitch())(), timeoutMs,
+      "entitlement_rpc_timed_out");
+  } catch {
+    return json({ error: "kill_switch_paused" }, 503);
+  }
+  if (kill?.paused !== false) {
+    return json({ error: "kill_switch_paused" }, 503);
+  }
+  let auth: { sub: string } | Response;
+  try {
+    auth = await boundedOp(
+      (async () => deps.authenticate(request))(), timeoutMs,
+      "entitlement_rpc_timed_out");
+  } catch {
+    return json({ error: "entitlement_unavailable" }, 503);
+  }
+  if (auth instanceof Response) return auth;
+  if (typeof auth?.sub !== "string" || auth.sub.length === 0 ||
+      auth.sub.length > 256) {
+    return json({ error: "entitlement_unavailable" }, 503);
+  }
+  return { sub: auth.sub, timeoutMs };
 }
 
 /** GET /v1/entitlement/status — authenticated, strict no-query. */
@@ -97,14 +161,13 @@ export async function handleEntitlementStatus(
   if (request.method !== "GET" || url.search !== "") {
     return json({ error: "invalid_request" }, 400);
   }
-  if ((await deps.loadKillSwitch()).paused) {
-    return json({ error: "kill_switch_paused" }, 503);
-  }
-  const auth = await deps.authenticate(request);
+  const auth = await entitlementGate(request, deps);
   if (auth instanceof Response) return auth;
   let row: EntitlementRow | null;
   try {
-    row = await deps.store.findByUserId(auth.sub);
+    row = await boundedOp(
+      (async () => deps.store.findByUserId(auth.sub))(),
+      auth.timeoutMs, "entitlement_rpc_timed_out");
   } catch {
     return json({ error: "entitlement_unavailable" }, 503);
   }
@@ -131,13 +194,21 @@ export async function handlePlusSignup(
   if (request.method !== "POST" || url.search !== "") {
     return json({ error: "invalid_request" }, 400);
   }
-  if ((await deps.loadKillSwitch()).paused) {
-    return json({ error: "kill_switch_paused" }, 503);
-  }
-  const auth = await deps.authenticate(request);
+  const auth = await entitlementGate(request, deps);
   if (auth instanceof Response) return auth;
   let body: unknown = {};
-  const text = await request.text();
+  let text = "";
+  if (request.body) {
+    try {
+      text = await readBoundedText(
+        request.body, request.headers, PLUS_SIGNUP_MAX_BODY_BYTES,
+        auth.timeoutMs, "body_too_large", "invalid_request");
+    } catch (err) {
+      return err instanceof Error && err.message === "body_too_large"
+        ? json({ error: "body_too_large" }, 413)
+        : json({ error: "invalid_request" }, 400);
+    }
+  }
   if (text.length > 0) {
     try {
       body = JSON.parse(text);

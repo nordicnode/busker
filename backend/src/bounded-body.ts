@@ -41,8 +41,7 @@ export async function boundedOp<T>(
  * so an oversize body is never buffered whole before the
  * size check. Throws `error` on oversize/malformed length
  * and `timeoutError` (default `error`) on timeout — callers
- * fail closed. PASS 359 adds the identical helper for the
- * operator/waitlist bodies; coordinate on merge. */
+ * fail closed. */
 export async function readBoundedText(
   body: ReadableStream<Uint8Array> | null,
   headers: Headers | undefined,
