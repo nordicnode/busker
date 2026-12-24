@@ -6,6 +6,15 @@
   "engines": {
     "node": ">=22"
   },
+  "files": [
+    "bin",
+    "src",
+    "godot",
+    "upstream",
+    "!upstream/.github",
+    "NOTICE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
   "name": "@busker/cli",
   "private": true,
   "scripts": {

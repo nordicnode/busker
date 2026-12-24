@@ -40,23 +40,30 @@ export function forkInstalled() {
  * cli/upstream installs it at the workspace root; check the package
  * dir too in case the install layout changes.
  */
-export function forkDepsInstalled(exists = existsSync) {
+export function forkDepsInstalled(exists = existsSync, dir = upstreamDir()) {
   const candidates = [
-    join(upstreamDir(), "node_modules", "@opentui", "solid", "package.json"),
-    join(upstreamCliDir(), "node_modules", "@opentui", "solid", "package.json"),
-    join(upstreamDir(), "packages", "node_modules", "@opentui", "solid", "package.json"),
+    join(dir, "node_modules", "@opentui", "solid", "package.json"),
+    join(dir, "packages", "cli", "node_modules", "@opentui", "solid", "package.json"),
+    join(dir, "packages", "node_modules", "@opentui", "solid", "package.json"),
   ];
   return candidates.some((p) => exists(p));
 }
 
-export function forkReadiness({ exists = existsSync } = {}) {
-  const installed = exists(join(upstreamCliDir(), "src", "index.ts"));
-  const deps = installed && forkDepsInstalled(exists);
+/** Single-quote a path for a copy-paste shell command. */
+export function shellQuotePath(path) {
+  return `'${String(path).replace(/'/g, `'\\''`)}'`;
+}
+
+export function forkReadiness({ exists = existsSync, dir = upstreamDir() } = {}) {
+  const installed = exists(join(dir, "packages", "cli", "src", "index.ts"));
+  const deps = installed && forkDepsInstalled(exists, dir);
   return {
     installed,
     deps,
     ready: installed && deps,
-    fix: `cd ${upstreamDir()} && bun install --filter @opencode/cli`,
+    // Quoted: a checkout under a path with spaces (common on user
+    // machines) made the unquoted cd fail as the very first step.
+    fix: `cd ${shellQuotePath(dir)} && bun install --filter @opencode/cli`,
   };
 }
 
