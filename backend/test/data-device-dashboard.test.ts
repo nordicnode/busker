@@ -19,7 +19,8 @@ test("device aggregate suppresses small cells, withholds count", () => {
     { platform: "linux", devices: 100, sessions: 100 },
     { platform: "other", devices: 3, sessions: 3 },
   ] });
-  assert.equal(r?.suppressed_cells, 1);
+  // 2, not 1: linux is withheld too, or 103 - 100 would reveal 3.
+  assert.equal(r?.suppressed_cells, 2);
   assert.deepEqual(r?.cells[1],
     { platform: "other", devices: null, share_bps: null,
       suppressed: true });
@@ -77,4 +78,49 @@ test("dashboard refuses future, missing, dupe, junk panels", () => {
     { now_ms: NOW, max_age_ms: 8 * 86_400_000, panels: panels(0) }),
     null);
   assert.equal(dashboardSnapshot(null), null);
+});
+
+// Bug hunt a3fc477..77274be: total_devices is published, so one
+// suppressed cell was recoverable as total minus the shown cells
+// (103 - 100 = 3 in the test above): the suppression hid nothing.
+function recoverable(r: ReturnType<typeof deviceAggregate>): boolean {
+  if (!r || r.total_devices === null) return false;
+  const hidden = r.cells.filter((c) => c.devices === null);
+  return hidden.length === 1;
+}
+test("a single suppressed cell is not recoverable from the total", () => {
+  const r = deviceAggregate({ total_devices: 123, platforms: [
+    { platform: "linux", devices: 100, sessions: 100 },
+    { platform: "macos", devices: 20, sessions: 20 },
+    { platform: "other", devices: 3, sessions: 3 },
+  ] });
+  assert.ok(r);
+  assert.equal(recoverable(r), false);
+  // The smallest other non-zero cell is withheld alongside it.
+  assert.equal(r?.cells.find((c) => c.platform === "macos")?.devices, null);
+  assert.equal(r?.cells.find((c) => c.platform === "linux")?.devices, 100);
+  assert.equal(r?.suppressed_cells, 2);
+  const shown = r!.cells.reduce((n, c) => n + (c.devices ?? 0), 0);
+  assert.equal(r!.total_devices! - shown, 23); // 20 + 3, not one cell
+});
+test("a lone small cell withholds the totals it would equal", () => {
+  const r = deviceAggregate({ total_devices: 3, platforms: [
+    { platform: "linux", devices: 0, sessions: 0 },
+    { platform: "other", devices: 3, sessions: 7 },
+  ] });
+  assert.ok(r);
+  assert.equal(r?.total_devices, null);
+  assert.equal(r?.total_sessions, null);
+  assert.equal(r?.sessions_per_device_bps, null);
+  assert.equal(r?.cells.find((c) => c.platform === "other")?.devices, null);
+});
+test("two or more small cells need no secondary suppression", () => {
+  const r = deviceAggregate({ total_devices: 105, platforms: [
+    { platform: "linux", devices: 100, sessions: 100 },
+    { platform: "macos", devices: 2, sessions: 2 },
+    { platform: "other", devices: 3, sessions: 3 },
+  ] });
+  assert.equal(r?.suppressed_cells, 2);
+  assert.equal(r?.cells[0]?.devices, 100);
+  assert.equal(r?.total_devices, 105);
 });
