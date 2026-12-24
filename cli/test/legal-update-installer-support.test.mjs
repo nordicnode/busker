@@ -238,3 +238,26 @@ test("junk and throwing getters fail closed everywhere", () => {
   });
   assert.equal(assessUpdate(evil).ok, false);
 });
+
+// Bug hunt a3fc477..77274be: prerelease identifiers were compared as
+// one string, so rc.10 < rc.9. That refused a real update and, worse,
+// authorised installing rc.9 over rc.10 (a downgrade).
+test("prerelease versions compare per SemVer, never downgrade", () => {
+  const pre = (current, next) => assessUpdate(updateInput({
+    channel: "prerelease", currentVersion: current,
+    manifest: manifest({ version: next, channel: "prerelease" }),
+  }));
+  const up = pre("1.0.0-rc.9", "1.0.0-rc.10");
+  assert.equal(up.ok, true);
+  assert.equal(up.action, "install");
+  const down = pre("1.0.0-rc.10", "1.0.0-rc.9");
+  assert.equal(down.ok, false);
+  assert.equal(down.reason, "not_newer");
+  // Numeric identifiers rank below alphanumeric; shorter set lower.
+  assert.equal(pre("1.0.0-alpha.1", "1.0.0-alpha.beta").action, "install");
+  assert.equal(pre("1.0.0-alpha", "1.0.0-alpha.1").action, "install");
+  assert.equal(pre("1.0.0-alpha.1", "1.0.0-alpha").reason, "not_newer");
+  assert.equal(pre("1.0.0-beta.11", "1.0.0-beta.2").reason, "not_newer");
+  // Release still outranks its prereleases.
+  assert.equal(pre("1.0.0-rc.10", "1.0.0").action, "install");
+});
