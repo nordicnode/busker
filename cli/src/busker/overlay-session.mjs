@@ -165,8 +165,17 @@ export function createOverlaySession({
     update(patch = {}) {
       const src = patch && typeof patch === "object" ? patch : {};
       const rest = {};
-      for (const field of SESSION_FIELDS)
-        if (src[field] !== undefined) rest[field] = src[field];
+      // All-or-nothing snapshot: a throwing patch getter applies
+      // nothing and drops the stored ad, never crashes the host.
+      try {
+        for (const field of SESSION_FIELDS) {
+          const value = src[field];
+          if (value !== undefined) rest[field] = value;
+        }
+      } catch {
+        clearStored();
+        return;
+      }
       // The daily total never lowers: a stale session must not
       // resurrect cap headroom (shared-store rule, PR #174 slot).
       if ("viewableToday" in rest) {
@@ -216,9 +225,15 @@ export function createOverlaySession({
         clearStored();
         return { ...decision, impressionId: null };
       }
-      const creative = (Array.isArray(context.creatives)
-        ? context.creatives : [])
-        .find((c) => c?.id === decision.creativeId) ?? null;
+      let creative = null;
+      if (Array.isArray(context.creatives)) {
+        for (let i = 0; i < context.creatives.length; i++) {
+          try {
+            const c = context.creatives[i];
+            if (c?.id === decision.creativeId) { creative = c; break; }
+          } catch { /* junk creative cannot be the rendered one */ }
+        }
+      }
       if (!creative) {
         clearStored();
         return {
