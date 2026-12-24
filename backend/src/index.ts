@@ -22,6 +22,11 @@ import {
   routerWiring,
 } from "./biz-wiring.ts";
 import {
+  cachePrefixConfigView,
+  godotToolsConfigView,
+  sessionStartConfigView,
+} from "./biz-session-cache-godot.ts";
+import {
   authenticate,
   createD1RefreshStore,
   createD1UserStore,
@@ -252,6 +257,12 @@ export default {
             adsEnabled:
               HOUSE_ADS_ENABLED && runtime.valid && runtime.adsEnabled,
           }),
+          // BIZ session/cache/Godot (session29/cache31/
+          // godot31 selective): start-plan terms, cache-prefix
+          // pinning, Godot tools read-only default manifest.
+          session_start: sessionStartConfigView(),
+          cache_prefix: cachePrefixConfigView(),
+          godot_tools: godotToolsConfigView(),
           models: [],
         }),
         {
