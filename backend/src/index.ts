@@ -13,6 +13,7 @@ import { consumeAnalyticsBatch } from "./analytics.ts";
 import { runNightlyPool } from "./nightly.ts";
 import { handleTransparency } from "./transparency.ts";
 import { parsePromoConfig, providerFromEnv, SessionRoutePins } from "./provider.ts";
+import { httpProviderFromEnv } from "./provider-http.ts";
 import {
   byokConfigView,
   godotConfigView,
@@ -149,7 +150,13 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
     today: () => new Date().toISOString().slice(0, 10),
     newReservationId: () => crypto.randomUUID(),
     authenticate: (request) => authenticate(request, authDeps(env)),
-    provider: providerFromEnv(env),
+    // Mock XOR real adapter; both flags set = ambiguous, fail
+    // closed to no provider (httpProviderFromEnv refuses, and
+    // the mock must not silently win over a real config).
+    provider: env.BUSKER_MOCK_PROVIDER === "1" &&
+        env.BUSKER_REAL_PROVIDER === "1"
+      ? null
+      : providerFromEnv(env) ?? httpProviderFromEnv(env),
     promo: parsePromoConfig(env.PROMO_MODELS),
     routePins: routePins,
     sessionTracker: sessionTracker,
