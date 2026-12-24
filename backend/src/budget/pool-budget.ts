@@ -45,6 +45,16 @@ export const POOL_FALLBACK_MESSAGE =
 
 const POOL_TIERS = new Set(["free", "guest"]);
 
+/** PASS 353: reservation ids are persisted in the DO state body;
+ * an unbounded id bloats every snapshot. Ids are opaque tokens. */
+export const MAX_RESERVATION_ID_LENGTH = 128;
+export const MAX_RESERVATIONS = 100_000;
+export function isBoundedReservationId(value: unknown): value is string {
+  return typeof value === "string" && value.length >= 1 &&
+    value.length <= MAX_RESERVATION_ID_LENGTH &&
+    /^[\x21-\x7e]+$/.test(value);
+}
+
 /**
  * Where a settled amount came from (zero-loss settle policy):
  * - provider_reported: a validated provider cost, <= the reservation;
@@ -145,9 +155,11 @@ export class PoolBudget {
     ) {
       valid = false;
     } else {
-      for (const [id, amount] of Object.entries(state.reservations)) {
+      const entries = Object.entries(state.reservations);
+      if (entries.length > MAX_RESERVATIONS) valid = false;
+      for (const [id, amount] of entries) {
         const sane = saneMoney(amount);
-        if (sane === null) {
+        if (sane === null || !isBoundedReservationId(id)) {
           valid = false;
           break;
         }
@@ -236,7 +248,9 @@ export class PoolBudget {
       // BYOK (and Plus): unaffected by the pool, no reservation taken.
       return { allowed: true, reservationId: null };
     }
-    if (input.reservationId in this.state.reservations) {
+    if (!isBoundedReservationId(input.reservationId) ||
+        Object.keys(this.state.reservations).length >= MAX_RESERVATIONS ||
+        input.reservationId in this.state.reservations) {
       return {
         allowed: false,
         reason: "paid_pool_exhausted",
