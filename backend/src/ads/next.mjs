@@ -92,6 +92,7 @@ export function adsNext({
   killSwitch = false,
   creatives = PLACEHOLDER_HOUSE_CREATIVES,
   plan,
+  route,
   turnCount,
   viewableTodayHouseTotal,
   width = null,
@@ -128,6 +129,7 @@ export function adsNext({
 
   const { eligible, reasons } = isEligible({
     plan,
+    route,
     turnCount,
     viewableTodayHouseTotal,
     width: width ?? null,
@@ -208,6 +210,7 @@ export function handleAdsNextRequest({ method = ADS_NEXT_METHOD, query = {}, ...
     hasEligiblePaid: context.hasEligiblePaid,
     impressionIdFactory: context.impressionIdFactory,
     plan: pickField("plan", fromQuery("plan")),
+    route: pickField("route", fromQuery("route")),
     turnCount: pickField(
       "turnCount",
       parseQueryInt(fromQuery("turnCount", "turn_count")),

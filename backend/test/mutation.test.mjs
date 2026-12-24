@@ -79,6 +79,8 @@ describe("mutation: settled constants cannot drift by one", () => {
     assert.equal(PUBLIC_DELAY_DAYS, 15);
     assert.deepEqual({ ...ELIGIBILITY_REASONS }, {
       plan: "plan_not_free_or_guest",
+      byokRoute: "byok_route_no_ads",
+      unknownRoute: "route_unknown_no_ads",
       firstTurns: "first_turns_suppressed",
       dailyCap: "daily_cap_reached",
       width: "width_below_32",
