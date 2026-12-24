@@ -130,9 +130,9 @@ export function killSwitchNextAd(input = {}) {
   // unknown host fields and any client "paused" claim are never
   // read or forwarded.
   const opts = {};
-  for (const field of ["creatives", "link", "plan", "tier",
+  for (const field of ["creatives", "link", "plan", "tier", "route",
     "turnCount", "viewableTodayHouseTotal", "width", "linkMode",
-    "index", "after"])
+    "index", "after", "enabled"])
     if (src[field] !== undefined) opts[field] = src[field];
   if (resolveKillSwitch(killSwitch))
     return {
@@ -159,7 +159,11 @@ export function killSwitchRenderSlot(creative, input = {}) {
 // stored creative for /ad that pausing clears so resume alone
 // never re-arms a stale ad. Opening requires a host-supplied
 // opener; without one invokeAd opens nothing. No counters,
-// rotation, or focus measurement is claimed here.
+// rotation, or focus measurement is claimed here — that is
+// overlay-session.mjs (Space153 adapter remainder). Session
+// facts plan/route/width/linkMode are honoured here exactly as
+// in guardedNextAd: a BYOK/junk route or a sub-32 width hides
+// the slot even when the tier alone would be eligible.
 //
 // Shared cap (Space104 shared-store, adapted): hosts running
 // several slots/sessions pass ONE sharedState object
@@ -175,9 +179,13 @@ export function createKillSwitchSlot({
   paused = false,
   creatives = [],
   enabled = false,
+  plan,
   tier = "free",
+  route = undefined,
   turnCount = 0,
   viewableToday = 0,
+  width = undefined,
+  linkMode = undefined,
   link = true,
   open = null,
   sharedState = null,
@@ -195,7 +203,10 @@ export function createKillSwitchSlot({
     : createKillSwitch({
         paused: killSwitch === null ? paused : resolveKillSwitch(killSwitch),
       });
-  let context = { creatives, enabled, tier, turnCount, viewableToday, link };
+  let context = {
+    creatives, enabled, plan, tier, route, turnCount,
+    viewableToday, width, linkMode, link,
+  };
   let stored = null;
   // One /ad open per rendered slot (Space101 concurrency): repeat
   // invokes for the same stored creative are duplicates, never a
@@ -219,8 +230,9 @@ export function createKillSwitchSlot({
       // killSwitch/paused can never be patched in.
       const src = patch && typeof patch === "object" ? patch : {};
       const rest = {};
-      for (const field of ["creatives", "enabled", "tier",
-        "turnCount", "viewableToday", "link"])
+      for (const field of ["creatives", "enabled", "plan", "tier",
+        "route", "turnCount", "viewableToday", "width", "linkMode",
+        "link"])
         if (src[field] !== undefined) rest[field] = src[field];
       context = { ...context, ...rest };
       if (shared && "viewableToday" in rest) {
@@ -239,12 +251,19 @@ export function createKillSwitchSlot({
       if (sw.isPaused()) { stored = null; opened = false; return hidden([KILL_SWITCH_REASON]); }
       const gate = houseAdEligibility({
         enabled: context.enabled, killSwitch: false,
-        tier: context.tier, turnCount: context.turnCount,
+        tier: context.plan ?? context.tier, route: context.route,
+        turnCount: context.turnCount,
         viewableToday: shared ? sharedTotal() : context.viewableToday,
       });
       if (!gate.eligible) { stored = null; opened = false; return hidden([gate.reason]); }
       const decision = guardedNextAd({
         creatives: context.creatives, link: context.link,
+        plan: context.plan ?? context.tier, route: context.route,
+        turnCount: context.turnCount,
+        viewableTodayHouseTotal:
+          shared ? sharedTotal() : context.viewableToday,
+        width: context.width, linkMode: context.linkMode,
+        enabled: context.enabled,
       });
       stored = decision.eligible
         ? context.creatives.find((c) => c?.id === decision.creativeId) ?? null
