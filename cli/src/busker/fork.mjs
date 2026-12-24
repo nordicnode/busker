@@ -2,7 +2,8 @@
 // Rebrand is overlay-only: binary name `busker`, BYOK config, Godot pack.
 // No prompt mutation (docs/CACHING.md); upstream LICENSE kept intact.
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +12,7 @@ import {
   scrubEnv,
   validateForkConfigContent,
 } from "./env-config-ad.mjs";
+import { applyRoutePin, parseForkRoute } from "./route-pin.mjs";
 
 export const UPSTREAM_PIN = "1b18877181a7c61336769ab1ee4e189403096872";
 export const FORK_COMMANDS = ["run", "mini", "models", "auth", "mcp", "session", "stats", "acp"];
@@ -218,6 +220,45 @@ function defaultKillGroup(child, signal) {
   }
 }
 
+
+/**
+ * Route-pin persistence (docs/CACHING.md rule 5): one pin per
+ * project+session, stored in the user's cache dir (never the
+ * project, same rule as the prewarm marker). The filename is a hash
+ * of cwd + session selector — no path or repo name on disk beyond
+ * the cache dir itself, and the file holds only route id + epoch.
+ */
+export function routePinPath(env = process.env, cwd = process.cwd(), session = null) {
+  const key = createHash("sha256").update(`${cwd}\0${session ?? "default"}`).digest("hex");
+  return join(dirname(prewarmMarkerPath(env)), "route-pins", `${key}.json`);
+}
+
+export function readRoutePin(env = process.env, cwd = process.cwd(), session = null) {
+  try {
+    const parsed = JSON.parse(readFileSync(routePinPath(env, cwd, session), "utf8"));
+    if (parsed && typeof parsed.route === "string" && Number.isSafeInteger(parsed.epoch)) {
+      const i = parsed.route.indexOf("/");
+      if (i <= 0) return null;
+      return {
+        route: { provider: parsed.route.slice(0, i), model: parsed.route.slice(i + 1), id: parsed.route },
+        epoch: parsed.epoch,
+      };
+    }
+  } catch { /* absent/corrupt pin = unpinned, never a crash */ }
+  return null;
+}
+
+export function writeRoutePin(state, env = process.env, cwd = process.cwd(), session = null) {
+  try {
+    const path = routePinPath(env, cwd, session);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ route: state.route.id, epoch: state.epoch }) + "\n");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Delegate to the fork via the overlay entry wrapper, preserving the
  * caller's cwd: the fork resolves the session location and project
@@ -243,11 +284,34 @@ export function runFork(
     graceMs = 5000,
     proc = process,
     heartbeatMs,
+    pinState,
     out = process.stdout,
     err = process.stderr,
   } = {},
 ) {
   if (!forkInstalled()) return Promise.resolve(null);
+  // Route pinning (docs/CACHING.md rule 5): an explicit --model pins
+  // the session route; resuming a session without --model re-injects
+  // the pinned route so config defaults cannot drift it mid-session
+  // and fragment the prefix cache. A route switch bumps the cache
+  // epoch and is surfaced on stderr, never silent. Invalid --model
+  // fails before spawn (value never echoed: it may be a mistyped key).
+  const routeSel = parseForkRoute(argv);
+  const sessionKey = routeSel.session || (routeSel.continue ? "continue" : null);
+  const storedPin = pinState !== undefined ? pinState : readRoutePin(env, cwd, sessionKey);
+  const pin = applyRoutePin(argv, storedPin);
+  if (!pin.ok) {
+    err?.write?.("busker: invalid --model route (expected provider/model); not starting the fork.\n");
+    return Promise.resolve(1);
+  }
+  argv = pin.argv;
+  if (pin.route && pinState === undefined) writeRoutePin(pin.state, env, cwd, sessionKey);
+  if (pin.switched) {
+    err?.write?.(
+      `busker: route switch to ${pin.route.id} — new cache epoch ${pin.state.epoch}, ` +
+        "cached prefix will be rebuilt (not reused across routes).\n",
+    );
+  }
   // Startup heartbeat: fork boot is CPU-bound TS transpile/import and
   // produces no output until the first model response. Warm mock runs
   // measured 2026-12-23 took ~13s to first output at load ~6 on a
@@ -264,7 +328,21 @@ export function runFork(
     const child = spawnFn("bun", [forkEntryPath(), ...argv], {
       cwd,
       stdio: watchSilence ? ["inherit", "pipe", "pipe"] : "inherit",
-      env: forkEnv(env, { cwd }),
+      env: {
+        ...forkEnv(env, { cwd }),
+        // Opaque cache identity for the fork/backend: route + epoch +
+        // a hash key, never a path, repo name, or prompt material.
+        ...(pin.route
+          ? {
+              BUSKER_ROUTE_ID: pin.route.id,
+              BUSKER_CACHE_EPOCH: String(pin.state.epoch),
+              BUSKER_PREFIX_STABLE: pin.prefixStable ? "1" : "0",
+              BUSKER_CACHE_KEY: createHash("sha256")
+                .update(`${pin.route.id}\0${pin.state.epoch}\0${cwd}\0${sessionKey ?? "default"}`)
+                .digest("hex"),
+            }
+          : {}),
+      },
       detached: process.platform !== "win32",
     });
     let forwarded = null;
