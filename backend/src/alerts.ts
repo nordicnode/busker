@@ -9,8 +9,9 @@
 // observer: per-session healthy/ineligible never resolves another
 // session's alert; only that route's cross-session aggregate
 // proof resolves it (scope = pinned route; legacy scope "cache"
-// rows are not resolved by route-scoped observes). No external
-// delivery/sink is configured; no provider-cap caller/source yet.
+// rows are not resolved by route-scoped observes). External
+// delivery is the ALERT_WEBHOOK_URL sink below (inert unset);
+// no provider-cap caller/source yet.
 // null = malformed, do-not-reconcile (never resolves live alerts);
 // [] = healthy/ineligible (resolves). Payloads are allowlisted
 // money/token/bps metadata only; content fields refuse the whole
@@ -464,17 +465,87 @@ export interface AlertPort {
   raise?(alert: Alert): Promise<boolean>;
 }
 
-/** Webhook delivery for alerts (ALERT_WEBHOOK_URL, CONTRIBUTING.md:
- * a secret, unset by default). Only an https URL is accepted; any
- * other value means no delivery (null). The body is the allowlisted
- * alert only (kind/severity/source/scope/payload: money figures and
- * ids, never user content). Delivery is best-effort: the durable
- * record is the D1 alert row, so a failed POST throws to the caller
- * and never un-pauses anything. */
-export function createWebhookAlertSink(
-  url: unknown,
-  fetchFn: typeof fetch = fetch,
-): ((alert: Alert) => Promise<void>) | null {
+/** External alert sink (ALERT_WEBHOOK_URL, a secret, unset by
+ * default = inert, nothing is sent). Only a public https URL is
+ * accepted: credentials, fragments, localhost/.local/.internal
+ * and private/reserved IP literals are refused whole (null =
+ * no delivery, never a fallback destination). Redirects are
+ * never followed. The body is one allowlisted alert only —
+ * kind/severity/source/scope plus money/token/id payload
+ * fields; any other shape (content keys included) is refused
+ * before fetch, so a junk alert can never leak user content
+ * to the sink. Delivery is bounded and best-effort AFTER the
+ * durable D1 row: a failed POST throws alert_sink_failed to
+ * the caller and never un-pauses or resolves anything. */
+export const ALERT_SINK_TIMEOUT_MS = 1_000;
+export type AlertSink = (alert: Alert) => Promise<void>;
+
+const ALERT_SOURCES = new Set([
+  "pool_status", "cache", "provider",
+  "provider_deepseek", "provider_fireworks",
+]);
+const ALERT_PAYLOAD_KEYS = new Set([
+  "cap_micro_usd", "ceiling_micro_usd", "used_micro_usd",
+  "input_tokens", "cached_tokens", "hit_rate_bps",
+  "window_hit_rate_bps", "code", "route", "request_id",
+  "overage_micro_usd", "reserved_micro_usd",
+  "provider_reported_micro_usd", "paid_pause",
+]);
+
+/** One alert, snapshot-read once and allowlist-validated for
+ * external delivery; null = refuse whole, send nothing. */
+export function validateExternalAlert(input: unknown): Alert | null {
+  const a = snapshot(input);
+  if (!a) return null;
+  if (Object.keys(a).some((k) =>
+    !["kind", "severity", "source", "scope", "payload"].includes(k))) {
+    return null;
+  }
+  if (typeof a.kind !== "string" ||
+      !/^[a-z0-9_]{1,64}$/.test(a.kind)) return null;
+  if (a.severity !== "warning" && a.severity !== "critical") return null;
+  if (typeof a.source !== "string" || !ALERT_SOURCES.has(a.source)) {
+    return null;
+  }
+  if (typeof a.scope !== "string" || a.scope.length < 1 ||
+      a.scope.length > 128 ||
+      !/^[A-Za-z0-9][A-Za-z0-9._\-/:]*$/.test(a.scope) ||
+      a.scope.includes("//") || a.scope.includes("..")) return null;
+  const payload = a.payload;
+  if (typeof payload !== "object" || payload === null ||
+      Array.isArray(payload)) return null;
+  const entries = Object.entries(payload as Record<string, unknown>);
+  if (entries.length > ALERT_PAYLOAD_KEYS.size) return null;
+  const clean: Record<string, number | string> = {};
+  for (const [k, v] of entries) {
+    if (!ALERT_PAYLOAD_KEYS.has(k)) return null;
+    if (typeof v === "number") {
+      if (!Number.isSafeInteger(v) || v < 0) return null;
+      clean[k] = v;
+    } else if (k === "code" &&
+        (v === "cumulative" || v === "window" || v === "both")) {
+      clean[k] = v;
+    } else if (k === "paid_pause" &&
+        (v === "paused" || v === "already_paused" ||
+         v === "write_failed")) {
+      clean[k] = v;
+    } else if (k === "route" && saneRoute(v)) {
+      clean[k] = v;
+    } else if (k === "request_id" && typeof v === "string" &&
+        /^[A-Za-z0-9._:-]{1,128}$/.test(v)) {
+      clean[k] = v;
+    } else {
+      return null;
+    }
+  }
+  return {
+    kind: a.kind, severity: a.severity,
+    source: a.source as Alert["source"], scope: a.scope,
+    payload: clean,
+  };
+}
+
+function publicHttpsTarget(url: unknown): string | null {
   if (typeof url !== "string" || url.length === 0 || url.length > 2048) {
     return null;
   }
@@ -484,25 +555,87 @@ export function createWebhookAlertSink(
   } catch {
     return null;
   }
-  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+  if (parsed.protocol !== "https:" || parsed.username ||
+      parsed.password || parsed.hash) return null;
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host || host === "localhost" || host.endsWith(".localhost") ||
+      host.endsWith(".local") || host.endsWith(".internal") ||
+      (!host.includes(".") && !host.includes(":"))) return null;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const o = v4.slice(1).map(Number);
+    if (o.some((n) => n > 255)) return null;
+    const [a, b] = o as [number, number, number, number];
+    if (a === 0 || a === 10 || a === 127 || a >= 224 ||
+        (a === 100 && b >= 64 && b <= 127) ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && (b === 0 || b === 88 || b === 168)) ||
+        (a === 198 && (b === 18 || b === 19 || b === 51)) ||
+        (a === 203 && b === 0)) return null;
+  } else if (host.includes(":")) {
+    // IPv6 literal: only global unicast 2000::/3 is public.
+    const first = host.split(":")[0] ?? "";
+    const head = first === "" ? 0 : Number.parseInt(first, 16);
+    if (!Number.isInteger(head) || head < 0x2000 || head > 0x3fff) {
+      return null;
+    }
+  } else if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/
+      .test(host)) {
     return null;
   }
-  const target = parsed.toString();
+  return parsed.toString();
+}
+
+/** Public config view: configured/invalid only, the URL (a
+ * secret) is never echoed. Unset = inert, delivery off. */
+export function alertSinkConfigView(url: unknown) {
+  const configured = publicHttpsTarget(url) !== null;
+  const present = typeof url === "string" && url.length > 0;
+  return {
+    external_sink_wired: true,
+    delivery_enabled: configured,
+    configured,
+    invalid: present && !configured,
+    inert_default: true,
+    transitions_only: true,
+  };
+}
+
+export function createWebhookAlertSink(
+  url: unknown,
+  fetchFn: typeof fetch = fetch,
+  options: { timeoutMs?: number } = {},
+): AlertSink | null {
+  const target = publicHttpsTarget(url);
+  if (target === null) return null;
+  const timeoutMs = (options as { timeoutMs?: unknown } | null)
+    ?.timeoutMs;
+  if (timeoutMs !== undefined &&
+      (!Number.isSafeInteger(timeoutMs) ||
+       (timeoutMs as number) < 1 ||
+       (timeoutMs as number) > ALERT_SINK_TIMEOUT_MS)) {
+    return null;
+  }
+  const bound = timeoutMs === undefined
+    ? ALERT_SINK_TIMEOUT_MS : (timeoutMs as number);
+  if (typeof fetchFn !== "function") return null;
   return async (alert: Alert) => {
-    const body = JSON.stringify({
-      service: "busker",
-      kind: alert.kind,
-      severity: alert.severity,
-      source: alert.source,
-      scope: alert.scope,
-      payload: alert.payload,
-    });
-    const res = await fetchFn(target, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body,
-      signal: AbortSignal.timeout(5000),
-    });
+    const clean = validateExternalAlert(alert);
+    if (!clean) throw new Error("alert_sink_refused");
+    let res: Response;
+    try {
+      res = await fetchFn(target, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ service: "busker", ...clean }),
+        redirect: "manual",
+        signal: AbortSignal.timeout(bound),
+      });
+    } catch {
+      throw new Error("alert_sink_failed");
+    }
+    try { await res.body?.cancel(); } catch { /* already closed */ }
     if (!res.ok) throw new Error(`alert webhook ${res.status}`);
   };
 }
@@ -521,8 +654,12 @@ interface AlertDb {
  * D1-backed alert state (migration 0010): dedupe by
  * source:kind:scope, [] resolves that source's active alerts, null
  * reconciles nothing, unacked unresolved critical blocks the paid
- * gate. Broken store throws; the caller fails paid closed. Sink /
- * external delivery is still not configured here.
+ * gate. Broken store throws; the caller fails paid closed. An
+ * optional external sink is notified only on transitions (new,
+ * resolved-then-active again, warning escalated to critical)
+ * after the durable row lands; repeat observes never re-send.
+ * Reactivation/escalation clears any prior ack, so a standing
+ * critical blocks the paid gate again until re-acked.
  */
 async function observeD1(
   db: AlertDb,
@@ -530,14 +667,27 @@ async function observeD1(
   source: Alert["source"],
   alerts: Alert[],
   scope?: string,
-): Promise<void> {
+): Promise<Alert[]> {
   const now = nowMs();
   const seen = new Set<string>();
+  const transitions: Alert[] = [];
   for (const alert of alerts) {
     if (alert.source !== source) continue;
     if (scope !== undefined && alert.scope !== scope) continue;
     const key = `${alert.source}:${alert.kind}:${alert.scope}`;
     seen.add(key);
+    const prior = await db
+      .prepare(
+        `SELECT severity, resolved_at_ms FROM alert_state
+          WHERE alert_key = ?`,
+      )
+      .bind(key)
+      .first<{ severity: string; resolved_at_ms: number | null }>();
+    if (!prior || prior.resolved_at_ms !== null ||
+        (prior.severity === "warning" &&
+         alert.severity === "critical")) {
+      transitions.push(alert);
+    }
     await db
       .prepare(
         `INSERT INTO alert_state
@@ -548,6 +698,18 @@ async function observeD1(
            severity = excluded.severity,
            payload_json = excluded.payload_json,
            last_seen_ms = excluded.last_seen_ms,
+           ack_by = CASE WHEN alert_state.resolved_at_ms IS NOT NULL
+             OR (alert_state.severity = 'warning'
+                 AND excluded.severity = 'critical')
+             THEN NULL ELSE alert_state.ack_by END,
+           ack_reason = CASE WHEN alert_state.resolved_at_ms IS NOT NULL
+             OR (alert_state.severity = 'warning'
+                 AND excluded.severity = 'critical')
+             THEN NULL ELSE alert_state.ack_reason END,
+           ack_at_ms = CASE WHEN alert_state.resolved_at_ms IS NOT NULL
+             OR (alert_state.severity = 'warning'
+                 AND excluded.severity = 'critical')
+             THEN NULL ELSE alert_state.ack_at_ms END,
            resolved_at_ms = NULL`,
       )
       .bind(
@@ -590,12 +752,13 @@ async function observeD1(
         .run();
     }
   }
+  return transitions;
 }
 
 export function createD1AlertStore(
   db: AlertDb,
   nowMs: () => number = () => Date.now(),
-  options: { observeTimeoutMs?: number } = {},
+  options: { observeTimeoutMs?: number; sink?: AlertSink | null } = {},
 ): AlertPort & {
   raise(alert: Alert): Promise<boolean>;
   ack(key: string, by: string, reason: string): Promise<boolean>;
@@ -606,11 +769,32 @@ export function createD1AlertStore(
     (options as { observeTimeoutMs?: unknown } | null)
       ?.observeTimeoutMs,
   );
+  const sink = (options as { sink?: unknown } | null)?.sink;
+  if (sink !== undefined && sink !== null &&
+      typeof sink !== "function") {
+    throw new Error("alert_bad_sink");
+  }
+  const deliver = async (alerts: Alert[]): Promise<void> => {
+    if (!sink || alerts.length === 0) return;
+    let failed = false;
+    for (const alert of alerts) {
+      try {
+        await (sink as AlertSink)(alert);
+      } catch {
+        failed = true;
+      }
+    }
+    if (failed) throw new Error("alert_sink_failed");
+  };
   return {
     async observe(source, alerts, scope) {
       if (alerts === null) return;
       await boundedObserve(
-        observeD1(db, nowMs, source, alerts, scope),
+        (async () => {
+          const transitions =
+            await observeD1(db, nowMs, source, alerts, scope);
+          await deliver(transitions);
+        })(),
         observeTimeoutMs,
       );
     },
@@ -640,7 +824,9 @@ export function createD1AlertStore(
           now,
         )
         .first<{ alert_key: string }>();
-      return row !== null && row !== undefined;
+      const created = row !== null && row !== undefined;
+      if (created) await deliver([alert]);
+      return created;
     },
     async paidGateBlocked() {
       const row = await db

@@ -66,7 +66,11 @@ import { createD1ActiveFreeCounter } from "./active-free.ts";
 import { loadRuntimeConfig, waitlistView } from "./runtime-config.ts";
 import { handleWaitlistJoin } from "./waitlist-join.ts";
 import { createGuestQuotaPort } from "./guest-quota.ts";
-import { createD1AlertStore, createWebhookAlertSink } from "./alerts.ts";
+import {
+  alertSinkConfigView,
+  createD1AlertStore,
+  createWebhookAlertSink,
+} from "./alerts.ts";
 import { createKvPaidPauseWriter, OverCapGuard } from "./over-cap-guard.ts";
 import { SessionTracker } from "./session.ts";
 import { createD1UsageLedger } from "./usage-ledger.ts";
@@ -140,7 +144,9 @@ export { AbuseLimiter } from "./abuse-limiter.ts";
 // provider_over_cap settle raises a critical alert and pauses paid
 // via KV pool_enabled:false + paid_enabled:false, which also stops
 // Plus paid (src/over-cap-guard.ts); external alert
-// delivery is ALERT_WEBHOOK_URL (https only, unset = none).
+// delivery is ALERT_WEBHOOK_URL (public https only, unset =
+// inert): over-cap via the guard, pool/cache/provider-cap
+// alert transitions via the D1 store sink in routeDeps.
 // Prepaid/active/config (src/prepaid.ts, src/active-free.ts,
 // src/runtime-config.ts, migration 0009): prepaid manual-only
 // caps ($1/day, $10/mo, auto-recharge unstoreable, frozen on
@@ -240,7 +246,14 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
       namespace: env.GUEST_QUOTA,
       hmacSecret: env.SESSION_JWT_SECRET || undefined,
     }),
-    alerts: createD1AlertStore(env.DB),
+    // External alert sink: ALERT_WEBHOOK_URL unset/invalid =
+    // inert (null sink, nothing sent); when set, pool/cache/
+    // provider-cap transitions deliver after the D1 row.
+    // Over-cap keeps its own notify (guard above) so it is
+    // never double-sent through this store.
+    alerts: createD1AlertStore(env.DB, () => Date.now(), {
+      sink: createWebhookAlertSink(env.ALERT_WEBHOOK_URL),
+    }),
     dailyCapUsdMicros: runtime.valid ? runtime.dailyCapUsdMicros : 0,
     overCapGuard: overCapGuardFor(env),
     // usage_ledger writer feeding transparency cache metrics.
@@ -411,6 +424,10 @@ export default {
           // Entitlement grant writer terms: mock/operator-comp
           // only, writer hard-disabled, no payment/spend.
           entitlement_grant: entitlementGrantConfigView(),
+          // External alert sink terms: wired, inert unless
+          // ALERT_WEBHOOK_URL is a public https URL; the URL
+          // itself is a secret and never echoed here.
+          alerts: alertSinkConfigView(env.ALERT_WEBHOOK_URL),
           models: [],
         }),
         {
