@@ -186,6 +186,15 @@ export interface RouteDeps {
    */
   poolEnabled?: boolean;
   /**
+   * Runtime paid flag (src/runtime-config.ts paidEnabled, KV
+   * paid_enabled; ADR-0009 amendment). Index always sets it from KV
+   * (garbled = false, fail closed); omitted only in unit tests.
+   * False stops EVERY paid provider route regardless of tier (Free,
+   * Guest and Plus) with 503 paid_paused; BYOK and promo are handled
+   * before this gate and never see it. Any non-boolean fails closed.
+   */
+  paidEnabled?: boolean;
+  /**
    * Guest quota (src/guest-quota.ts). Index always sets it (absent
    * DO/secret fails closed inside the port); omitted only in unit
    * tests of the pool logic, where paid guest then fails closed.
@@ -1017,6 +1026,49 @@ export async function handleCompletions(
     });
   }
 
+  // Paid pause (ADR-0009 amendment, over-cap): every paid provider
+  // route, any tier, Plus included. BYOK and promo returned above,
+  // so they never reach this. Two sources, either one closes paid:
+  // the KV paid_enabled flag (durable, all isolates) and the
+  // over-cap guard's in-isolate latch (a pause/alert write failed).
+  let paidFlag: unknown;
+  try {
+    paidFlag = deps.paidEnabled;
+  } catch {
+    paidFlag = false;
+  }
+  if (paidFlag !== undefined && paidFlag !== true) {
+    return json(
+      {
+        error: "paid_paused",
+        message: "Paid models are paused by the operator; promo and BYOK still work.",
+        fallback: ["promo", "byok"],
+      },
+      503,
+    );
+  }
+  let overCapLatched = false;
+  try {
+    const guard = deps.overCapGuard;
+    if (guard) {
+      const blocked = guard.paidBlocked;
+      if (typeof blocked !== "function") throw new Error("junk guard");
+      overCapLatched = blocked.call(guard) !== false;
+    }
+  } catch {
+    overCapLatched = true;
+  }
+  if (overCapLatched) {
+    return json(
+      {
+        error: "paid_paused_over_cap",
+        message: "Paid models are paused after a provider overspend; promo and BYOK still work.",
+        fallback: ["promo", "byok"],
+      },
+      503,
+    );
+  }
+
   if (claims?.tier === "plus") {
     // Plus pays its own way and never draws the sponsor pool.
     let plusProvider: ProviderPort | null = null;
@@ -1124,30 +1176,6 @@ export async function handleCompletions(
         fallback: ["promo", "byok"],
       },
       402,
-    );
-  }
-  // Over-cap latch: a provider_over_cap whose pause/alert write
-  // failed keeps paid Free/Guest closed in this isolate (fail
-  // closed; the durable records cover other isolates).
-  let overCapLatched = false;
-  try {
-    const guard = deps.overCapGuard;
-    if (guard) {
-      const blocked = guard.paidBlocked;
-      if (typeof blocked !== "function") throw new Error("junk guard");
-      overCapLatched = blocked.call(guard) !== false;
-    }
-  } catch {
-    overCapLatched = true;
-  }
-  if (overCapLatched) {
-    return json(
-      {
-        error: "paid_paused_over_cap",
-        message: "Paid models are paused after a provider overspend; promo and BYOK still work.",
-        fallback: ["promo", "byok"],
-      },
-      503,
     );
   }
   // Unacked critical alert blocks paid Free/Guest (never BYOK/Plus/

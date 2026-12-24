@@ -146,6 +146,7 @@ test("auto-pause writes pool_enabled:false + reason; both parsers read it closed
   const stored = kv.current();
   assert.ok(stored);
   assert.equal(stored.pool_enabled, false);
+  assert.equal(stored.paid_enabled, false, "every paid tier, Plus included");
   assert.equal(stored.paused, false, "only paid is paused, not BYOK/promo");
   assert.equal(
     stored.paid_pause_reason,
@@ -156,27 +157,52 @@ test("auto-pause writes pool_enabled:false + reason; both parsers read it closed
   const runtime = await loadRuntimeConfig({ CONFIG: kv.kv });
   assert.equal(runtime.valid, true);
   assert.equal(runtime.poolEnabled, false);
+  assert.equal(runtime.paidEnabled, false);
+  assert.equal(runtime.paused, false);
   // Kill-switch parser agrees: value is valid and not garbled-paused.
   const ks = await loadKillSwitchConfig({ CONFIG: kv.kv, SIGNUPS_ENABLED: "false", MODEL_ROUTES_DISABLED: "" });
   assert.equal(ks.paused, false);
 });
 
 test("pause is never undone by the guard (manual resume only)", async () => {
-  const kv = fakeKv({ ...SEEDED, pool_enabled: false, paid_pause_reason: "provider_over_cap request_id=res-0 overage_usd_micros=1 at=x" });
-  const writer = createKvPaidPauseWriter(kv.kv);
+  // Both pool and paid already off: nothing to write, first reason kept.
+  const both = fakeKv({ ...SEEDED, pool_enabled: false, paid_enabled: false, paid_pause_reason: "provider_over_cap request_id=res-0 overage_usd_micros=1 at=x" });
+  const writer = createKvPaidPauseWriter(both.kv);
   assert.equal(await writer.pausePaid("provider_over_cap request_id=res-2 overage_usd_micros=5 at=y"), "already_paused");
-  assert.equal(kv.calls.put, 0);
-  assert.equal(kv.current()?.pool_enabled, false);
-  assert.match(String(kv.current()?.paid_pause_reason), /res-0/, "first reason kept");
+  assert.equal(both.calls.put, 0);
+  assert.equal(both.current()?.pool_enabled, false);
+  assert.equal(both.current()?.paid_enabled, false);
+  assert.match(String(both.current()?.paid_pause_reason), /res-0/, "first reason kept");
+  // Pool off (e.g. an earlier pause or an operator) but paid still
+  // on: Plus would keep spending, so paid_enabled is written off;
+  // the first reason is still kept and nothing is turned back on.
+  const poolOnly = fakeKv({ ...SEEDED, pool_enabled: false, paid_pause_reason: "provider_over_cap request_id=res-0 overage_usd_micros=1 at=x" });
+  assert.equal(await createKvPaidPauseWriter(poolOnly.kv).pausePaid("provider_over_cap request_id=res-2 overage_usd_micros=5 at=y"), "paused");
+  assert.equal(poolOnly.calls.put, 1);
+  assert.equal(poolOnly.current()?.pool_enabled, false);
+  assert.equal(poolOnly.current()?.paid_enabled, false);
+  assert.equal(poolOnly.current()?.paused, false, "never the global pause");
+  assert.match(String(poolOnly.current()?.paid_pause_reason), /res-0/);
 });
 
-test("KV writer: absent key / garbled value are already closed, never overwritten", async () => {
-  for (const initial of [null, { paused: "yes" }, { ...SEEDED, surprise: 1 }]) {
+test("KV writer: garbled value is already closed and never overwritten; absent key cannot be paused (throws -> latch)", async () => {
+  for (const initial of [{ paused: "yes" }, { ...SEEDED, surprise: 1 }, { ...SEEDED, paid_enabled: "false" }]) {
     const kv = fakeKv(initial);
     const out = await createKvPaidPauseWriter(kv.kv).pausePaid("provider_over_cap x");
     assert.equal(out, "already_paused");
     assert.equal(kv.calls.put, 0);
   }
+  // Absent key = bootstrap: Plus would be open and there is no
+  // seeded value to add paid_enabled:false to (seeding would drop
+  // bootstrap vars), so the writer refuses and the guard latches.
+  const absent = fakeKv(null);
+  await assert.rejects(createKvPaidPauseWriter(absent.kv).pausePaid("provider_over_cap x"));
+  assert.equal(absent.calls.put, 0);
+  const guard = new OverCapGuard({ alerts: memoryAlerts().port, pause: createKvPaidPauseWriter(absent.kv) });
+  const v = await guard.onProviderOverCap(event("res-abs"));
+  assert.equal(v.pause, "write_failed");
+  assert.equal(v.alert, "raised");
+  assert.equal(guard.paidBlocked(), true);
 });
 
 test("paid_pause_reason: junk fails the whole KV value closed in both parsers", () => {

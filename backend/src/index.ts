@@ -83,7 +83,8 @@ export { GuestQuota } from "./guest-quota.ts";
 // real pool status and an unacked critical blocks paid Free/Guest,
 // and ledger events (src/ledger.ts, audit-only) stay inert. A
 // provider_over_cap settle raises a critical alert and pauses paid
-// via KV pool_enabled:false (src/over-cap-guard.ts); external alert
+// via KV pool_enabled:false + paid_enabled:false, which also stops
+// Plus paid (src/over-cap-guard.ts); external alert
 // delivery is ALERT_WEBHOOK_URL (https only, unset = none).
 // Prepaid/active/config (src/prepaid.ts, src/active-free.ts,
 // src/runtime-config.ts, migration 0009): prepaid manual-only
@@ -146,6 +147,9 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
     sessionTracker: sessionTracker,
     // KV pool flag, fail closed: absent/garbled KV = pool off.
     poolEnabled: runtime.valid && runtime.poolEnabled,
+    // KV paid flag, fail closed: garbled KV = every paid route off
+    // (Plus included); absent key / absent field = not paused.
+    paidEnabled: runtime.valid && runtime.paidEnabled,
     loadActiveFreeUsers: () =>
       activeFree.countActiveFreeUsers(new Date().toISOString().slice(0, 10)),
     guestQuota: createGuestQuotaPort({

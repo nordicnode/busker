@@ -4,19 +4,23 @@
 // reservation, but the excess was real spend outside the pool. That
 // is a money incident, not routine, so the guard:
 //
-// 1. pauses paid models through the existing runtime flag: the KV
-//    kill-switch value gets pool_enabled:false (paid Free/Guest stop;
-//    promo and BYOK keep working) plus a paid_pause_reason naming the
-//    request id and the overage (ids and money only, never content);
+// 1. pauses paid models through the existing runtime flags: the KV
+//    kill-switch value gets pool_enabled:false AND paid_enabled:false
+//    (every paid provider route stops, Free/Guest AND Plus; paused
+//    stays false so the $0 promo route and BYOK keep working) plus a
+//    paid_pause_reason naming the request id and the overage (ids
+//    and money only, never content);
 // 2. raises a CRITICAL alert (source "provider", kind
 //    provider_over_cap, scope per request) through the alerts module.
 //    An unacked critical already blocks the paid gate in routes.ts,
 //    across isolates, immediately (KV takes about a minute);
 // 3. delivers the alert to ALERT_WEBHOOK_URL when one is configured.
 //
-// Resume is manual only: an operator writes pool_enabled:true (and
-// drops the reason) in KV AND acks the alert (hal|mikey + reason).
-// Nothing here ever un-pauses.
+// Resume is manual only: an operator writes paid_enabled:true (or
+// removes it) and pool_enabled:true, drops the reason, in KV AND
+// acks the alert (hal|mikey + reason). Plus resumes on the KV write
+// (the alert gate never applied to Plus); Free/Guest also need the
+// ack. Nothing here ever un-pauses.
 //
 // Idempotent per request: an in-isolate memo answers a replay with
 // the first verdict; across isolates the alert insert is ON CONFLICT
@@ -25,7 +29,7 @@
 //
 // Fail closed: if the pause write or the alert write fails (or the
 // port is missing), the guard latches paidBlocked() for the life of
-// the isolate, so routes.ts refuses paid Free/Guest here even before
+// the isolate, so routes.ts refuses paid (every tier) here even before
 // any durable record lands. The latch clears only with the isolate;
 // the durable records (if either landed) keep paid paused elsewhere.
 
@@ -274,13 +278,19 @@ export class OverCapGuard implements OverCapGuardPort {
 }
 
 /** KV writer for the paid pause: read the live kill-switch value,
- * set pool_enabled:false and paid_pause_reason, write it back.
- * - key absent: bootstrap already has the pool off -> already_paused
- *   (never seeds the key, which would drop bootstrap vars);
- * - present but garbled: both parsers already fail closed (pool
- *   off) -> already_paused, operator data left untouched;
- * - pool_enabled already not true -> already_paused (first reason
- *   kept, idempotent across isolates);
+ * set pool_enabled:false AND paid_enabled:false (every paid route,
+ * Plus included; `paused` untouched so BYOK and $0 promo keep
+ * working) plus paid_pause_reason, and write it back.
+ * - key absent (bootstrap): there is no seeded value to add the
+ *   pause to, and seeding one would drop the bootstrap vars, so the
+ *   write cannot be made -> throws (the guard latches paid closed in
+ *   this isolate; the critical alert still blocks Free/Guest);
+ * - present but garbled: both parsers already fail closed (paused,
+ *   pool and paid off) -> already_paused, operator data untouched;
+ * - pool_enabled and paid_enabled both already off -> already_paused
+ *   (first reason kept, idempotent across isolates);
+ * - only one of them off (e.g. pool turned off by an operator with
+ *   Plus still live) -> both written off; an existing reason is kept;
  * - read or write error -> throws (the guard fails closed).
  * The written value is re-validated with the runtime parser before
  * the put, so the guard can never write a value that parses open. */
@@ -289,17 +299,22 @@ export function createKvPaidPauseWriter(kv: KVNamespace): PaidPauseWriter {
     async pausePaid(reason: string): Promise<PausePaidOutcome> {
       if (!isValidPaidPauseReason(reason)) throw new Error("bad reason");
       const stored: unknown = await kv.get(KILL_SWITCH_KV_KEY, { type: "json" });
-      if (stored === null) return "already_paused";
+      if (stored === null) {
+        throw new Error("kill-switch not seeded: paid pause cannot be recorded");
+      }
       const current = parseRuntimeConfig(stored);
-      if (!current.valid || !current.poolEnabled) return "already_paused";
+      if (!current.valid) return "already_paused";
+      if (!current.poolEnabled && !current.paidEnabled) return "already_paused";
+      const prior = (stored as Record<string, unknown>).paid_pause_reason;
       const next = {
         ...(stored as Record<string, unknown>),
         pool_enabled: false,
-        paid_pause_reason: reason,
+        paid_enabled: false,
+        paid_pause_reason: isValidPaidPauseReason(prior) ? prior : reason,
       };
       const check = parseRuntimeConfig(next);
-      if (!check.valid || check.poolEnabled) {
-        throw new Error("pause value would not parse closed");
+      if (!check.valid || check.poolEnabled || check.paidEnabled || check.paused) {
+        throw new Error("pause value would not parse closed for paid only");
       }
       await kv.put(KILL_SWITCH_KV_KEY, JSON.stringify(next));
       return "paused";

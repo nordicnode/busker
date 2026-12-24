@@ -68,6 +68,18 @@ export const KILL_SWITCH_KV_KEY = "kill-switch";
  * enables anything: resuming is an operator write of
  * pool_enabled:true (and removing the reason). */
 export const PAID_PAUSE_REASON_MAX = 256;
+
+/** Optional `paid_enabled` in the KV value (ADR-0009 amendment,
+ * 2026-12-23): `false` stops EVERY paid provider route regardless
+ * of tier (Free, Guest AND Plus), while `paused` stays false so BYOK
+ * (byok_direct) and the $0 promo route keep working. Absent = paid
+ * not separately paused (pre-flag KV stays valid). Any non-boolean
+ * is garbled and fails the whole value closed in both parsers.
+ * Written by the over-cap guard together with pool_enabled:false;
+ * resume is an operator write of paid_enabled:true (or removing
+ * it), nothing in code ever sets it back. Enforced in routes.ts
+ * through RouteDeps.paidEnabled (runtime-config.ts paidEnabled). */
+export const PAID_ENABLED_KV_FIELD = "paid_enabled";
 export function isValidPaidPauseReason(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -169,6 +181,7 @@ function parseKillSwitchOverrideInner(
     "disabled_routes",
     "model_routes_disabled",
     "paid_pause_reason",
+    "paid_enabled",
   ];
   for (const key of Object.keys(raw)) {
     if (!known.includes(key)) return FAIL_CLOSED;
@@ -182,6 +195,7 @@ function parseKillSwitchOverrideInner(
   const disabledRaw = raw.disabled_routes;
   const legacyRaw = raw.model_routes_disabled;
   const pauseReason = raw.paid_pause_reason;
+  const paidFlag = raw.paid_enabled;
   const disabledValue = Array.isArray(disabledRaw)
     ? [...disabledRaw] : disabledRaw;
   const legacyRoutesValue = Array.isArray(legacyRaw)
@@ -193,7 +207,7 @@ function parseKillSwitchOverrideInner(
       JSON.stringify({
         paused: pausedValue, signups: signupsValue, poolFlag: poolValue,
         adsFlag: adsValue, capValue: cap,
-        disabledValue, legacyRoutesValue, pauseReason,
+        disabledValue, legacyRoutesValue, pauseReason, paidFlag,
       }),
     ).length;
   } catch {
@@ -203,7 +217,7 @@ function parseKillSwitchOverrideInner(
   if (pauseReason !== undefined && !isValidPaidPauseReason(pauseReason)) {
     return FAIL_CLOSED;
   }
-  for (const flag of [signupsValue, poolValue, adsValue]) {
+  for (const flag of [signupsValue, poolValue, adsValue, paidFlag]) {
     if (flag !== undefined && typeof flag !== "boolean") return FAIL_CLOSED;
   }
   if (cap !== undefined) {
