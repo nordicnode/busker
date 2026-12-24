@@ -40,6 +40,7 @@ import {
   validateCreative,
 } from "./house.mjs";
 import { adsNext, sanitizeCoarseTags } from "./next.mjs";
+import { classifyCreative } from "./suppression.mjs";
 
 export const WATERFALL_TIERS = Object.freeze([
   "direct",
@@ -91,7 +92,8 @@ const creativeType = (c) =>
 function approvedHouse(creatives) {
   if (!Array.isArray(creatives)) return [];
   return creatives
-    .filter((c) => creativeType(c) === "house" && !validateCreative(c).length)
+    .filter((c) => creativeType(c) === "house" &&
+      !classifyCreative(c).suppressed && !validateCreative(c).length)
     .map(normalizeCreative);
 }
 

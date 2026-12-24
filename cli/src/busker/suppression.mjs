@@ -33,7 +33,11 @@
 // overlay.mjs renderHouseAd/renderableHouseAd instead. Core
 // classification is verbatim from the Space package.
 
-import { renderHouseAd, renderableHouseAd } from "./overlay.mjs";
+import {
+  houseAdEligibility,
+  renderHouseAd,
+  renderableHouseAd,
+} from "./overlay.mjs";
 
 export const SUPPRESSED_TYPES = Object.freeze([
   "direct",
@@ -200,10 +204,18 @@ export function guardedRenderSlot(creative, opts = {}) {
 
 // Selection with the guard in front. Suppressed creatives join
 // `rejected` as not_house_creative (backend parity) with their
-// suppression reason; the first allowed creative that is renderable
-// as a house ad (overlay rules: type house, https, non-placeholder)
-// is selected. Nothing renderable serves nothing.
-export function guardedNextAd({ creatives = [], link = true } = {}) {
+// suppression reason. When the host supplies session facts
+// (plan/tier, route, turnCount, viewableTodayHouseTotal, width),
+// eligibility is houseAdEligibility's exactly — Plus/BYOK,
+// first 3 turns and cap 6 hide the slot (Space153 parity);
+// omitted facts keep the legacy selection-only shape. The first
+// allowed creative that is renderable as a house ad (overlay
+// rules: type house, https, non-placeholder) is selected, or
+// index/after picks among renderable creatives. Nothing
+// renderable serves nothing.
+export function guardedNextAd(input = {}) {
+  const src = input && typeof input === "object" ? input : {};
+  const { creatives = [], link = true } = src;
   const guard = guardCreatives(creatives);
   if (guard.reasons.length)
     return {
@@ -213,18 +225,67 @@ export function guardedNextAd({ creatives = [], link = true } = {}) {
   const rejected = guard.suppressed.map((s) => ({
     id: s.id, errors: ["not_house_creative", s.reason],
   }));
-  for (const creative of guard.allowed) {
-    if (renderableHouseAd(creative)) {
+  const hasSession = ["plan", "tier", "route", "turnCount",
+    "viewableTodayHouseTotal", "viewableToday", "width"]
+    .some((f) => src[f] !== undefined);
+  if (hasSession) {
+    const gate = houseAdEligibility({
+      enabled: src.enabled ?? true,
+      killSwitch: src.killSwitch ?? false,
+      tier: src.plan ?? src.tier ?? "guest",
+      route: src.route,
+      turnCount: src.turnCount ?? 4,
+      viewableToday: src.viewableTodayHouseTotal ??
+        src.viewableToday ?? 0,
+    });
+    if (!gate.eligible)
       return {
-        eligible: true, reasons: [], creativeId: safeId(creative),
-        row: renderHouseAd(creative, { link }),
-        rejected, suppressed: guard.suppressed,
+        eligible: false, reasons: [gate.reason], creativeId: null,
+        row: null, rejected, suppressed: guard.suppressed,
       };
-    }
-    rejected.push({ id: safeId(creative), errors: ["not_approved"] });
+    if (src.width !== undefined &&
+        (!Number.isFinite(src.width) || src.width < 32))
+      return {
+        eligible: false, reasons: ["width_below_32"],
+        creativeId: null, row: null, rejected,
+        suppressed: guard.suppressed,
+      };
   }
+  const renderable = [];
+  for (const creative of guard.allowed) {
+    if (renderableHouseAd(creative))
+      renderable.push(creative);
+    else
+      rejected.push({
+        id: safeId(creative),
+        errors: [creative?.status !== "approved"
+          ? "not_approved" : "invalid_creative"],
+      });
+  }
+  if (!renderable.length)
+    return {
+      eligible: false, reasons: ["no_approved_creative"],
+      creativeId: null, row: null, rejected,
+      suppressed: guard.suppressed,
+    };
+  const index = Number.isInteger(src.index) ? src.index : 0;
+  let pick = ((index % renderable.length) + renderable.length) %
+    renderable.length;
+  if (src.after !== null && src.after !== undefined) {
+    const at = renderable.findIndex((c) => c.id === src.after);
+    if (at >= 0) pick = (at + 1) % renderable.length;
+  }
+  const creative = renderable[pick];
+  const row = renderHouseAd(creative, {
+    link: src.linkMode ? src.linkMode === "osc8" : link,
+    width: src.width,
+  });
   return {
-    eligible: false, reasons: ["no_approved_creative"], creativeId: null,
-    row: null, rejected, suppressed: guard.suppressed,
+    eligible: row !== null,
+    reasons: row === null ? ["render_suppressed"] : [],
+    creativeId: row === null ? null : safeId(creative),
+    row,
+    rejected,
+    suppressed: guard.suppressed,
   };
 }

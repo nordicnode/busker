@@ -9,6 +9,8 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import { renderHouseAd } from "../src/busker/overlay.mjs";
+import { nextAd } from "../src/busker/ads-command.mjs";
+import { PLACEHOLDER_HOUSE_CREATIVES } from "../src/busker/usage.mjs";
 import {
   SUPPRESSED_TYPES,
   SUPPRESSION_REASONS,
@@ -204,5 +206,52 @@ describe("no outreach/pricing/network surface", () => {
       "child_process",
       "mailto", "sendMail", "outreach(", "quotePrice", "process.env"])
       assert.ok(!src.includes(banned), banned);
+  });
+});
+
+describe("Space153: guard wired into nextAd, eligibility parity", () => {
+  test("approved non-house never renders through nextAd itself", () => {
+    for (const type of SUPPRESSED_TYPES) {
+      const c = approved({ type });
+      assert.equal(nextAd({ creatives: [c], plan: "guest", turnCount: 9, width: 80 }).row,
+        null, type);
+      const d = guardedNextAd({ creatives: [c], plan: "guest", turnCount: 9, width: 80 });
+      assert.equal(d.row, null, type);
+      assert.deepEqual(d.reasons, ["no_approved_creative"], type);
+      assert.deepEqual(d.rejected, [{
+        id: "c1",
+        errors: ["not_house_creative", SUPPRESSION_REASONS[type]],
+      }], type);
+    }
+  });
+
+  test("placeholder launch serves nothing through the guard", () => {
+    const d = guardedNextAd({
+      creatives: PLACEHOLDER_HOUSE_CREATIVES,
+      plan: "guest", turnCount: 9, width: 80,
+    });
+    assert.equal(d.row, null);
+    assert.deepEqual(d.reasons, ["no_approved_creative"]);
+    assert.deepEqual(d.suppressed, []);
+    assert.equal(d.rejected.length, 4);
+    assert.ok(d.rejected.every((r) => r.errors.includes("not_approved")));
+  });
+
+  test("eligibility parity: Plus/BYOK/first-3/cap unchanged", () => {
+    for (const opts of [
+      { plan: "plus" }, { plan: "byok" }, { route: "byok" },
+      { turnCount: 3 }, { viewableTodayHouseTotal: 6 },
+    ]) {
+      const d = guardedNextAd({
+        creatives: [house()], plan: "guest", turnCount: 9,
+        viewableTodayHouseTotal: 0, width: 80, ...opts,
+      });
+      assert.equal(d.row, null, JSON.stringify(opts));
+      assert.equal(d.eligible, false, JSON.stringify(opts));
+    }
+    assert.notEqual(guardedNextAd({
+      creatives: [house()], plan: "guest", turnCount: 9,
+      viewableTodayHouseTotal: 5, width: 80,
+    }).row, null);
   });
 });

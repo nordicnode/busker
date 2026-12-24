@@ -32,13 +32,14 @@
 // or inject revenue/creatives.
 
 import {
-  DAILY_CAP_REASON,
   DAILY_VIEWABLE_CAP,
+  DAILY_CAP_REASON,
   ELIGIBLE_PLANS,
-  FIRST_TURNS_REASON,
-  FIRST_TURNS_SUPPRESSED,
   PLAN_REASON,
+  FIRST_TURNS_SUPPRESSED,
   LABEL,
+  normalizePlan,
+  turnCountReason,
   PLACEHOLDER_HOUSE_CREATIVES,
   VIEWABLE_FOCUS_MS,
   validateCreative,
@@ -160,8 +161,10 @@ export function adsUsage({
   const capReached = viewable >= DAILY_VIEWABLE_CAP;
   const remaining = Math.max(0, DAILY_VIEWABLE_CAP - viewable);
 
-  const planName = typeof plan === "string" && /^[a-z]{1,32}$/.test(plan)
-    ? plan : null;
+  // Same normalization as eligibility (house.normalizePlan):
+  // "Free"/" guest " serve in /next, so they must not read
+  // ineligible here; Plus/BYOK report their normalized name.
+  const planName = normalizePlan(plan);
   const turns = Number.isInteger(turnCount) && turnCount >= 0
     ? turnCount : null;
 
@@ -171,10 +174,14 @@ export function adsUsage({
   let state, reason;
   if (paused) { state = "paused"; reason = "kill_switch"; }
   else if (enabled !== true) { state = "disabled"; reason = "ads_disabled"; }
-  else if (!ELIGIBLE_PLANS.has(planName ?? "")) {
+  else if (!ELIGIBLE_PLANS.has(planName)) {
+    // Free/Guest only — same gate/reason as next/waterfall,
+    // including unknown or missing plan (fail closed).
     state = "ineligible"; reason = PLAN_REASON;
-  } else if (turns !== null && turns <= FIRST_TURNS_SUPPRESSED) {
-    state = "ineligible"; reason = FIRST_TURNS_REASON;
+  } else if (turnCountReason(turnCount) !== null) {
+    // Unknown/junk turn count fails closed like /next
+    // (invalid_turn_count), never reads serving by omission.
+    state = "ineligible"; reason = turnCountReason(turnCount);
   } else if (capReached) { state = "capped"; reason = DAILY_CAP_REASON; }
   else if (!summary.valid) { state = "unavailable"; reason = "invalid_creatives"; }
   else if (summary.servable === 0) {
@@ -218,8 +225,8 @@ export function adsUsage({
 export function formatAdsUsage(report) {
   const r = report ?? adsUsage();
   const lines = [
-    // Disclosure is the LABEL constant, never report data: a forged or
-    // localized report label cannot replace [Ad] (Space137 i18n).
+    // The disclosure label is a module constant, never report data:
+    // a forged/localized report label cannot replace [Ad] here.
     `${LABEL} House ads — usage`,
     `State: ${r.state}${r.reason ? ` (${r.reason})` : ""}`,
     `Today: served ${r.today.served}, viewable ${r.today.viewable}, ` +

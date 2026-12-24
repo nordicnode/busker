@@ -27,12 +27,28 @@
 //   - disabled by default: host must pass enabled:true (HAL flag).
 //     Kill switch overrides enabled. Body fields can never enable
 //     ads, lift the kill switch, or inject creatives. Invalid input
-//     fails closed with a machine-readable reason, never a 500.
+//     fails closed with a machine-readable reason, never a 500;
+//   - plan gate: when the host supplies the session plan (as it
+//     must for /next), Plus/BYOK/junk plans count nothing —
+//     plan_not_free_or_guest, dedupe/cap unconsumed. A body plan
+//     field is ignored both ways. Omitted plan keeps the legacy
+//     counting-shape behavior for existing wiring; hosts should
+//     always supply plan or a Plus/BYOK client can post events;
+//   - route gate (main adaptation): a supplied BYOK/junk route
+//     counts nothing (byok_route_no_ads / route_unknown_no_ads);
+//   - first-turns gate: same shape — a supplied turnCount of
+//     0-3 (first_turns_suppressed) or junk (invalid_turn_count)
+//     counts nothing, dedupe/cap unconsumed; body turnCount is
+//     ignored. Omitted turnCount keeps legacy behavior.
 
 import {
   DAILY_VIEWABLE_CAP,
+  isEligiblePlan,
   isViewable,
+  PLAN_REASON,
   PLACEHOLDER_HOUSE_CREATIVES,
+  routeAdsReason,
+  turnCountReason,
 } from "./house.mjs";
 
 export const ADS_IMPRESSION_PATH = "/v1/ads/impression";
@@ -144,6 +160,9 @@ export function handleAdsImpressionRequest({
   body = {},
   enabled = false,
   killSwitch = false,
+  plan = undefined,
+  route = undefined,
+  turnCount = undefined,
   creatives = PLACEHOLDER_HOUSE_CREATIVES,
   endpoint = null,
 } = {}) {
@@ -162,6 +181,14 @@ export function handleAdsImpressionRequest({
     return reply(200, { counted: false, errors: ["kill_switch"] });
   if (enabled !== true)
     return reply(200, { counted: false, errors: ["ads_disabled"] });
+  if (plan !== undefined && !isEligiblePlan(plan))
+    return reply(200, { counted: false, errors: [PLAN_REASON] });
+  const routeReason = routeAdsReason(route);
+  if (routeReason)
+    return reply(200, { counted: false, errors: [routeReason] });
+  if (turnCount !== undefined && turnCountReason(turnCount) !== null)
+    return reply(200,
+      { counted: false, errors: [turnCountReason(turnCount)] });
   if (!Array.isArray(creatives))
     return reply(422, { counted: false, errors: ["invalid_creatives"] });
   const ep = endpoint ?? createImpressionEndpoint({ creatives });

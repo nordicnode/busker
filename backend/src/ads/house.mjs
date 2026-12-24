@@ -37,6 +37,26 @@ export const DAILY_CAP_REASON = ELIGIBILITY_REASONS.dailyCap;
 export const VIEWABLE_FOCUS_MS = 1000;
 export const MAX_URL_BYTES = 2083;
 export const ELIGIBLE_PLANS = new Set(["free", "guest"]);
+// Single plan-normalization rule for every surface (next,
+// waterfall, usage, impression): trim + lowercase, strict string
+// only — "Free"/" guest " are free/guest, Plus/BYOK/junk never
+// coerce into eligibility. (Space153 selective.)
+export const normalizePlan = (plan) =>
+  typeof plan === "string" && /^[a-z]{1,32}$/.test(plan.trim().toLowerCase())
+    ? plan.trim().toLowerCase()
+    : null;
+export const isEligiblePlan = (plan) =>
+  ELIGIBLE_PLANS.has(normalizePlan(plan));
+// Single first-turns gate for every surface (next, waterfall,
+// usage, impression): turns 0-3 suppressed, junk/missing counts
+// are invalid, never coerced ("4" is not turn 4). Returns the
+// canonical reason, or null from turn 4 on. (Space153 selective.)
+export const turnCountReason = (turnCount) =>
+  !Number.isInteger(turnCount) || turnCount < 0
+    ? "invalid_turn_count"
+    : turnCount <= FIRST_TURNS_SUPPRESSED
+      ? FIRST_TURNS_REASON
+      : null;
 // Ads fund Busker-served inference only. A BYOK route (user's own
 // key, direct to provider, their bill) never carries ads, whatever
 // the account plan says -- a Free account on its own key is BYOK.
@@ -146,9 +166,7 @@ export function isEligible({
   const reasons = [];
   const routeReason = routeAdsReason(route);
   if (routeReason) reasons.push(routeReason);
-  if (typeof plan !== "string" ||
-      !ELIGIBLE_PLANS.has(plan.trim().toLowerCase()))
-    reasons.push(PLAN_REASON);
+  if (!isEligiblePlan(plan)) reasons.push(PLAN_REASON);
   if (!Number.isFinite(turnCount) || turnCount <= FIRST_TURNS_SUPPRESSED) reasons.push(FIRST_TURNS_REASON);
   if (!Number.isFinite(viewableTodayHouseTotal) || viewableTodayHouseTotal < 0 ||
       viewableTodayHouseTotal >= DAILY_VIEWABLE_CAP) reasons.push(DAILY_CAP_REASON);

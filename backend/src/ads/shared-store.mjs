@@ -35,7 +35,11 @@
 
 import {
   DAILY_VIEWABLE_CAP,
+  isEligiblePlan,
+  PLAN_REASON,
   PLACEHOLDER_HOUSE_CREATIVES,
+  routeAdsReason,
+  turnCountReason,
 } from "./house.mjs";
 import {
   createImpressionEndpoint,
@@ -317,6 +321,7 @@ export function createSharedAdsHandlers(deps = {}) {
       hasEligiblePaid: req.hasEligiblePaid === true,
       impressionIdFactory: config.impressionIdFactory ?? null,
       plan: req.plan,
+      route: req.route,
       turnCount: req.turnCount,
       viewableTodayHouseTotal,
       width: req.width,
@@ -336,6 +341,26 @@ export function createSharedAdsHandlers(deps = {}) {
         method: req.method, body: req.body, enabled, killSwitch,
         creatives: Array.isArray(creatives) ? creatives : [],
       });
+    }
+    // Plan gate (host session plan, never body): Plus/BYOK/junk
+    // supplied plans count nothing and never reach the store, so
+    // dedupe/cap stay unconsumed. Omitted plan = legacy behavior.
+    // Route gate likewise for a supplied BYOK/junk route, and the
+    // first-turns gate for a supplied 0-3/junk turnCount.
+    const gateReason =
+      req.plan !== undefined && !isEligiblePlan(req.plan) ? PLAN_REASON
+      : routeAdsReason(req.route)
+        ?? (req.turnCount !== undefined
+          ? turnCountReason(req.turnCount) : null);
+    if (gateReason) {
+      return {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "cache-control": "no-store",
+        },
+        body: { counted: false, errors: [gateReason] },
+      };
     }
     if (storeError) {
       return {

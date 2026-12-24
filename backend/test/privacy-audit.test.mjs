@@ -143,6 +143,7 @@ describe("ads migration schema audit", () => {
     "0012_house_ads_multi_isolate.sql",
     "0013_ads_rate_limit.sql",
     "0013_house_creative_reapproval.sql",
+    "0014_ads_abuse.sql",
   ];
   const sql = ADS_MIGRATIONS
     .map((f) => readFileSync(new URL(f, MIG_DIR), "utf8")).join("\n");
@@ -267,8 +268,11 @@ describe("hostile inputs never read, never echoed", () => {
     for (const c of PLACEHOLDER_HOUSE_CREATIVES)
       assert.ok(!JSON.stringify(res).includes(c.headline),
         "no headline in usage");
-    assert.equal(adsUsage(hostile({ enabled: true, plan: "free" })).state,
-      "placeholder");
+    // Missing turn count fails closed (Space153): junk/omitted
+    // counts read ineligible, never placeholder/serving by omission.
+    const hostileUsage = adsUsage(hostile({ enabled: true, plan: "free" }));
+    assert.equal(hostileUsage.state, "ineligible");
+    assert.equal(hostileUsage.reason, "invalid_turn_count");
   });
 
   test("observability: never-log fields unread and unlogged", () => {
