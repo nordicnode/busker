@@ -15,6 +15,26 @@
 // authorisation first, then this handler is where it lands.
 // Zero-loss: no spend, no pool, no outreach on any path.
 import { WAITLIST_MIN_GITHUB_AGE_DAYS } from "./biz-core-flow.ts";
+import { boundedOp, readBoundedText } from "./bounded-body.ts";
+
+/** PASS 359 selective (nordicnode0012@gmail.com auth
+ * da976c00 body bounded, repo-native, not verbatim): the
+ * signup body was buffered whole by request.text() before
+ * the size check and loadView awaited unbounded. Body
+ * streams under WAITLIST_JOIN_MAX_BODY_BYTES, view races
+ * WAITLIST_RPC_TIMEOUT_MS (lower-only rpcTimeoutMs; junk
+ * config fails closed paused before any dep is called).
+ * Still inert: collects and stores nothing. */
+export const WAITLIST_RPC_TIMEOUT_MS = 2_000;
+
+export function resolveWaitlistRpcTimeoutMs(
+  value: unknown,
+): number | null {
+  if (value === undefined) return WAITLIST_RPC_TIMEOUT_MS;
+  if (!Number.isSafeInteger(value) || (value as number) < 1 ||
+      (value as number) > WAITLIST_RPC_TIMEOUT_MS) return null;
+  return value as number;
+}
 
 export const WAITLIST_JOIN_ROUTE = "/v1/waitlist/join";
 export const WAITLIST_JOIN_MAX_BODY_BYTES = 1024;
@@ -27,6 +47,8 @@ export interface WaitlistJoinView {
 export interface WaitlistJoinDeps {
   /** Server-derived view; junk/throw fails closed to paused. */
   loadView: () => Promise<WaitlistJoinView>;
+  /** Lower-only RPC bound; see WAITLIST_RPC_TIMEOUT_MS. */
+  rpcTimeoutMs?: unknown;
 }
 
 const PAUSED: WaitlistJoinView = { state: "paused", signups_available: false };
@@ -53,9 +75,14 @@ function refused(status: number, error: string,
   }, status, extra);
 }
 
-async function loadView(deps: WaitlistJoinDeps): Promise<WaitlistJoinView> {
+async function loadView(
+  deps: WaitlistJoinDeps,
+  timeoutMs: number,
+): Promise<WaitlistJoinView> {
   try {
-    const view = await deps.loadView();
+    const view = await boundedOp(
+      (async () => deps.loadView())(), timeoutMs,
+      "waitlist_rpc_timed_out");
     if (!view || typeof view !== "object") return PAUSED;
     const state = view.state;
     const available = view.signups_available;
@@ -86,15 +113,19 @@ export async function handleWaitlistJoin(
   const contentType = request.headers.get("content-type") ?? "";
   if (!/^application\/json\s*(;.*)?$/i.test(contentType))
     return refused(415, "unsupported_media_type");
-  const declared = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > WAITLIST_JOIN_MAX_BODY_BYTES)
-    return refused(413, "body_too_large");
+  const timeoutMs = resolveWaitlistRpcTimeoutMs(deps?.rpcTimeoutMs);
+  if (timeoutMs === null) return refused(503, "waitlist_unavailable");
+  if (!request.body) return refused(400, "invalid_request");
   let text: string;
-  try { text = await request.text(); } catch {
-    return refused(400, "invalid_request");
+  try {
+    text = await readBoundedText(
+      request.body, request.headers, WAITLIST_JOIN_MAX_BODY_BYTES,
+      timeoutMs, "body_too_large", "invalid_request");
+  } catch (err) {
+    return err instanceof Error && err.message === "body_too_large"
+      ? refused(413, "body_too_large")
+      : refused(400, "invalid_request");
   }
-  if (new TextEncoder().encode(text).length > WAITLIST_JOIN_MAX_BODY_BYTES)
-    return refused(413, "body_too_large");
   let body: unknown;
   try { body = JSON.parse(text); } catch {
     return refused(400, "invalid_request");
@@ -115,7 +146,7 @@ export async function handleWaitlistJoin(
       || (age as number) < 0 || (age as number) > 100_000))
     return refused(400, "invalid_request");
 
-  const view = await loadView(deps);
+  const view = await loadView(deps, timeoutMs);
   const base = {
     state: view.state,
     signups_available: view.signups_available,
