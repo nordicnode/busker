@@ -60,7 +60,7 @@ const COMMAND_USAGE = {
   prewarm: "Usage: busker prewarm [--model provider/model] — pay first-run fork bootstrap cost up front.",
   godot: "Usage: busker godot — Godot launch-wedge pack status for this directory (or a parent project).",
   usage: "Usage: busker usage — tier / daily pool / your share from the backend (BUSKER_API_URL).",
-  agent: "Usage: busker agent --mode promo --promo-opt-in [--attach path]... <msg> | busker agent --mode paid --max-cost-usd-micros <n> <msg> | busker agent --mode <promo|paid> --tool-results <file.json> | busker agent --mode <promo|paid> --execute-pending [--session id] [--new-session] [--json] [--execute-tools] [--approve-tools] [--max-tool-steps <1-32>] — sponsored server-owned agent turn(s) (system prompt/tools/model are the server's; signed transcript persists locally). --execute-tools runs read-only tool calls locally and continues; write/edit/patch/shell also need --approve-tools.",
+  agent: "Usage: busker agent --mode promo --promo-opt-in [--attach path]... <msg> | busker agent --mode paid --max-cost-usd-micros <n> <msg> | busker agent --mode <promo|paid> --tool-results <file.json> | busker agent --mode <promo|paid> --execute-pending | busker agent --mode <promo|paid> --compact [--session id] [--new-session] [--json] [--execute-tools] [--approve-tools] [--max-tool-steps <1-32>] — sponsored server-owned agent turn(s) (system prompt/tools/model are the server's; signed transcript persists locally). --execute-tools runs read-only tool calls locally and continues; write/edit/patch/shell also need --approve-tools. --compact asks the server to replace a long signed transcript with a summary epoch (promo opt-in / paid ceiling still apply).",
   config: "Usage: busker config [show | set-model provider/model | clear-model] — persisted non-secret preferences (default BYOK route). Keys are never stored.",
   run: "Usage: busker run [--model provider/model] <msg> — agent run via the OpenCode fork (BYOK).",
   mini: "Usage: busker mini — interactive TUI via the OpenCode fork.",
@@ -151,6 +151,8 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     let input = null;
     if (options.executePending) {
       input = null;
+    } else if (options.compact) {
+      input = { type: "compact" };
     } else if (options.toolResultsPath !== null) {
       const results = readToolResultsFile(options.toolResultsPath, cwd);
       if (!results.ok) {
@@ -203,12 +205,22 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
           cost_usd_micros: result.costUsdMicros,
           badge: result.badge,
           completion: result.completion,
+          ...(result.compaction ? { compaction: result.compaction } : {}),
           history_length: result.historyLength,
           state_saved: result.stateSaved,
         }));
       } else {
         const text = safeTerminalText(result.completion.content);
         if (text) out(text);
+        if (result.compaction) {
+          err(
+            `Session compacted: epoch=${result.compaction.epoch} ` +
+            `items ${result.compaction.history_items_before} -> ` +
+            `${result.compaction.history_items_after}, chars ` +
+            `${result.compaction.history_chars_before} -> ` +
+            `${result.compaction.history_chars_after}.`,
+          );
+        }
         for (const call of result.toolCalls) {
           err(`Tool call pending: ${call.name} ${call.id} ${safeTerminalText(call.arguments, 4096)}`);
         }

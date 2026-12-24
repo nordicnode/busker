@@ -65,7 +65,18 @@ environment and bounded timeout/output, and executed results are
 cached privately against the transcript MAC so a failed
 results-send re-sends instead of re-executing. Without
 `--execute-tools`, pending calls are printed for manual
-`--tool-results` answering as before.
+`--tool-results` answering as before. A long transcript compacts
+server-side: `busker agent --compact` (same promo opt-in / paid
+ceiling and pool gates as any turn) sends the bare
+`{type:"compact"}` input; eligibility (120 items or 700k chars,
+no pending tool calls, proven gain) is settled at envelope parse
+before any reserve, the provider prompt reuses the exact
+system/tools/history prefix with only a fixed final summarise
+instruction appended, and the reply replaces the transcript
+(`history_replace`, never an append) with a signed summary epoch
+retaining the most recent exchanges verbatim (tool ids re-issued
+under the epoch). Junk/oversized/no-gain summaries refuse whole
+and settle the real cost like an invalid tool call.
 
 ## Data (plan 7)
 

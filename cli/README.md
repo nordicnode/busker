@@ -50,7 +50,12 @@ dependency-free Node overlay shell with
   and bounded timeout/output, and executed results are cached
   privately so a failed send re-sends rather than re-executing.
   Without `--execute-tools`, pending calls are printed and answered
-  manually with `--tool-results <file.json>`. The signed
+  manually with `--tool-results <file.json>`. `--compact` asks the
+  server to replace a long signed transcript (120+ items or 700k+
+  chars, no pending tool calls) with a signed summary epoch
+  retaining the most recent exchanges; the same promo opt-in /
+  paid ceiling applies, and local state only swaps after the
+  replacement validates against the transcript sent. The signed
   transcript (`history_append` +
   `history_mac`) persists 0600 in the user's state dir per session
   (default session is an opaque project-path hash; `--session id`

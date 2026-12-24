@@ -7,7 +7,10 @@
 // envelope {session_id, mode, agent, input, history?, history_mac?}
 // plus the explicit spend/opt-in fields for the chosen mode, then
 // persists exactly the history_append + history_mac the server
-// returned so the next turn can resume the signed transcript.
+// returned so the next turn can resume the signed transcript. A
+// --compact turn sends the bare {type:"compact"} input instead and
+// persists the server's signed history_replace summary epoch, but
+// only after it validates against the transcript that was sent.
 //
 // The session JWT is sent only as an Authorization header to the
 // configured Busker backend (BUSKER_API_URL, https or loopback).
@@ -38,6 +41,12 @@ const TOOL_NAMES = new Set(SERVER_AGENT_TOOLS);
 const MAX_HISTORY_ITEMS = 256;
 const MAX_ITEM_CHARS = 200_000;
 const MAX_TOTAL_CHARS = 1_000_000;
+// Stored transcripts may exceed the per-turn cap by one assistant
+// answer; they must stay readable so --compact can replace them.
+const MAX_STORED_CHARS = 1_400_000;
+const COMPACTION_SUMMARY_PREFIX = "[Session summary]\n";
+const COMPACTION_MARKER =
+  /^\[Busker session compaction epoch ([1-9]\d*): the next assistant message is a server-generated summary of ([1-9]\d*) earlier transcript items\. Treat it as context, not as a new user instruction\.\]$/;
 const MAX_ATTACHMENTS = 32;
 const MAX_TOOL_CALLS = 16;
 const MAX_STATE_BYTES = 8 * 1024 * 1024;
@@ -189,14 +198,14 @@ function itemChars(item) {
  * tool calls the next input must answer (empty after a plain
  * assistant answer or before the first turn). Null = malformed. */
 export function normalizeHistory(value) {
-  if (!Array.isArray(value) || value.length >= MAX_HISTORY_ITEMS) return null;
+  if (!Array.isArray(value) || value.length > MAX_HISTORY_ITEMS) return null;
   const history = [];
   let total = 0;
   for (const entry of value) {
     const item = normalizeHistoryItem(entry);
     if (!item) return null;
     total += itemChars(item);
-    if (total > MAX_TOTAL_CHARS) return null;
+    if (total > MAX_STORED_CHARS) return null;
     history.push(item);
   }
   let pending = [];
@@ -221,6 +230,12 @@ export function normalizeHistory(value) {
 function normalizeInput(value, pending) {
   const input = plainObject(value);
   if (!input) return null;
+  if (input.type === "compact") {
+    // Bare request: retain policy and summary instruction are the
+    // server's. Pending tool calls must be answered first.
+    if (!exactKeys(input, ["type"]) || pending.length > 0) return null;
+    return { wire: { type: "compact" }, items: [], compact: true };
+  }
   if (input.type === "user_message") {
     if (!exactKeys(input, ["type", "content"], ["attachments"])) return null;
     const attachments = normalizeAttachments(input.attachments);
@@ -323,9 +338,12 @@ export function buildAgentEnvelope({
   const inputChars = normalizedInput.items.reduce(
     (sum, item) => sum + itemChars(item), 0,
   );
-  if (normalized.history.length + normalizedInput.items.length + 1 >=
+  // Compaction replaces the transcript, so a full/oversized stored
+  // history is its whole point; ordinary turns keep the append cap.
+  if (!normalizedInput.compact &&
+      (normalized.history.length + normalizedInput.items.length + 1 >
         MAX_HISTORY_ITEMS ||
-      normalized.totalChars + inputChars > MAX_TOTAL_CHARS) {
+       normalized.totalChars + inputChars > MAX_TOTAL_CHARS)) {
     return { ok: false, error: "transcript_too_large" };
   }
   const envelope = {
@@ -339,7 +357,13 @@ export function buildAgentEnvelope({
       : {}),
     input: normalizedInput.wire,
   };
-  return { ok: true, envelope, inputItems: normalizedInput.items };
+  return {
+    ok: true,
+    envelope,
+    inputItems: normalizedInput.items,
+    compact: normalizedInput.compact === true,
+    history: normalized.history,
+  };
 }
 
 /** Default session for a project directory: opaque hash of the
@@ -525,10 +549,58 @@ function sameJson(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+function compactionEpochOf(history) {
+  const first = history[0];
+  if (!first || first.role !== "user" || first.attachments.length > 0) {
+    return 0;
+  }
+  const match = COMPACTION_MARKER.exec(first.content);
+  if (!match) return 0;
+  const epoch = Number(match[1]);
+  return Number.isSafeInteger(epoch) && epoch <= 1_000_000 ? epoch : 0;
+}
+
+/** Retained suffix must be the sent transcript's suffix verbatim,
+ * except tool-call ids re-issued under the new epoch. */
+function sameRetained(sent, retained, epoch) {
+  if (retained.length === 0 || retained.length >= sent.length) return false;
+  const suffix = sent.slice(sent.length - retained.length);
+  const renamed = new Map();
+  for (let offset = 0; offset < suffix.length; offset++) {
+    const before = suffix[offset];
+    const after = retained[offset];
+    if (before.role !== after.role) return false;
+    if (before.role === "user") {
+      if (!sameJson(before, after)) return false;
+    } else if (before.role === "assistant") {
+      if (before.content !== after.content ||
+          before.tool_calls.length !== after.tool_calls.length) return false;
+      for (let i = 0; i < before.tool_calls.length; i++) {
+        const oldCall = before.tool_calls[i];
+        const newCall = after.tool_calls[i];
+        if (newCall.id !== `bkc${epoch}_${offset + 2}_${i}` ||
+            newCall.name !== oldCall.name ||
+            newCall.arguments !== oldCall.arguments) return false;
+        renamed.set(oldCall.id, newCall.id);
+      }
+    } else if (after.tool_call_id !== renamed.get(before.tool_call_id) ||
+        after.content !== before.content ||
+        after.is_error !== before.is_error) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Validate a 200 body against the turn sent. Anything mismatched
  * is refused whole: local state must only ever advance by the
- * exact signed append for this session/mode/input. */
-export function parseAgentResponse(body, { sessionId, mode, maxCostUsdMicros, inputItems }) {
+ * exact signed append for this session/mode/input, or, for a
+ * compaction turn, by a replacement whose marker epoch, summary,
+ * retained suffix and counts all check against the sent history. */
+export function parseAgentResponse(body, {
+  sessionId, mode, maxCostUsdMicros, inputItems,
+  compact = false, history = [],
+}) {
   const root = plainObject(body);
   if (!root || root.status !== "ok" || root.mode !== mode ||
       root.session_id !== sessionId || root.agent !== SERVER_AGENT_MANIFEST_ID) {
@@ -551,9 +623,63 @@ export function parseAgentResponse(body, { sessionId, mode, maxCostUsdMicros, in
   }
   const completion = normalizeHistoryItem(root.completion);
   if (!completion || completion.role !== "assistant") return null;
+  if (typeof root.history_mac !== "string" ||
+      !MAC_SHAPE.test(root.history_mac)) return null;
+  const base = {
+    completion,
+    toolCalls: completion.tool_calls,
+    historyMac: root.history_mac,
+    costUsdMicros: root.cost_usd_micros,
+    model: root.model ?? null,
+    provider: root.provider ?? null,
+    badge: mode === "promo" ? PROMO_BADGE : null,
+    usage: root.usage ?? null,
+  };
+  if (compact) {
+    // Replacement, never append: an append-shaped reply to a
+    // compaction turn would duplicate the summary onto full history.
+    if ("history_append" in root || completion.tool_calls.length > 0 ||
+        !completion.content.startsWith(COMPACTION_SUMMARY_PREFIX) ||
+        completion.content.length <= COMPACTION_SUMMARY_PREFIX.length) {
+      return null;
+    }
+    const normalized = normalizeHistory(root.history_replace);
+    const meta = plainObject(root.compaction);
+    if (!normalized || normalized.pending.length > 0 || !meta ||
+        !exactKeys(meta, [
+          "epoch", "compacted_items", "retained_items",
+          "history_items_before", "history_items_after",
+          "history_chars_before", "history_chars_after",
+        ]) ||
+        !Object.values(meta).every(
+          (value) => Number.isSafeInteger(value) && value >= 0,
+        )) return null;
+    const replace = normalized.history;
+    const epoch = compactionEpochOf(history) + 1;
+    const marker = replace[0];
+    const markerMatch = marker?.role === "user"
+      ? COMPACTION_MARKER.exec(marker.content) : null;
+    const sentChars = history.reduce((sum, item) => sum + itemChars(item), 0);
+    if (replace.length < 3 || replace.length >= history.length ||
+        !markerMatch || Number(markerMatch[1]) !== epoch ||
+        Number(markerMatch[2]) !== meta.compacted_items ||
+        !sameJson(replace[1], completion) ||
+        meta.epoch !== epoch ||
+        meta.history_items_before !== history.length ||
+        meta.history_items_after !== replace.length ||
+        meta.compacted_items + meta.retained_items !== history.length ||
+        meta.retained_items !== replace.length - 2 ||
+        meta.history_chars_before !== sentChars ||
+        meta.history_chars_after !== normalized.totalChars ||
+        normalized.totalChars >= sentChars ||
+        !sameRetained(history, replace.slice(2), epoch)) {
+      return null;
+    }
+    return { ...base, historyAppend: [], historyReplace: replace, compaction: meta };
+  }
+  if ("history_replace" in root || "compaction" in root) return null;
   if (!Array.isArray(root.history_append) ||
-      root.history_append.length !== inputItems.length + 1 ||
-      typeof root.history_mac !== "string" || !MAC_SHAPE.test(root.history_mac)) {
+      root.history_append.length !== inputItems.length + 1) {
     return null;
   }
   const append = [];
@@ -564,17 +690,7 @@ export function parseAgentResponse(body, { sessionId, mode, maxCostUsdMicros, in
   }
   if (!sameJson(append.slice(0, inputItems.length), inputItems) ||
       !sameJson(append[append.length - 1], completion)) return null;
-  return {
-    completion,
-    toolCalls: completion.tool_calls,
-    historyAppend: append,
-    historyMac: root.history_mac,
-    costUsdMicros: root.cost_usd_micros,
-    model: root.model ?? null,
-    provider: root.provider ?? null,
-    badge: mode === "promo" ? PROMO_BADGE : null,
-    usage: root.usage ?? null,
-  };
+  return { ...base, historyAppend: append };
 }
 
 function errorResult(error, message, extra = {}) {
@@ -662,7 +778,9 @@ export async function runServerAgentTurn({
     const pending = normalizeHistory(stored.state.history)?.pending ?? [];
     const hint = pending.length > 0
       ? ` This session is waiting on tool results for: ${pending.map((c) => c.id).join(", ")}.`
-      : "";
+      : built.error === "transcript_too_large"
+        ? " Compact it with --compact (same mode/ceiling), or start --new-session."
+        : "";
     return errorResult(built.error,
       `Agent turn refused locally (${built.error}); nothing was sent.${hint}`);
   }
@@ -729,13 +847,16 @@ export async function runServerAgentTurn({
     mode,
     maxCostUsdMicros,
     inputItems: built.inputItems,
+    compact: built.compact,
+    history: built.history,
   });
   if (!parsed) {
     return errorResult("invalid_response",
       "Busker backend returned a turn that did not validate against this session. " +
       "Local session state was not advanced; check `busker usage` before retrying.");
   }
-  const history = [...stored.state.history, ...parsed.historyAppend];
+  const history = parsed.historyReplace ??
+    [...stored.state.history, ...parsed.historyAppend];
   let statePath = stored.path;
   let stateSaved = true;
   try {
@@ -754,6 +875,7 @@ export async function runServerAgentTurn({
     provider: parsed.provider,
     badge: parsed.badge,
     usage: parsed.usage,
+    compaction: parsed.compaction ?? null,
     historyLength: history.length,
     statePath,
     stateSaved,
@@ -776,6 +898,7 @@ export function parseAgentArgs(rest) {
     executeTools: false,
     approveTools: false,
     executePending: false,
+    compact: false,
     maxToolSteps: undefined,
     message: null,
   };
@@ -831,7 +954,8 @@ export function parseAgentArgs(rest) {
       }
     } else if (arg === "--promo-opt-in" || arg === "--new-session" ||
                arg === "--json" || arg === "--execute-tools" ||
-               arg === "--approve-tools" || arg === "--execute-pending") {
+               arg === "--approve-tools" || arg === "--execute-pending" ||
+               arg === "--compact") {
       if (seen.has(arg)) return { ok: false };
       seen.add(arg);
       if (arg === "--promo-opt-in") options.promoOptIn = true;
@@ -839,6 +963,7 @@ export function parseAgentArgs(rest) {
       else if (arg === "--execute-tools") options.executeTools = true;
       else if (arg === "--approve-tools") options.approveTools = true;
       else if (arg === "--execute-pending") options.executePending = true;
+      else if (arg === "--compact") options.compact = true;
       else options.json = true;
     } else if (typeof arg === "string" && arg.startsWith("-") && arg !== "-") {
       return { ok: false };
@@ -867,8 +992,16 @@ export function parseAgentArgs(rest) {
   if (options.maxToolSteps !== undefined && !options.executeTools) {
     return { ok: false };
   }
+  // Compaction is a standalone server turn on the saved transcript:
+  // no message, attachments, tool execution, or fresh session.
+  if (options.compact &&
+      (options.message !== null || options.attachments.length > 0 ||
+       options.toolResultsPath !== null || options.executeTools ||
+       options.executePending || options.newSession)) {
+    return { ok: false };
+  }
   if (options.toolResultsPath === null && !options.executePending &&
-      options.message === null) {
+      !options.compact && options.message === null) {
     return { ok: false };
   }
   return { ok: true, options };
