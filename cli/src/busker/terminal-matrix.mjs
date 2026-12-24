@@ -138,9 +138,20 @@ export function visibleText(row) {
   return row.replace(/\x1b\]8;[^\x1b]*\x1b\\/g, "");
 }
 
-function checkRow({ row, linkMode, creative }) {
+function checkRow({ row, linkMode, creative, width }) {
   const failures = [];
-  if (row === null) return ["row_missing"];
+  if (row === null) {
+    // Unfittable at this width (label+advertiser+suffix leave no
+    // headline cell) suppresses whole — a pass, never a partial
+    // row. Junk width / missing row for other reasons still fails.
+    const legacy = renderHouseAd(creative, { link: linkMode === "osc8" });
+    if (legacy !== null && Number.isFinite(width) && width >= MIN_WIDTH) {
+      const overhead = visibleText(legacy).length -
+        String(creative.headline ?? "").length;
+      if (Math.floor(width) - overhead < 1) return [];
+    }
+    return ["row_missing"];
+  }
   const visible = visibleText(row);
   if (!visible.startsWith(`${LABEL} `)) failures.push("label_not_first");
   if (visible.includes("https://")) failures.push("destination_in_visible_text");
@@ -172,7 +183,7 @@ export function runTerminalCase(testCase, {
   const linkMode = autoLinkMode(testCase.env ?? {}, Boolean(testCase.isTTY));
   const row = width < MIN_WIDTH
     ? null
-    : renderHouseAd(creative, { link: linkMode === "osc8" });
+    : renderHouseAd(creative, { link: linkMode === "osc8", width });
   const failures = [];
   if (linkMode !== testCase.expectedLinkMode)
     failures.push(
@@ -180,7 +191,7 @@ export function runTerminalCase(testCase, {
   if (width < MIN_WIDTH) {
     if (row !== null) failures.push("row_shown_below_min_width");
   } else {
-    failures.push(...checkRow({ row, linkMode, creative }));
+    failures.push(...checkRow({ row, linkMode, creative, width }));
   }
   return {
     id: testCase.id, family: testCase.family, name: testCase.name,
@@ -214,7 +225,7 @@ export function placeholderMatrixCheck({
       const linkMode = autoLinkMode(c.env ?? {}, Boolean(c.isTTY));
       const row = width < MIN_WIDTH
         ? null
-        : renderHouseAd(creative, { link: linkMode === "osc8" });
+        : renderHouseAd(creative, { link: linkMode === "osc8", width });
       if (row !== null)
         served.push({ creativeId: creative.id, caseId: c.id, linkMode });
     }

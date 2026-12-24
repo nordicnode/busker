@@ -98,6 +98,9 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
       env, fetchFn, tier: body.tier,
       turnCount: flag("--turns", 0),
       viewableToday: flag("--viewable-today", 0),
+      // Real terminal width: <32 hides the slot, headline truncates.
+      width: process.stderr.columns ??
+        (Number.parseInt(env.COLUMNS, 10) || undefined),
     });
     if (adLine) err(adLine);
     return 0;
