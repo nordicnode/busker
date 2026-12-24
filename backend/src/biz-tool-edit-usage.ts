@@ -16,6 +16,7 @@
 //   the pool, junk/overflow fails closed, aggregates only
 //   (no prompt/code/path/identity fields accepted).
 import { createHash } from "node:crypto";
+import { hasUnsafeControls } from "./provider.ts";
 
 type Rec = Record<string, unknown>;
 const isRec = (v: unknown): v is Rec =>
@@ -125,7 +126,7 @@ export class EditApprovalGate {
     if (typeof path !== "string" || path.length === 0 ||
         path.length > 512 || path.startsWith("/") ||
         path.includes("\\") || path.split("/").includes("..") ||
-        /[\u0000-\u001f\u007f]/.test(path))
+        hasUnsafeControls(path))
       return deny("edit_path_not_project_relative");
     if (SECRET_NAME.test(path)) return deny("edit_secret_file_refused");
     if (kind !== "create" && kind !== "modify" && kind !== "delete")
