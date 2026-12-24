@@ -118,17 +118,17 @@ test("promo config view hides models it cannot badge", () => {
   assert.equal(on.cost_usd_micros, 0);
 });
 
-test("Godot config view: v6 counts, blockers named, ship off", () => {
+test("Godot config view: v7 counts, blockers named, ship off", () => {
   const view = godotConfigView();
-  assert.equal(view.pack, "godot-consolidated-v6");
+  assert.equal(view.pack, "godot-consolidated-v7");
   assert.equal(view.templates, 59);
   assert.equal(view.engine_pass, 59);
   assert.equal(view.engine_fail, 0);
   assert.equal(view.ready_for_beta, false);
   assert.equal(view.ship_authorized, false);
   assert.equal(view.publish_authorized, false);
-  for (const blocker of ["first_task_e2e_not_ok",
-    "licence_d1_undecided", "assets_not_cleared",
+  assert.ok(!view.blockers.includes("first_task_e2e_not_ok"));
+  for (const blocker of ["licence_d1_undecided", "assets_not_cleared",
     "provider_not_cleared"])
     assert.ok(view.blockers.includes(blocker), blocker);
 });

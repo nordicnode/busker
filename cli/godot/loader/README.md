@@ -6,8 +6,8 @@ Licence ⟨LICENCE-DECISION: OPEN⟩ / holder ⟨HOLDER: UNNAMED⟩ /
 D1 ⟨D1-DECISION: OPEN⟩ — no `LICENSE` file, no licence assumption.
 
 Minimal read-only loader for the consolidated delivery
-(`busker-consolidated-v6.tar.gz`, 625,347 B, SHA-256
-`d396ac050eb9d1da086bb64bff89815d410aff68a11484b1aa31ed31b3bd9daa`).
+(`busker-consolidated-v7.tar.gz`, 621,253 B, SHA-256
+`04da3de023392b2da99dc0cfe22f46d1bdc8ee6d6428f79d611c5e6fb381f3ef`).
 Python 3 standard library only; writes nothing, downloads nothing,
 installs nothing.
 
@@ -47,14 +47,14 @@ installs nothing.
 
 ```sh
 # from an extracted consolidated tree
-python3 loader.py --root /path/to/busker-consolidated-v6 list
-python3 loader.py --root /path/to/busker-consolidated-v6 show sample-save
-python3 loader.py --root /path/to/busker-consolidated-v6 verify --strict
-python3 loader.py --root /path/to/busker-consolidated-v6 check --strict
-python3 loader.py --root /path/to/busker-consolidated-v6 check --json
-python3 loader.py --root /path/to/busker-consolidated-v6 \
+python3 loader.py --root /path/to/busker-consolidated-v7 list
+python3 loader.py --root /path/to/busker-consolidated-v7 show sample-save
+python3 loader.py --root /path/to/busker-consolidated-v7 verify --strict
+python3 loader.py --root /path/to/busker-consolidated-v7 check --strict
+python3 loader.py --root /path/to/busker-consolidated-v7 check --json
+python3 loader.py --root /path/to/busker-consolidated-v7 \
     run --static --dry-run sample-save sample-rhythm
-python3 loader.py --root /path/to/busker-consolidated-v6 \
+python3 loader.py --root /path/to/busker-consolidated-v7 \
     run --static --godot /path/to/godot sample-save
 
 # dev layout (this workspace): manifest SKIP, discovery/cross-check live
@@ -78,7 +78,7 @@ dependence on the tarball. Real-tree verification (extract, `check
 ## Blockers / non-goals
 
 Engine proof for all 59 templates: Godot 4.7.2 headless run of the
-consolidated v6 payload passed 59/59; local SKIP
+consolidated v7 payload (v6 + 2 sample-save files) passed 59/59; local SKIP
 exit 3 when no engine is present, never fake-PASS. Licence/D1/provider/
 clearance C-37b UNKNOWN/owners/publish unchanged; draft PR only,
 HAL merges. Not an installer: no copy/install/uninstall, no PATH or
