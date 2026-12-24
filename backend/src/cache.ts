@@ -13,26 +13,37 @@ export interface CacheUsage {
   missTokens: number;
 }
 
-function validUsage(usage: CacheUsage): boolean {
-  // Token counts are non-negative safe integers. Anything else
-  // (NaN, Infinity, negative, fractional) is garbled provider data:
-  // fail closed rather than letting NaN comparisons pass a gate.
-  return (
-    usage !== null &&
-    typeof usage === "object" &&
-    Number.isSafeInteger(usage.hitTokens) &&
-    Number.isSafeInteger(usage.missTokens) &&
-    usage.hitTokens >= 0 &&
-    usage.missTokens >= 0
-  );
+// Snapshot once: token counts are non-negative safe integers.
+// Anything else (NaN, Infinity, negative, fractional, throwing or
+// flipping getters) is garbled provider data: fail closed rather
+// than letting NaN comparisons pass a gate or a getter change the
+// numbers between validation and summation.
+function snapshotUsage(usage: CacheUsage): CacheUsage | null {
+  try {
+    if (usage === null || typeof usage !== "object") return null;
+    const hitTokens = usage.hitTokens;
+    const missTokens = usage.missTokens;
+    if (
+      !Number.isSafeInteger(hitTokens) ||
+      !Number.isSafeInteger(missTokens) ||
+      hitTokens < 0 ||
+      missTokens < 0
+    ) {
+      return null;
+    }
+    return { hitTokens, missTokens };
+  } catch {
+    return null;
+  }
 }
 
 /** Hit rate in [0, 1]; null when no input tokens or usage is invalid. */
 export function cacheHitRate(usage: CacheUsage): number | null {
-  if (!validUsage(usage)) return null;
-  const total = usage.hitTokens + usage.missTokens;
+  const snap = snapshotUsage(usage);
+  if (!snap) return null;
+  const total = snap.hitTokens + snap.missTokens;
   if (total <= 0) return null;
-  return usage.hitTokens / total;
+  return snap.hitTokens / total;
 }
 
 export interface CacheGateResult {
@@ -50,7 +61,8 @@ export function evaluateCacheGate(turns: CacheUsage[]): CacheGateResult {
     hitTokens: list.reduce((n, t) => n + t.hitTokens, 0),
     missTokens: list.reduce((n, t) => n + t.missTokens, 0),
   });
-  if (!Array.isArray(turns) || turns.some((t) => !validUsage(t))) {
+  const snaps = Array.isArray(turns) ? turns.map(snapshotUsage) : [];
+  if (!Array.isArray(turns) || snaps.some((t) => t === null)) {
     return {
       pass: false,
       cumulativeRate: null,
@@ -58,10 +70,13 @@ export function evaluateCacheGate(turns: CacheUsage[]): CacheGateResult {
       reasons: ["invalid cache usage: token counts must be non-negative integers"],
     };
   }
-  const cumulativeRate = cacheHitRate(sum(turns));
-  // Steady state is turns 5-20 exactly; later turns must not dilute
-  // or rescue the scripted window.
-  const steadyStateRate = cacheHitRate(sum(turns.slice(4, 20)));
+  const valid = snaps as CacheUsage[];
+  // Scripted window is 20 turns: cumulative is over turns 1-20
+  // (cold turn included) and steady state turns 5-20. Later turns
+  // must neither rescue the steady window nor dilute the cold
+  // turn out of the cumulative rate.
+  const cumulativeRate = cacheHitRate(sum(valid.slice(0, 20)));
+  const steadyStateRate = cacheHitRate(sum(valid.slice(4, 20)));
   if (turns.length < 20) {
     reasons.push(`scripted session too short: ${turns.length} turns, need 20`);
   }

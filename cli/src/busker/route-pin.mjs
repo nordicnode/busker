@@ -27,6 +27,16 @@ export const CACHE_GATE = Object.freeze({
 export function normalizeRoute(route) {
   let provider;
   let model;
+  try {
+    return normalizeRouteInner(route);
+  } catch {
+    return null; // throwing getters are junk input, fail closed
+  }
+}
+
+function normalizeRouteInner(route) {
+  let provider;
+  let model;
   if (typeof route === "string") {
     const i = route.indexOf("/");
     if (i <= 0 || i === route.length - 1) return null;
@@ -65,6 +75,7 @@ export function pinRoute(state, route) {
       state: Object.freeze({ route: next, epoch: 1 }),
     };
   }
+  if (!validPinState(state)) return { ok: false, error: "invalid_state", state };
   if (state.route.id === next.id) {
     return { ok: true, switched: false, prefixStable: true, state };
   }
@@ -81,8 +92,23 @@ export function pinRoute(state, route) {
  * Only when the route is exactly the pinned one. Anything else —
  * switch, invalid, unpinned — must rebuild, never diverge.
  */
+function validPinState(state) {
+  try {
+    return (
+      state !== null &&
+      typeof state === "object" &&
+      normalizeRoute(state.route) !== null &&
+      state.route.id === normalizeRoute(state.route).id &&
+      Number.isSafeInteger(state.epoch) &&
+      state.epoch >= 1
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function canReusePrefix(state, route) {
-  if (!state) return false;
+  if (!validPinState(state)) return false;
   const next = normalizeRoute(route);
   return next !== null && next.id === state.route.id;
 }
@@ -118,7 +144,19 @@ export function cacheGate({ cumulative, steady, turns } = {}) {
  * Presence/values are ratios only — no keys are read here.
  */
 export function doctorCacheGate(env = process.env) {
+  const read = (k) => {
+    try {
+      return env?.[k];
+    } catch {
+      return undefined;
+    }
+  };
   const num = (v) => (typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
+  env = {
+    BUSKER_CACHE_CUMULATIVE: read("BUSKER_CACHE_CUMULATIVE"),
+    BUSKER_CACHE_STEADY: read("BUSKER_CACHE_STEADY"),
+    BUSKER_CACHE_TURNS: read("BUSKER_CACHE_TURNS"),
+  };
   return cacheGate({
     cumulative: num(env.BUSKER_CACHE_CUMULATIVE),
     steady: num(env.BUSKER_CACHE_STEADY),
