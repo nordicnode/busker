@@ -30,6 +30,17 @@
 // landing is ignored and a late rejection swallowed. A timed
 // out reserve may have burned quota server-side; it is never
 // refunded, consistent with reserve-counts-immediately.
+//
+// PASS 365 selective hardening (nordicnode0012@gmail.com Space59
+// vs 467ac6e, guest-quota 41cb2028 admission bounded, boot
+// 75cc2758 seam bounded, delta67 tar 94bb87e1; Space publishes
+// no read/download actions, so repo-native port, not verbatim):
+// admission inputs/state are bounded in shape as well as time.
+// A throwing rpcTimeoutMs/hold getter previously escaped
+// authorizeGuestPoolRequest (leaking the pool hold), corrupt
+// saved DO state (negative counts) admitted past quota with
+// remaining > daily max, and an unbounded subject reached the
+// DO fetch. All fail closed unavailable now.
 
 import { readBoundedJson } from "./bounded-body.ts";
 
@@ -39,6 +50,11 @@ export const GUEST_QUOTA_RPC_TIMEOUT_MS = 2_000;
 export const GUEST_QUOTA_BODY_MAX_BYTES = 4_096;
 export const GUEST_DAILY_MAX = 3;
 export const GUEST_GLOBAL_DAILY_MAX = 300;
+/** PASS 365: saved DO state / port input shape bounds. State
+ * holds today+yesterday, <= global max requests/day. */
+export const GUEST_QUOTA_SAVED_STATE_MAX_BYTES = 262_144;
+export const GUEST_SUBJECT_MAX_CHARS = 128;
+export const GUEST_HMAC_SECRET_MAX_CHARS = 4_096;
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -99,7 +115,9 @@ export function parseGuestQuotaConfig(env: {
   }
   const parse = (v: string | undefined, max: number): number | null => {
     if (v === undefined || v === "") return max;
-    if (!/^\d+$/.test(v)) return null;
+    if (typeof v !== "string" || v.length > 16 || !/^\d+$/.test(v)) {
+      return null;
+    }
     const n = Number(v);
     return n >= 1 && n <= max ? n : null;
   };
@@ -151,23 +169,34 @@ export class GuestQuotaState {
 
   reserve(input: unknown): GuestReserveDecision {
     // Strict exact-key, single snapshot: content/raw-identity fields
-    // refuse the whole request.
-    let snap: unknown;
+    // refuse the whole request. PASS 365: keys are counted and the
+    // 3 fields read once, instead of stringifying an unbounded
+    // object before validation; types/lengths bound before regex.
+    if (typeof input !== "object" || input === null ||
+        Array.isArray(input)) {
+      return { allowed: false, reason: "guest_quota_unavailable" };
+    }
+    let keys: string[];
+    let guest_key_hash: unknown, request_id: unknown, day: unknown;
     try {
-      snap = JSON.parse(JSON.stringify(input));
+      keys = Object.keys(input);
+      if (keys.length !== 3 ||
+          keys.sort().join(",") !== "day,guest_key_hash,request_id") {
+        return { allowed: false, reason: "guest_quota_unavailable" };
+      }
+      const raw = input as Record<string, unknown>;
+      guest_key_hash = raw.guest_key_hash;
+      request_id = raw.request_id;
+      day = raw.day;
     } catch {
       return { allowed: false, reason: "guest_quota_unavailable" };
     }
-    if (typeof snap !== "object" || snap === null || Array.isArray(snap)) {
-      return { allowed: false, reason: "guest_quota_unavailable" };
-    }
-    const keys = Object.keys(snap).sort();
-    if (keys.join(",") !== "day,guest_key_hash,request_id") {
-      return { allowed: false, reason: "guest_quota_unavailable" };
-    }
-    const { guest_key_hash, request_id, day } = snap as GuestReserveInput;
-    if (!HASH.test(guest_key_hash ?? "") || !ID.test(request_id ?? "") ||
-        !DAY.test(day ?? "") || !isRealDay(day)) {
+    if (typeof guest_key_hash !== "string" ||
+        typeof request_id !== "string" || typeof day !== "string" ||
+        guest_key_hash.length !== 64 || request_id.length > 128 ||
+        day.length !== 10 ||
+        !HASH.test(guest_key_hash) || !ID.test(request_id) ||
+        !DAY.test(day) || !isRealDay(day)) {
       return { allowed: false, reason: "guest_quota_unavailable" };
     }
     this.prune(day);
@@ -251,9 +280,14 @@ export async function authorizeGuestPoolRequest(input: {
       (pool as number) > 1_000_000) {
     return { allowed: false, status: 402, reason: "paid_pool_empty" };
   }
-  const timeoutMs = resolveGuestQuotaRpcTimeoutMs(
-    (input as { rpcTimeoutMs?: unknown } | null)?.rpcTimeoutMs,
-  );
+  let rpcTimeoutRaw: unknown;
+  try {
+    rpcTimeoutRaw =
+      (input as { rpcTimeoutMs?: unknown } | null)?.rpcTimeoutMs;
+  } catch {
+    return { allowed: false, status: 503, reason: "guest_quota_unavailable" };
+  }
+  const timeoutMs = resolveGuestQuotaRpcTimeoutMs(rpcTimeoutRaw);
   if (timeoutMs === null) {
     return { allowed: false, status: 503, reason: "guest_quota_unavailable" };
   }
@@ -270,12 +304,11 @@ export async function authorizeGuestPoolRequest(input: {
   } catch {
     return { allowed: false, status: 503, reason: "paid_pool_unavailable" };
   }
-  if (!hold?.allowed) {
-    return { allowed: false, status: 402, reason: "paid_pool_exhausted" };
-  }
-  // From here the pool hold exists: every guest-side failure
-  // (throw, junk decision, refusal) releases it exactly once
-  // here, never leaks it until reservation expiry.
+  // From here a pool hold may exist: every failure (throwing/
+  // junk hold shape, guest throw, junk decision, refusal)
+  // releases it exactly once here, never leaks it until
+  // reservation expiry. hold.allowed is read once: a throwing
+  // or flipping getter must not escape or strand the hold.
   const release = async (): Promise<void> => {
     try {
       await boundedRpc(
@@ -285,6 +318,19 @@ export async function authorizeGuestPoolRequest(input: {
       // it never turns a refusal into an admission.
     }
   };
+  let holdAllowed: unknown;
+  try {
+    holdAllowed = (hold as { allowed?: unknown } | null)?.allowed;
+  } catch {
+    holdAllowed = undefined;
+  }
+  if (holdAllowed === false) {
+    return { allowed: false, status: 402, reason: "paid_pool_exhausted" };
+  }
+  if (holdAllowed !== true) {
+    await release();
+    return { allowed: false, status: 503, reason: "paid_pool_unavailable" };
+  }
   let guest: GuestReserveDecision;
   try {
     const raced = await boundedRpc(
@@ -338,6 +384,66 @@ export async function authorizeGuestPoolRequest(input: {
   };
 }
 
+/** Validate persisted DO state: bounded size, at most
+ * today+yesterday entries, exact day shape, counts within
+ * caps, and total == request log == per-guest sum (reserve
+ * increments all three together). Anything else is corrupt
+ * and must not admit. */
+export function parseSavedGuestQuotaState(
+  saved: unknown,
+): Map<string, DayState> | null {
+  if (typeof saved !== "string" ||
+      saved.length > GUEST_QUOTA_SAVED_STATE_MAX_BYTES) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(saved);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed) || parsed.length > 2) return null;
+  const days = new Map<string, DayState>();
+  for (const entry of parsed) {
+    if (!Array.isArray(entry) || entry.length !== 2) return null;
+    const [day, state] = entry as [unknown, unknown];
+    if (typeof day !== "string" || !DAY.test(day) || !isRealDay(day) ||
+        days.has(day)) return null;
+    if (typeof state !== "object" || state === null ||
+        Array.isArray(state)) return null;
+    const keys = Object.keys(state).sort();
+    if (keys.join(",") !== "perGuest,requests,total") return null;
+    const { total, perGuest, requests } = state as DayState;
+    if (!Number.isSafeInteger(total) || total < 0 ||
+        total > GUEST_GLOBAL_DAILY_MAX) return null;
+    if (typeof perGuest !== "object" || perGuest === null ||
+        Array.isArray(perGuest) ||
+        typeof requests !== "object" || requests === null ||
+        Array.isArray(requests)) return null;
+    const guestEntries = Object.entries(perGuest);
+    const requestEntries = Object.entries(requests);
+    if (guestEntries.length > GUEST_GLOBAL_DAILY_MAX ||
+        requestEntries.length !== total) return null;
+    let sum = 0;
+    for (const [hash, count] of guestEntries) {
+      if (!HASH.test(hash) || !Number.isSafeInteger(count) ||
+          count < 1 || count > GUEST_DAILY_MAX) return null;
+      sum += count;
+    }
+    if (sum !== total) return null;
+    const counted = new Map<string, number>();
+    for (const [requestId, hash] of requestEntries) {
+      if (!ID.test(requestId) || typeof hash !== "string" ||
+          !HASH.test(hash)) return null;
+      counted.set(hash, (counted.get(hash) ?? 0) + 1);
+    }
+    if (counted.size !== guestEntries.length) return null;
+    for (const [hash, count] of guestEntries) {
+      if (counted.get(hash) !== count) return null;
+    }
+    days.set(day, { total, perGuest, requests });
+  }
+  return days;
+}
+
 /** Durable Object shell: singleton, serialised reserve. Binding
  * GUEST_QUOTA is INTERIM; absent binding must fail closed in the
  * caller (503 guest_quota_unavailable), never admit. */
@@ -362,6 +468,20 @@ export class GuestQuota {
   }
 
   async fetch(request: Request): Promise<Response> {
+    // PASS 365: reserve is POST-only; any other method (or a
+    // throwing method getter) fails closed, never reserves.
+    let method: unknown;
+    try {
+      method = request?.method;
+    } catch {
+      method = undefined;
+    }
+    if (method !== "POST") {
+      return Response.json(
+        { allowed: false, reason: "guest_quota_unavailable" },
+        { status: 405 },
+      );
+    }
     const config = parseGuestQuotaConfig(this.env);
     if (!config) {
       return Response.json(
@@ -389,18 +509,21 @@ export class GuestQuota {
         );
       }
       this.state = new GuestQuotaState(config);
-      if (saved) {
-        try {
-          const days = JSON.parse(saved) as [string, DayState][];
-          (this.state as unknown as { days: Map<string, DayState> }).days =
-            new Map(days);
-        } catch {
+      if (saved !== undefined) {
+        // PASS 365: saved state is validated bounded before it
+        // can admit anyone — corrupt/oversize counts (negative,
+        // above caps, totals disagreeing with the request log)
+        // fail closed instead of admitting past quota.
+        const days = parseSavedGuestQuotaState(saved);
+        if (!days) {
           this.state = null;
           return Response.json(
             { allowed: false, reason: "guest_quota_unavailable" },
             { status: 503 },
           );
         }
+        (this.state as unknown as { days: Map<string, DayState> }).days =
+          days;
       }
     }
     let body: unknown;
@@ -528,21 +651,35 @@ export function createGuestQuotaPort(input: {
 }): GuestQuotaPort {
   return {
     async reserve({ subject, requestId, day }) {
-      const timeoutMs = resolveGuestQuotaRpcTimeoutMs(
-        (input as { rpcTimeoutMs?: unknown } | null)?.rpcTimeoutMs,
-      );
-      if (!input.namespace || !input.hmacSecret || !subject ||
+      let rpcTimeoutRaw: unknown, namespace: unknown, secret: unknown;
+      try {
+        rpcTimeoutRaw =
+          (input as { rpcTimeoutMs?: unknown } | null)?.rpcTimeoutMs;
+        namespace = input?.namespace;
+        secret = input?.hmacSecret;
+      } catch {
+        return UNAVAILABLE;
+      }
+      const timeoutMs = resolveGuestQuotaRpcTimeoutMs(rpcTimeoutRaw);
+      // PASS 365: admission inputs bounded before any hashing
+      // or DO fetch — subject is a JWT sub (<=128 printable in
+      // auth), requestId/day must match the DO's own shapes.
+      if (!namespace || typeof secret !== "string" || !secret ||
+          secret.length > GUEST_HMAC_SECRET_MAX_CHARS ||
+          typeof subject !== "string" || !subject ||
+          subject.length > GUEST_SUBJECT_MAX_CHARS ||
+          typeof requestId !== "string" || !ID.test(requestId) ||
+          typeof day !== "string" || !DAY.test(day) || !isRealDay(day) ||
           timeoutMs === null) {
         return UNAVAILABLE;
       }
       try {
         const hashed = await boundedRpc(
-          guestKeyHash(input.hmacSecret, subject), timeoutMs);
+          guestKeyHash(secret, subject), timeoutMs);
         if (hashed === RPC_TIMED_OUT) return UNAVAILABLE;
         const guest_key_hash = hashed;
-        const stub = input.namespace.get(
-          input.namespace.idFromName("guest-quota"),
-        );
+        const ns = namespace as DurableObjectNamespace;
+        const stub = ns.get(ns.idFromName("guest-quota"));
         const raced = await boundedRpc(
           (async () => {
             const response = await stub.fetch(

@@ -86,6 +86,7 @@ import { createD1ActiveFreeCounter } from "./active-free.ts";
 import { loadRuntimeConfig, waitlistView } from "./runtime-config.ts";
 import { handleWaitlistJoin } from "./waitlist-join.ts";
 import { createGuestQuotaPort } from "./guest-quota.ts";
+import { readBoundedJson } from "./bounded-body.ts";
 import {
   alertSinkConfigView,
   createD1AlertStore,
@@ -365,8 +366,20 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
   };
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+// PASS 365 selective hardening (nordicnode0012@gmail.com Space
+// delta 67 vs main 467ac6e, boot 75cc2758 seam bounded;
+// repo-native, not verbatim): the boot seam fails closed. A
+// throwing env/binding getter or missing binding in routeDeps
+// previously escaped fetch as an unhandled throw; dispatch is
+// wrapped so any boot-seam failure is a bounded 503
+// service_unavailable (never an admission, pool stays $0),
+// and the house-impression body is read bounded instead of
+// request.json() buffering without a cap. Kill-switch/runtime
+// KV reads are time-bounded in their loaders.
+async function dispatchFetch(
+  request: Request,
+  env: Env,
+): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ ok: true, stub: true });
@@ -698,7 +711,10 @@ export default {
       }
       let body: unknown;
       try {
-        body = await request.json();
+        body = await readBoundedJson(
+          request.body, request.headers, 8_192, 2_000,
+          "ads_impression_body_unavailable",
+        );
       } catch {
         return new Response(
           JSON.stringify({ counted: false, errors: ["event_invalid"] }),
@@ -716,6 +732,15 @@ export default {
       });
     }
     return json({ error: "not_implemented", stub: true }, 501);
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      return await dispatchFetch(request, env);
+    } catch {
+      return json({ error: "service_unavailable", stub: true }, 503);
+    }
   },
 
   // Nightly pool job (cron in wrangler.toml): recognised revenue,

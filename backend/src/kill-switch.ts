@@ -55,6 +55,13 @@
 // paused but still reported signups_enabled/disabled routes
 // from the garbled value, disagreeing with runtime-config.ts
 // (fail-closed, signups off) on the same switch.
+// PASS 365 selective hardening (nordicnode0012@gmail.com Space59
+// vs 467ac6e, boot 75cc2758 seam bounded, delta67 tar 94bb87e1;
+// repo-native, not verbatim): the KV read itself is bounded in
+// time like pool.ts. It is the boot seam for /v1/config, ads
+// and routeDeps; a hung CONFIG get previously wedged those
+// requests forever. Timeout/junk bound fails closed paused,
+// never bootstrap-rescued, late rejection swallowed.
 import { isSaneProviderId } from "./provider.ts";
 
 export interface KillSwitchConfig {
@@ -65,6 +72,21 @@ export interface KillSwitchConfig {
 }
 
 export const KILL_SWITCH_KV_KEY = "kill-switch";
+/** PASS 365: hard ceiling for one kill-switch KV read. */
+export const KILL_SWITCH_KV_READ_TIMEOUT_MS = 2_000;
+const KV_READ_TIMED_OUT = Symbol("kill_switch_kv_read_timed_out");
+
+/** Lower-only KV bound: 1..ceiling, else null (fail closed,
+ * never an unbounded read). */
+export function resolveKillSwitchKvReadTimeoutMs(
+  value: unknown,
+): number | null {
+  if (value === undefined) return KILL_SWITCH_KV_READ_TIMEOUT_MS;
+  return Number.isSafeInteger(value) && (value as number) >= 1 &&
+      (value as number) <= KILL_SWITCH_KV_READ_TIMEOUT_MS
+    ? (value as number)
+    : null;
+}
 
 /** Optional `paid_pause_reason` in the KV value: why paid models were
  * paused (written by the over-cap guard, src/over-cap-guard.ts, with
@@ -273,22 +295,49 @@ function parseKillSwitchOverrideInner(
  * Read the live switch. KV key absent -> bootstrap vars (pre-seed).
  * KV read error -> fail closed (paused). Never throws.
  */
-export async function loadKillSwitchConfig(env: {
-  CONFIG: KVNamespace;
-  SIGNUPS_ENABLED?: string;
-  MODEL_ROUTES_DISABLED?: string;
-}): Promise<KillSwitchConfig> {
+export async function loadKillSwitchConfig(
+  env: {
+    CONFIG: KVNamespace;
+    SIGNUPS_ENABLED?: string;
+    MODEL_ROUTES_DISABLED?: string;
+  },
+  options?: { kvReadTimeoutMs?: number },
+): Promise<KillSwitchConfig> {
   const fallback = parseKillSwitchConfig(env);
+  let timeoutRaw: unknown;
+  try {
+    timeoutRaw = options?.kvReadTimeoutMs;
+  } catch {
+    return FAIL_CLOSED;
+  }
+  const timeoutMs = resolveKillSwitchKvReadTimeoutMs(timeoutRaw);
+  if (timeoutMs === null) return FAIL_CLOSED;
   let stored: unknown;
   try {
     const config = env.CONFIG;
     const get = config?.get;
     if (typeof get !== "function") return FAIL_CLOSED;
-    stored = await (get as (key: string, options: { type: "json"; cacheTtl: number }) => Promise<unknown>).call(config, KILL_SWITCH_KV_KEY, {
-      type: "json",
-      // Shortest edge cache KV allows, so a flip lands fast.
-      cacheTtl: 30,
-    });
+    const tracked = Promise.resolve(
+      (get as (key: string, options: { type: "json"; cacheTtl: number }) => Promise<unknown>).call(config, KILL_SWITCH_KV_KEY, {
+        type: "json",
+        // Shortest edge cache KV allows, so a flip lands fast.
+        cacheTtl: 30,
+      }),
+    );
+    tracked.catch(() => undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      stored = await Promise.race([
+        tracked,
+        new Promise<typeof KV_READ_TIMED_OUT>((resolve) => {
+          timer = setTimeout(() => resolve(KV_READ_TIMED_OUT), timeoutMs);
+          (timer as { unref?: () => void }).unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+    if (stored === KV_READ_TIMED_OUT) return FAIL_CLOSED;
   } catch {
     return FAIL_CLOSED;
   }
