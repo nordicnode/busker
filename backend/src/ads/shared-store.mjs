@@ -58,6 +58,38 @@ export const SHARED_STORE_ERRORS = Object.freeze([
   "shared_store_unavailable",
 ]);
 
+/** Hard ceiling for one shared-store backend op; config may
+ * only lower it. PASS 368 selective (nordicnode0012@gmail.com
+ * Space delta 67 tar 4e32b42e, crosscheck 78cf07fa
+ * ads/telemetry bounded, repo-native, not verbatim): the D1
+ * counters adapter bounds its own ops, but a counters backend
+ * that hangs previously hung recordEvent/counters/
+ * viewableByCreative — and therefore the next/impression/
+ * usage handlers — forever. Now each backend call races the
+ * bound and a timeout maps to the existing fail-closed
+ * contracts (503 unavailable, null counters = cap, per-ad
+ * cap-all); a late landing still counts exactly once via
+ * dedupe/cap SQL and a late rejection is swallowed. */
+export const SHARED_STORE_OP_TIMEOUT_MS = 2_000;
+const SHARED_STORE_TIMED_OUT = Symbol("shared_store_op_timed_out");
+
+async function boundedStoreOp(work, opTimeoutMs) {
+  const op = Promise.resolve(work);
+  void op.catch(() => {});
+  const signal = globalThis.AbortSignal.timeout(opTimeoutMs);
+  const raced = await Promise.race([
+    op,
+    new Promise((resolve) => {
+      if (signal.aborted) resolve(SHARED_STORE_TIMED_OUT);
+      else signal.addEventListener("abort",
+        () => resolve(SHARED_STORE_TIMED_OUT), { once: true });
+    }),
+  ]);
+  if (raced === SHARED_STORE_TIMED_OUT)
+    throw new Error("shared_store_op_timed_out");
+  return raced;
+}
+
 const registry = new WeakSet();
 const namedStores = new Map();
 
@@ -105,7 +137,15 @@ export function createSharedHouseStore({
   cap = DAILY_VIEWABLE_CAP,
   creatives = PLACEHOLDER_HOUSE_CREATIVES,
   counters = null,
+  opTimeoutMs,
 } = {}) {
+  if (opTimeoutMs !== undefined &&
+      (!Number.isSafeInteger(opTimeoutMs) || opTimeoutMs < 1 ||
+       opTimeoutMs > SHARED_STORE_OP_TIMEOUT_MS))
+    throw new TypeError(
+      "createSharedHouseStore opTimeoutMs invalid: lower-only " +
+      `1..${SHARED_STORE_OP_TIMEOUT_MS}`);
+  const backendTimeoutMs = opTimeoutMs ?? SHARED_STORE_OP_TIMEOUT_MS;
   const storeCap = clampCap(cap);
   const storeCreatives = Object.freeze(
     Array.isArray(creatives) ? [...creatives] : []);
@@ -142,7 +182,9 @@ export function createSharedHouseStore({
       return endpoint.handle(rawEvent, { nowMs: options?.nowMs ?? null });
     let result;
     try {
-      result = await counters.recordEvent(rawEvent, options ?? {});
+      result = await boundedStoreOp(
+        counters.recordEvent(rawEvent, options ?? {}),
+        backendTimeoutMs);
     } catch {
       return unavailable();
     }
@@ -163,7 +205,8 @@ export function createSharedHouseStore({
         endpoint.snapshot()[key] ?? { served: 0, viewable: 0, clicked: 0 });
     }
     try {
-      return validCounters(await counters.counters(bucket));
+      return validCounters(await boundedStoreOp(
+        counters.counters(bucket), backendTimeoutMs));
     } catch {
       return null;
     }
@@ -195,7 +238,8 @@ export function createSharedHouseStore({
         .map((id) => [id, PER_AD_VIEWABLE_CAP]));
     let counts;
     try {
-      counts = await counters.viewableByCreative(bucket);
+      counts = await boundedStoreOp(
+        counters.viewableByCreative(bucket), backendTimeoutMs);
     } catch {
       return capAll();
     }

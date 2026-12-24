@@ -66,6 +66,35 @@ import {
 } from "./abuse.mjs";
 
 const TYPE_SET = new Set(ABUSE_EVENT_TYPES);
+
+/** Hard ceiling for one shared-abuse D1 op; config may only
+ * lower it. PASS 368 selective (nordicnode0012@gmail.com Space
+ * delta 67 tar 4e32b42e, crosscheck 78cf07fa ads/telemetry
+ * bounded, repo-native, not verbatim): a hung D1 previously
+ * hung check()/prune() forever; now each op races the bound,
+ * a timeout suppresses abuse_unavailable / prune null (the
+ * existing fail-closed contracts), a late landing is left to
+ * the optimistic-claim guards, and a late rejection is
+ * swallowed, never unhandled. */
+export const SHARED_ABUSE_DB_TIMEOUT_MS = 2_000;
+const SHARED_ABUSE_TIMED_OUT = Symbol("shared_abuse_db_timed_out");
+
+async function boundedAbuseOp(work, dbTimeoutMs) {
+  const op = Promise.resolve(work);
+  void op.catch(() => {});
+  const signal = globalThis.AbortSignal.timeout(dbTimeoutMs);
+  const raced = await Promise.race([
+    op,
+    new Promise((resolve) => {
+      if (signal.aborted) resolve(SHARED_ABUSE_TIMED_OUT);
+      else signal.addEventListener("abort",
+        () => resolve(SHARED_ABUSE_TIMED_OUT), { once: true });
+    }),
+  ]);
+  if (raced === SHARED_ABUSE_TIMED_OUT)
+    throw new Error("shared_abuse_db_timed_out");
+  return raced;
+}
 const MAX_KEYS_DEFAULT = 10_000;
 const MAX_KEYS_CEILING = 1_000_000;
 const MAX_CLAIM_ATTEMPTS = 8;
@@ -208,7 +237,13 @@ const verdict = ({ allowed, action, reason, signals, score,
 // IS the multi-isolate answer) but junk values throw at wiring.
 export function createSharedAdsAbuseGuard({
   db, config, maxKeys = MAX_KEYS_DEFAULT, instances, deployment,
+  dbTimeoutMs,
 } = {}) {
+  if (dbTimeoutMs !== undefined &&
+      (!Number.isSafeInteger(dbTimeoutMs) || dbTimeoutMs < 1 ||
+       dbTimeoutMs > SHARED_ABUSE_DB_TIMEOUT_MS))
+    throw new TypeError("abuse guard config invalid: dbTimeoutMs");
+  const opTimeoutMs = dbTimeoutMs ?? SHARED_ABUSE_DB_TIMEOUT_MS;
   if (!db || typeof db.prepare !== "function")
     throw new TypeError(
       "createSharedAdsAbuseGuard requires a D1 binding (db.prepare)");
@@ -292,17 +327,20 @@ export function createSharedAdsAbuseGuard({
   }
 
   async function readState(s, digest, cutoff) {
-    const bucketRow = await s.prepare(SHARED_ABUSE_SQL.bucket)
-      .bind(digest).first();
+    const bucketRow = await boundedAbuseOp(
+      s.prepare(SHARED_ABUSE_SQL.bucket).bind(digest).first(),
+      opTimeoutMs);
     if (bucketRow === null || bucketRow === undefined)
       return { bucket: null };
     const bucket = shapeBucket(bucketRow);
     if (!bucket) return null;
     const [events, signals, impressions] = await Promise.all([
-      s.prepare(SHARED_ABUSE_SQL.events).bind(digest, cutoff).all(),
-      s.prepare(SHARED_ABUSE_SQL.signals).bind(digest).all(),
-      s.prepare(SHARED_ABUSE_SQL.impressions)
-        .bind(digest, cutoff).all(),
+      boundedAbuseOp(s.prepare(SHARED_ABUSE_SQL.events)
+        .bind(digest, cutoff).all(), opTimeoutMs),
+      boundedAbuseOp(s.prepare(SHARED_ABUSE_SQL.signals)
+        .bind(digest).all(), opTimeoutMs),
+      boundedAbuseOp(s.prepare(SHARED_ABUSE_SQL.impressions)
+        .bind(digest, cutoff).all(), opTimeoutMs),
     ]);
     const rows = (r) => (Array.isArray(r?.results) ? r.results : null);
     const eventRows = rows(events);
@@ -332,8 +370,9 @@ export function createSharedAdsAbuseGuard({
     const imp = v.impressionId === undefined
       ? null : abuseDigest("impression", v.impressionId);
     const s = session(db);
-    await s.prepare(SHARED_ABUSE_SQL.ensureBucket)
-      .bind(digest, nowMs, digest, nowMs, cutoff, maxKeys).run();
+    await boundedAbuseOp(s.prepare(SHARED_ABUSE_SQL.ensureBucket)
+      .bind(digest, nowMs, digest, nowMs, cutoff, maxKeys).run(),
+      opTimeoutMs);
     const state = await readState(s, digest, cutoff);
     if (!state) return { verdict: suppress("abuse_unavailable", [], null) };
     if (!state.bucket)
@@ -480,12 +519,13 @@ export function createSharedAdsAbuseGuard({
 
     let results;
     if (typeof s.batch === "function") {
-      results = await s.batch(stmts);
+      results = await boundedAbuseOp(s.batch(stmts), opTimeoutMs);
       if (!Array.isArray(results) || results.length !== stmts.length)
         return { verdict: suppress("abuse_unavailable", [], null) };
     } else {
       results = [];
-      for (const stmt of stmts) results.push(await stmt.run());
+      for (const stmt of stmts)
+        results.push(await boundedAbuseOp(stmt.run(), opTimeoutMs));
     }
     const claimChanges = changesOf(results[0]);
     const finishChanges = changesOf(results[results.length - 1]);
@@ -553,8 +593,9 @@ export function createSharedAdsAbuseGuard({
             .bind(Math.floor(nowMs), cutoff),
         ];
         const results = typeof s.batch === "function"
-          ? await s.batch(stmts)
-          : await Promise.all(stmts.map((stmt) => stmt.run()));
+          ? await boundedAbuseOp(s.batch(stmts), opTimeoutMs)
+          : await Promise.all(stmts.map((stmt) =>
+              boundedAbuseOp(stmt.run(), opTimeoutMs)));
         let total = 0;
         for (const r of results) {
           const n = changesOf(r);
