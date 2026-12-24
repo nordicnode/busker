@@ -9,6 +9,11 @@ import {
   usagePoolTransparency,
   validateUsageRows,
 } from "./data-core.ts";
+import { loadOpenBooksDaily } from "./open-books-daily.ts";
+import {
+  loadCostLedgerReconciliation,
+  type CostLedgerReconciliationReport,
+} from "./cost-ledger-reconciliation.ts";
 
 // Public transparency surface (ADR-0007, docs/TRANSPARENCY.md):
 // aggregates only — yesterday's recognised revenue by source,
@@ -21,6 +26,8 @@ export interface TransparencyDeps {
   loadPool(): Promise<DailyPaidPool>;
   db: NightlyDb;
   today(): string;
+  /** Clock for the Open Books preview stamp; tests pin it. */
+  nowIso?: () => string;
 }
 
 interface RevenueRow {
@@ -54,6 +61,8 @@ export async function handleTransparency(
   let poolTransparency: ReturnType<typeof usagePoolTransparency> = null;
   let todaySpendTotal: number | null = null;
   let todaySpendByRoute: Record<string, number> | null = null;
+  let costLedgerReconciliation: CostLedgerReconciliationReport | null =
+    null;
   try {
     const revenue = await deps.db
       .prepare(
@@ -154,6 +163,24 @@ export async function handleTransparency(
         todaySpendByRoute = poolTransparency.spendByRouteUsdMicros;
       }
     }
+    // Cost ledger reconciliation: yesterday's usage_ledger spend
+    // checked against ledger_events paid settles (global scope).
+    // Raw cost values, not the sanitised spend figures above: a
+    // junk/negative cost sum must null the reconciliation, never
+    // be floored to $0 and "match". Loader never throws; an
+    // unreadable ledger nulls only this figure.
+    costLedgerReconciliation = await loadCostLedgerReconciliation(
+      deps.db,
+      yesterday,
+      spend.results.map((row) => ({
+        route: row.route,
+        requests: row.requests,
+        inputTokens: row.input_tokens,
+        cachedTokens: row.cached_tokens,
+        outputTokens: row.output_tokens,
+        costUsdMicros: row.cost,
+      })),
+    );
   } catch {
     revenueBySource = null;
     recognisedTotal = null;
@@ -163,7 +190,20 @@ export async function handleTransparency(
     poolTransparency = null;
     todaySpendTotal = null;
     todaySpendByRoute = null;
+    costLedgerReconciliation = null;
   }
+
+  // Open Books daily aggregate (src/open-books-daily.ts):
+  // yesterday's D1 aggregates as a validated record preview.
+  // Inert — published/hosting_enabled hard false, record null
+  // with named blockers when a figure cannot be stated
+  // honestly. Isolated: its failure never nulls the
+  // aggregates above.
+  const openBooksDaily = await loadOpenBooksDaily(
+    deps.db,
+    yesterday,
+    deps.nowIso?.() ?? new Date().toISOString(),
+  );
 
   const infra = pool.fixedInfraUsdMicros;
   const net =
@@ -192,7 +232,27 @@ export async function handleTransparency(
     pool_overspend_usd_micros:
       poolTransparency?.overspendUsdMicros ?? null,
     pool_utilisation_bps: poolTransparency?.utilisationBps ?? null,
+    // Null = yesterday could not be verified against the cost
+    // ledger (unreadable/junk/over bound); never reads as matched.
+    cost_ledger_reconciliation: costLedgerReconciliation === null
+      ? null
+      : {
+          day: costLedgerReconciliation.day,
+          matched: costLedgerReconciliation.matched,
+          usage_spend_usd_micros:
+            costLedgerReconciliation.usageSpendUsdMicros,
+          ledger_paid_settled_usd_micros:
+            costLedgerReconciliation.ledgerPaidSettledUsdMicros,
+          ledger_estimated_usd_micros:
+            costLedgerReconciliation.ledgerEstimatedUsdMicros,
+          ledger_estimated_settles:
+            costLedgerReconciliation.ledgerEstimatedSettles,
+          delta_usd_micros: costLedgerReconciliation.deltaUsdMicros,
+          discrepancy_count: costLedgerReconciliation.discrepancyCount,
+          discrepancy_kinds: costLedgerReconciliation.discrepancyKinds,
+        },
     paid_providers: pool.providers,
     out_of_pocket_cap_usd_micros_per_month: 10_000_000,
+    open_books_daily: openBooksDaily,
   });
 }

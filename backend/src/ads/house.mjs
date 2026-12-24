@@ -138,7 +138,10 @@ const codePointLength = (text) => [...String(text)].length;
 export function validateCreative(input) {
   const c = normalizeCreative(input);
   const errors = [];
-  if (typeof c.id !== "string" || !c.id || hasControls(c.id)) errors.push("id_missing_or_control");
+  // Id is the rotation/impression identity: a strict token, so
+  // spaces/semicolons can never split OSC 8 params or alias ids.
+  if (typeof c.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(c.id))
+    errors.push("id_missing_or_control");
   if (typeof c.advertiser !== "string" || !c.advertiser.trim() || hasControls(c.advertiser)) errors.push("advertiser_missing_or_control");
   if (!(codePointLength(c.headline) >= 1 && codePointLength(c.headline) <= MAX_HEADLINE))
     errors.push("headline_length");
@@ -164,6 +167,11 @@ export function validateCreative(input) {
            (parsed.hostname !== c.displayDomain &&
            !parsed.hostname.endsWith("." + c.displayDomain)))
     errors.push("domain_mismatch");
+  // Embedded credentials are never a house destination, even on
+  // the right host (checked after domain so confusable-host
+  // URLs keep the domain_mismatch taxonomy).
+  else if (parsed.username || parsed.password)
+    errors.push("destination_not_https");
   if (c.impressionId !== null &&
       (typeof c.impressionId !== "string" || !c.impressionId ||
        hasControls(c.impressionId) || c.impressionId.includes(";")))
@@ -171,21 +179,32 @@ export function validateCreative(input) {
   return errors;
 }
 
-export function isEligible({
-  plan, route, turnCount, viewableTodayHouseTotal,
-  width = null, hasEligiblePaid = false, creative = null,
-  // snake_case aliases
-  turn_count, viewable_today_house_total, has_eligible_paid,
-} = {}) {
-  turnCount ??= turn_count;
-  viewableTodayHouseTotal ??= viewable_today_house_total;
-  hasEligiblePaid = has_eligible_paid ?? hasEligiblePaid;
+export function isEligible(input = {}) {
+  // Safe reads (Space163 first/plan selective): a throwing getter
+  // on plan/turn/counters is junk, never an exception — it fails
+  // closed on the same canonical reason as a missing value.
+  const src = input && typeof input === "object" ? input : {};
+  const read = (key) => { try { return src[key]; } catch { return undefined; } };
+  const plan = read("plan");
+  const route = read("route");
+  let turnCount = read("turnCount");
+  turnCount ??= read("turn_count");
+  let viewableTodayHouseTotal = read("viewableTodayHouseTotal");
+  viewableTodayHouseTotal ??= read("viewable_today_house_total");
+  const width = read("width") ?? null;
+  const hasEligiblePaid = read("has_eligible_paid") ??
+    read("hasEligiblePaid") ?? false;
+  const creative = read("creative") ?? null;
   const reasons = [];
   const routeReason = routeAdsReason(route);
   if (routeReason) reasons.push(routeReason);
   if (!isEligiblePlan(plan)) reasons.push(PLAN_REASON);
-  if (!Number.isFinite(turnCount) || turnCount <= FIRST_TURNS_SUPPRESSED) reasons.push(FIRST_TURNS_REASON);
-  if (!Number.isFinite(viewableTodayHouseTotal) || viewableTodayHouseTotal < 0 ||
+  // Strict integers (Space163): fractional counts are junk, never
+  // eligible by comparison accident — turn 3.5 is not past the
+  // first-3 gate and 5.5 viewable is not under the cap of 6.
+  // Mirrors turnCountReason / the CLI houseAdEligibility gate.
+  if (!Number.isInteger(turnCount) || turnCount <= FIRST_TURNS_SUPPRESSED) reasons.push(FIRST_TURNS_REASON);
+  if (!Number.isInteger(viewableTodayHouseTotal) || viewableTodayHouseTotal < 0 ||
       viewableTodayHouseTotal >= DAILY_VIEWABLE_CAP) reasons.push(DAILY_CAP_REASON);
   if (width !== null && width !== undefined &&
       (!Number.isFinite(width) || width < MIN_WIDTH))
@@ -197,7 +216,7 @@ export function isEligible({
 }
 
 export const canServe = (viewableTodayHouseTotal) =>
-  Number.isFinite(viewableTodayHouseTotal) && viewableTodayHouseTotal >= 0 &&
+  Number.isInteger(viewableTodayHouseTotal) && viewableTodayHouseTotal >= 0 &&
   viewableTodayHouseTotal < DAILY_VIEWABLE_CAP; // 6th allowed, 7th blocked
 
 export const recordViewable = (viewableTodayHouseTotal) =>

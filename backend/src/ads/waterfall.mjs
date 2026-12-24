@@ -91,10 +91,23 @@ const creativeType = (c) =>
 // so an index computed here selects the same creative there.
 function approvedHouse(creatives) {
   if (!Array.isArray(creatives)) return [];
-  return creatives
-    .filter((c) => creativeType(c) === "house" &&
-      !classifyCreative(c).suppressed && !validateCreative(c).length)
-    .map(normalizeCreative);
+  const approved = [];
+  const seen = new Set();
+  for (let i = 0; i < creatives.length; i++) {
+    try {
+      const c = creatives[i];
+      if (creativeType(c) !== "house" ||
+          classifyCreative(c).suppressed || validateCreative(c).length)
+        continue;
+      const normalized = normalizeCreative(c);
+      // Mirror adsNext duplicate-id rejection so a pick index
+      // computed here selects the same creative there.
+      if (seen.has(normalized.id)) continue;
+      seen.add(normalized.id);
+      approved.push(normalized);
+    } catch { /* junk creative: not approved, never throws */ }
+  }
+  return approved;
 }
 
 // Even house rotation: least-shown approved creative, ties broken in
@@ -111,13 +124,19 @@ export function pickEvenIndex(approved, { shownCounts, index = 0, after = null }
   }
   if (shownCounts === null || shownCounts === undefined) return start;
   if (typeof shownCounts !== "object" || Array.isArray(shownCounts)) return null;
-  for (const count of Object.values(shownCounts))
-    if (!isInt(count) || count < 0) return null;
+  try {
+    for (const count of Object.values(shownCounts))
+      if (!isInt(count) || count < 0) return null;
+  } catch { return null; }
   let best = start;
-  let bestCount = shownCounts[approved[start].id] ?? 0;
+  let bestCount;
+  try { bestCount = shownCounts[approved[start].id] ?? 0; }
+  catch { return null; }
   for (let step = 1; step < approved.length; step++) {
     const i = (start + step) % approved.length;
-    const count = shownCounts[approved[i].id] ?? 0;
+    let count;
+    try { count = shownCounts[approved[i].id] ?? 0; }
+    catch { return null; }
     if (count < bestCount) {
       best = i;
       bestCount = count;
@@ -142,24 +161,27 @@ const suppressedTier = (tier) => ({
 // house creative actually serves; otherwise null with adsNext's (or
 // pacing's) machine-readable reason. Non-house creative destinations
 // are never echoed: adsNext rejects them as not_house_creative.
-export function decideWaterfall({
-  enabled = false,
-  killSwitch = false,
-  creatives = PLACEHOLDER_HOUSE_CREATIVES,
-  plan,
-  turnCount,
-  viewableTodayHouseTotal,
-  viewableByCreative = undefined,
-  width = null,
-  hasEligiblePaid = false,
-  paidCandidates = null,
-  pacing = null,
-  shownCounts = null,
-  index = 0,
-  after = null,
-  tags: rawTags = {},
-  impressionIdFactory = null,
-} = {}) {
+export function decideWaterfall(input = {}) {
+  let enabled, killSwitch, creatives, plan, route, turnCount,
+    viewableTodayHouseTotal, viewableByCreative, width,
+    hasEligiblePaid, paidCandidates,
+    pacing, shownCounts, index, after, rawTags, impressionIdFactory;
+  try {
+    if (input === null || typeof input !== "object" || Array.isArray(input))
+      input = {};
+    ({
+      enabled = false, killSwitch = false,
+      creatives = PLACEHOLDER_HOUSE_CREATIVES, plan, route, turnCount,
+      viewableTodayHouseTotal, viewableByCreative = undefined,
+      width = null, hasEligiblePaid = false,
+      paidCandidates = null, pacing = null, shownCounts = null,
+      index = 0, after = null, tags: rawTags = {},
+      impressionIdFactory = null,
+    } = input);
+  } catch {
+    enabled = false; killSwitch = true; creatives = [];
+    rawTags = {}; index = 0; after = null;
+  }
   void hasEligiblePaid; // suppressed tier at launch, see header
   const tags = sanitizeCoarseTags(rawTags);
   const tiers = SUPPRESSED_TIERS.map(suppressedTier);
@@ -183,26 +205,40 @@ export function decideWaterfall({
     decisionBudgetMs: WATERFALL_DECISION_BUDGET_MS,
   });
 
-  if (killSwitch) return finish({ reasons: ["kill_switch"] });
+  if (killSwitch !== false) return finish({ reasons: ["kill_switch"] });
   if (enabled !== true) return finish({ reasons: ["ads_disabled"] });
   if (paidCandidates !== null && paidCandidates !== undefined &&
       !Array.isArray(paidCandidates))
     return finish({ reasons: ["invalid_paid_candidates"] });
-  if (!isInt(index)) return finish({ reasons: ["invalid_index"] });
+  if (!Number.isSafeInteger(index))
+    return finish({ reasons: ["invalid_index"] });
+  if (after !== null && after !== undefined && typeof after !== "string")
+    return finish({ reasons: ["invalid_after"] });
 
   // Pacing validation up front: present-but-invalid fails closed.
   let pacingInfo = null;
   if (pacing !== null && pacing !== undefined) {
-    const allowanceToday =
-      typeof pacing === "object" && !Array.isArray(pacing)
-        ? pacingAllowance(pacing)
-        : null;
+    let allowanceToday = null;
+    try {
+      allowanceToday =
+        typeof pacing === "object" && !Array.isArray(pacing)
+          ? pacingAllowance({
+              remaining: pacing.remaining,
+              daysRemaining: pacing.daysRemaining,
+            })
+          : null;
+    } catch { allowanceToday = null; }
     if (allowanceToday === null) return finish({ reasons: ["pacing_invalid"] });
+    let pacingRemaining, pacingDays;
+    try {
+      pacingRemaining = pacing.remaining;
+      pacingDays = pacing.daysRemaining;
+    } catch { return finish({ reasons: ["pacing_invalid"] }); }
     pacingInfo = {
       applied: true,
       factor: PACING_FACTOR,
-      remaining: pacing.remaining,
-      daysRemaining: pacing.daysRemaining,
+      remaining: pacingRemaining,
+      daysRemaining: pacingDays,
       allowanceToday,
     };
   }
@@ -219,6 +255,7 @@ export function decideWaterfall({
     killSwitch,
     creatives,
     plan,
+    route,
     turnCount,
     viewableTodayHouseTotal,
     viewableByCreative,
