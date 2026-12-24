@@ -8,6 +8,8 @@ export interface Env {
   ANALYTICS_QUEUE: Queue;
   /** Guest quota DO (src/guest-quota.ts). Absent = fail closed. */
   GUEST_QUOTA?: DurableObjectNamespace;
+  /** Abuse limiter DO (src/abuse-limiter.ts). Absent = fail closed. */
+  ABUSE_LIMITER?: DurableObjectNamespace;
   SIGNUPS_ENABLED: string;
   MODEL_ROUTES_DISABLED: string;
   MIN_CLI_VERSION: string;
