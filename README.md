@@ -14,6 +14,8 @@
 
 ---
 
+<sub>Busker is an independent tool for Godot projects. It is not affiliated with, endorsed by, or sponsored by the Godot project or the Godot Foundation. Godot is a trademark of its respective owner.</sub>
+
 A busker plays for free and the crowd pays. Same idea here.
 
 Busker reads your project, edits files, runs commands when you say so, and
