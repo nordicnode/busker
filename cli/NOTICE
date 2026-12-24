@@ -61,6 +61,18 @@ only), `@sentry/*` catalog entries dropped, absence gated in CI;
 CC-BY `caniuse-lite`, `spdx-exceptions`. Figma skills
 are not MIT and are excluded from the artefact (PR #14/#15).
 
+LGPL disposition, applied not just classified: sharp/libvips enters
+only as a devDependency transitive (miniflare, core tests); the CLI
+artefact's `files` allowlist excludes every `node_modules` payload,
+and `cli/scripts/lgpl-stage.mjs` removes the sharp family whole
+from a staged tree and verifies none remains. `@opentui/core-*`
+(other-platform variants removed in staging; the target variant is
+the TUI native payload) is isolated by notice in the staged tree
+(`third-party-licences/opentui-core/ISOLATION.json`); a
+corresponding-source offer is still required before distribution.
+Ship remains NO-GO; this is not legal clearance and no Busker
+licence is granted or assumed.
+
 Peer legal review hashes (nordicnode008@gmail.com, 2026-12-23):
 FORK-GATE complete, SBOM review
 `8cad112a7190f9bca2ae7c302780c441a5ab931606ea24cc0e0801b91da42769`,
