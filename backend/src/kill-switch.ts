@@ -60,6 +60,35 @@ export interface KillSwitchConfig {
 
 export const KILL_SWITCH_KV_KEY = "kill-switch";
 
+/** Optional `paid_pause_reason` in the KV value: why paid models were
+ * paused (written by the over-cap guard, src/over-cap-guard.ts, with
+ * pool_enabled:false). Ids and money figures only, never user
+ * content. Printable ASCII, 1..256 chars; anything else is garbled
+ * and fails the whole value closed in both parsers. It never
+ * enables anything: resuming is an operator write of
+ * pool_enabled:true (and removing the reason). */
+export const PAID_PAUSE_REASON_MAX = 256;
+
+/** Optional `paid_enabled` in the KV value (ADR-0009 amendment,
+ * 2026-12-23): `false` stops EVERY paid provider route regardless
+ * of tier (Free, Guest AND Plus), while `paused` stays false so BYOK
+ * (byok_direct) and the $0 promo route keep working. Absent = paid
+ * not separately paused (pre-flag KV stays valid). Any non-boolean
+ * is garbled and fails the whole value closed in both parsers.
+ * Written by the over-cap guard together with pool_enabled:false;
+ * resume is an operator write of paid_enabled:true (or removing
+ * it), nothing in code ever sets it back. Enforced in routes.ts
+ * through RouteDeps.paidEnabled (runtime-config.ts paidEnabled). */
+export const PAID_ENABLED_KV_FIELD = "paid_enabled";
+export function isValidPaidPauseReason(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length >= 1 &&
+    value.length <= PAID_PAUSE_REASON_MAX &&
+    /^[\x20-\x7e]+$/.test(value)
+  );
+}
+
 /** Bootstrap defaults from deploy-time vars. Not the live switch. */
 export function parseKillSwitchConfig(vars: {
   SIGNUPS_ENABLED?: string;
@@ -151,6 +180,8 @@ function parseKillSwitchOverrideInner(
     "global_daily_cap_micro_usd",
     "disabled_routes",
     "model_routes_disabled",
+    "paid_pause_reason",
+    "paid_enabled",
   ];
   for (const key of Object.keys(raw)) {
     if (!known.includes(key)) return FAIL_CLOSED;
@@ -163,6 +194,8 @@ function parseKillSwitchOverrideInner(
   const cap = raw.global_daily_cap_micro_usd;
   const disabledRaw = raw.disabled_routes;
   const legacyRaw = raw.model_routes_disabled;
+  const pauseReason = raw.paid_pause_reason;
+  const paidFlag = raw.paid_enabled;
   const disabledValue = Array.isArray(disabledRaw)
     ? [...disabledRaw] : disabledRaw;
   const legacyRoutesValue = Array.isArray(legacyRaw)
@@ -174,14 +207,17 @@ function parseKillSwitchOverrideInner(
       JSON.stringify({
         paused: pausedValue, signups: signupsValue, poolFlag: poolValue,
         adsFlag: adsValue, capValue: cap,
-        disabledValue, legacyRoutesValue,
+        disabledValue, legacyRoutesValue, pauseReason, paidFlag,
       }),
     ).length;
   } catch {
     return FAIL_CLOSED;
   }
   if (bytes === 0 || bytes > 16_384) return FAIL_CLOSED;
-  for (const flag of [signupsValue, poolValue, adsValue]) {
+  if (pauseReason !== undefined && !isValidPaidPauseReason(pauseReason)) {
+    return FAIL_CLOSED;
+  }
+  for (const flag of [signupsValue, poolValue, adsValue, paidFlag]) {
     if (flag !== undefined && typeof flag !== "boolean") return FAIL_CLOSED;
   }
   if (cap !== undefined) {

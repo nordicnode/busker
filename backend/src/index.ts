@@ -31,7 +31,8 @@ import {
 import { createD1ActiveFreeCounter } from "./active-free.ts";
 import { loadRuntimeConfig, waitlistView } from "./runtime-config.ts";
 import { createGuestQuotaPort } from "./guest-quota.ts";
-import { createD1AlertStore } from "./alerts.ts";
+import { createD1AlertStore, createWebhookAlertSink } from "./alerts.ts";
+import { createKvPaidPauseWriter, OverCapGuard } from "./over-cap-guard.ts";
 import { SessionTracker } from "./session.ts";
 
 // House ads stay disabled until HAL flips this on approved
@@ -42,6 +43,19 @@ const HOUSE_ADS_ENABLED = false;
 // Session route pins live for the isolate's life (cache stability).
 const routePins = new SessionRoutePins();
 const sessionTracker = new SessionTracker();
+// Over-cap guard lives for the isolate (per-request idempotency memo
+// and the fail-closed latch); built on first use from env.
+let overCapGuard: OverCapGuard | null = null;
+function overCapGuardFor(env: Env): OverCapGuard {
+  if (!overCapGuard) {
+    overCapGuard = new OverCapGuard({
+      alerts: createD1AlertStore(env.DB),
+      pause: createKvPaidPauseWriter(env.CONFIG),
+      notify: createWebhookAlertSink(env.ALERT_WEBHOOK_URL),
+    });
+  }
+  return overCapGuard;
+}
 
 export { UserBudget } from "./budget/user-budget.ts";
 export { GlobalBudget } from "./budget/global-budget.ts";
@@ -67,8 +81,11 @@ export { GuestQuota } from "./guest-quota.ts";
 // completions (HMAC-hashed JWT subject; absent DO/secret fails
 // closed), alerts (src/alerts.ts + migration 0010 D1 state) observe
 // real pool status and an unacked critical blocks paid Free/Guest,
-// and ledger events (src/ledger.ts, audit-only) stay inert. No
-// external alert delivery is configured.
+// and ledger events (src/ledger.ts, audit-only) stay inert. A
+// provider_over_cap settle raises a critical alert and pauses paid
+// via KV pool_enabled:false + paid_enabled:false, which also stops
+// Plus paid (src/over-cap-guard.ts); external alert
+// delivery is ALERT_WEBHOOK_URL (https only, unset = none).
 // Prepaid/active/config (src/prepaid.ts, src/active-free.ts,
 // src/runtime-config.ts, migration 0009): prepaid manual-only
 // caps ($1/day, $10/mo, auto-recharge unstoreable, frozen on
@@ -130,6 +147,9 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
     sessionTracker: sessionTracker,
     // KV pool flag, fail closed: absent/garbled KV = pool off.
     poolEnabled: runtime.valid && runtime.poolEnabled,
+    // KV paid flag, fail closed: garbled KV = every paid route off
+    // (Plus included); absent key / absent field = not paused.
+    paidEnabled: runtime.valid && runtime.paidEnabled,
     loadActiveFreeUsers: () =>
       activeFree.countActiveFreeUsers(new Date().toISOString().slice(0, 10)),
     guestQuota: createGuestQuotaPort({
@@ -138,6 +158,7 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
     }),
     alerts: createD1AlertStore(env.DB),
     dailyCapUsdMicros: runtime.valid ? runtime.dailyCapUsdMicros : 0,
+    overCapGuard: overCapGuardFor(env),
   };
 }
 
