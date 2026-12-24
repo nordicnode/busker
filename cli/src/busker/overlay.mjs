@@ -99,10 +99,16 @@ export async function fetchTransparency({ env = process.env, fetchFn = fetch, re
   return getJson("/v1/transparency", { env, fetchFn, readFile, auth: false });
 }
 
+// Money display fails closed (Space159): only safe-integer
+// micros in range render as dollars; negative/fractional/huge/
+// junk reads "unknown", never a funded-looking amount. Daily
+// pool/share cap is $1/day; yesterday revenue cap $100 sanity.
+const validMicros = (v, cap) =>
+  Number.isSafeInteger(v) && v >= 0 && v <= cap ? v : null;
 const usd = (micros) =>
-  typeof micros === "number" && Number.isFinite(micros)
-    ? `$${(micros / 1_000_000).toFixed(micros !== 0 && Math.abs(micros) < 10_000 ? 4 : 2)}`
-    : "unknown";
+  micros === null
+    ? "unknown"
+    : `$${(micros / 1_000_000).toFixed(micros !== 0 && Math.abs(micros) < 10_000 ? 4 : 2)}`;
 
 // Server-supplied strings are printed to the user's terminal:
 // strip C0/C1/DEL and bidi/format controls so a hostile or buggy
@@ -172,27 +178,40 @@ function transparencyLines(body, t) {
 // Plain rendering of /v1/usage. Nulls stay honest: share is unknown
 // until the server has active-user counts, never faked client-side.
 export function formatUsage(body = {}, transparency = null) {
-  const tier = safeLabel(body.tier) ?? "unknown (not signed in)";
-  const share = body.your_share_usd_micros;
+  const b = body && typeof body === "object" && !Array.isArray(body)
+    ? body : {};
+  const read = (key) => { try { return b[key]; } catch { return undefined; } };
+  const tier = safeLabel(read("tier")) ?? "unknown (not signed in)";
+  const pool = validMicros(read("daily_paid_pool_usd_micros"), 1_000_000);
+  const revenue = validMicros(read("yesterday_revenue_usd_micros"), 100_000_000);
+  const rawShare = validMicros(read("your_share_usd_micros"), 1_000_000);
+  // Share cannot exceed a valid pool; inconsistent = unknown.
+  const share = rawShare !== null && pool !== null && rawShare <= pool
+    ? rawShare : null;
   // BYOK never draws the sponsor pool: no share, no cap from Busker.
-  const byok = tier === "byok" || body.byok_direct === true;
+  const byok = tier.trim().toLowerCase() === "byok" ||
+    read("byok_direct") === true;
   const lines = [
     `Tier: ${tier}`,
-    `Day: ${safeLabel(body.day, 32) ?? "unknown"}`,
-    `Daily paid pool: ${usd(body.daily_paid_pool_usd_micros)} (yesterday's revenue: ${usd(body.yesterday_revenue_usd_micros)})`,
+    `Day: ${safeLabel(read("day"), 32) ?? "unknown"}`,
+    `Daily paid pool: ${usd(pool)} (yesterday's revenue: ${usd(revenue)})`,
     byok
       ? "Your share / daily cap: not applicable (BYOK: your own key goes straight to your provider; no cap from Busker, never the sponsor pool)"
-      : share === null || share === undefined
+      : share === null
         ? "Your share / daily cap: unknown (server active-user counts not available yet)"
         : `Your share / daily cap: ${usd(share)}`,
   ];
-  if (Number.isSafeInteger(body.active_free_users) && body.active_free_users >= 0) {
-    lines.push(`Active free users (server count): ${body.active_free_users}`);
+  const active = read("active_free_users");
+  if (Number.isSafeInteger(active) && active >= 0) {
+    lines.push(`Active free users (server count): ${active}`);
   }
-  const providers = Array.isArray(body.paid_providers)
-    ? body.paid_providers.map((p) => safeLabel(p)).filter(Boolean).slice(0, 16)
+  // Paid providers only with a valid funded pool: at $0/junk pool
+  // no provider is available, whatever the server claims.
+  const rawProviders = read("paid_providers");
+  const providers = pool !== null && pool > 0 && Array.isArray(rawProviders)
+    ? [...new Set(rawProviders.map((p) => safeLabel(p)).filter(Boolean))].slice(0, 16)
     : [];
-  lines.push(...transparencyLines(body, transparency));
+  lines.push(...transparencyLines(b, transparency));
   lines.push(
     providers.length
       ? `Paid providers: ${providers.join(", ")}`

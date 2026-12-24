@@ -172,7 +172,11 @@ test("e2e: paid completion -> usage_ledger -> cache_metrics aggregate", async ()
   assert.equal(metrics.totals.cacheHitRateBps, 8000);
   assert.equal(metrics.belowAlertFloor, true); // < 8500 floor
   assert.equal(metrics.routes[0]?.route, "deepseek-direct");
-  assert.equal(body.pool_remaining_usd_micros, 50_000 - 290);
+  // Row was re-stamped to yesterday, so today's pool is unspent:
+  // remaining is pool - spent TODAY (PR #190 semantics), not
+  // pool - yesterday's inference spend.
+  assert.equal(body.pool_spent_today_usd_micros, 0);
+  assert.equal(body.pool_remaining_usd_micros, 50_000);
 });
 
 test("promo $0 and Plus completions record cache usage too", async () => {

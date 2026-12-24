@@ -185,6 +185,7 @@ describe("allowlist / no leak", () => {
       "First 3 turns: no ads",
       "Today: served 0, viewable 0, clicked 0",
       "Cap: 0/6 viewable today, 6 remaining",
+      "Daily paid pool: $0.00 (fail-closed: paid Free off until a sponsor has actually paid)",
       "Revenue: $0 (house ads only; no paid, direct, affiliate or " +
         "network ads, no credit)",
       "Context tags: none (coarse only; never prompts, code or paths)",
