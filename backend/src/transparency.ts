@@ -7,6 +7,7 @@ import {
 import {
   providerCacheMetrics,
   usagePoolTransparency,
+  validateUsageRows,
 } from "./data-core.ts";
 import { loadOpenBooksDaily } from "./open-books-daily.ts";
 
@@ -54,6 +55,8 @@ export async function handleTransparency(
   let spendTotal: number | null = null;
   let cacheMetrics: ReturnType<typeof providerCacheMetrics> = null;
   let poolTransparency: ReturnType<typeof usagePoolTransparency> = null;
+  let todaySpendTotal: number | null = null;
+  let todaySpendByRoute: Record<string, number> | null = null;
   try {
     const revenue = await deps.db
       .prepare(
@@ -103,9 +106,9 @@ export async function handleTransparency(
       spendByRoute[row.route] = cost;
       spendTotal += cost;
     }
-    // DATA core: cache/provider metrics + pool transparency over the
-    // same aggregate rows. Junk/missing token sums null the metrics
-    // only; spend figures above keep their existing behaviour.
+    // DATA core: cache/provider metrics over yesterday's rows.
+    // Junk/missing token sums null the metrics only; spend figures
+    // above keep their existing behaviour.
     const usageRows = spend.results.map((row) => ({
       route: row.route,
       requests: row.requests,
@@ -115,9 +118,45 @@ export async function handleTransparency(
       costUsdMicros: Math.max(0, Math.floor(row.cost) || 0),
     }));
     cacheMetrics = providerCacheMetrics(usageRows);
-    poolTransparency = usagePoolTransparency(
-      usageRows, pool.poolUsdMicros,
-    );
+
+    // Pool remaining/utilisation must be today's spend against
+    // today's pool. (Previously yesterday's spend was subtracted
+    // from today's pool, so "remaining" mixed two days and could
+    // report a fresh pool as already spent.) Strictly validated:
+    // junk aggregate rows null today's figures, never floored into
+    // invented money.
+    const todaySpend = await deps.db
+      .prepare(
+        "SELECT route, COUNT(*) AS requests," +
+          " COALESCE(SUM(input_tokens), 0) AS input_tokens," +
+          " COALESCE(SUM(cached_input_tokens), 0) AS cached_tokens," +
+          " COALESCE(SUM(output_tokens), 0) AS output_tokens," +
+          " COALESCE(SUM(cost_usd_micros), 0) AS cost" +
+          " FROM usage_ledger WHERE substr(ts, 1, 10) = ? GROUP BY route",
+      )
+      .bind(today)
+      .all<{
+        route: string; cost: number; requests?: number;
+        input_tokens?: number; cached_tokens?: number;
+        output_tokens?: number;
+      }>();
+    const todayRows = validateUsageRows(todaySpend.results.map((row) => ({
+      route: row.route,
+      requests: row.requests,
+      inputTokens: row.input_tokens,
+      cachedTokens: row.cached_tokens,
+      outputTokens: row.output_tokens,
+      costUsdMicros: row.cost,
+    })));
+    if (todayRows) {
+      poolTransparency = usagePoolTransparency(
+        todayRows, pool.poolUsdMicros,
+      );
+      if (poolTransparency) {
+        todaySpendTotal = poolTransparency.spendUsdMicros;
+        todaySpendByRoute = poolTransparency.spendByRouteUsdMicros;
+      }
+    }
   } catch {
     revenueBySource = null;
     recognisedTotal = null;
@@ -125,6 +164,8 @@ export async function handleTransparency(
     spendTotal = null;
     cacheMetrics = null;
     poolTransparency = null;
+    todaySpendTotal = null;
+    todaySpendByRoute = null;
   }
 
   // Open Books daily aggregate (src/open-books-daily.ts):
@@ -157,6 +198,10 @@ export async function handleTransparency(
     fixed_infra_usd_micros: infra,
     net_usd_micros: net,
     cache_metrics: cacheMetrics,
+    today_inference_spend_usd_micros: todaySpendTotal,
+    today_spend_by_route_usd_micros: todaySpendByRoute,
+    pool_spent_today_usd_micros:
+      poolTransparency?.spendUsdMicros ?? null,
     pool_remaining_usd_micros:
       poolTransparency?.remainingUsdMicros ?? null,
     pool_overspend_usd_micros:

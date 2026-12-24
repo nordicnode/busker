@@ -83,6 +83,21 @@ export const isUsageCommand = (input) => parseUsageCommand(input).matched;
 const cleanCount = (v) =>
   Number.isInteger(v) && v > 0 ? v : 0;
 
+// $1/day hard cap: larger claimed pool is junk (Space159).
+export const POOL_DAILY_CAP_USD_MICROS = 1_000_000;
+const validPoolMicros = (v) =>
+  Number.isSafeInteger(v) && v >= 0 && v <= POOL_DAILY_CAP_USD_MICROS
+    ? v : null;
+const isRealLocalDate = (v) => {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v))
+    return false;
+  const [y, m, d] = v.split("-").map(Number);
+  if (m < 1 || m > 12 || d < 1) return false;
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  return d <= [31, leap ? 29 : 28, 31, 30, 31, 30,
+    31, 31, 30, 31, 30, 31][m - 1];
+};
+
 const cleanText = (v, max = 64) =>
   typeof v === "string" && v.trim() &&
   ![...v].some((ch) => ch.codePointAt(0) < 32 || ch.codePointAt(0) === 127)
@@ -154,17 +169,39 @@ export function buildAdsUsageReport(state = {}) {
     viewable: cleanCount(countersIn.viewable),
     clicked: cleanCount(countersIn.clicked),
   });
-  // The cap counter is authoritative for remaining; fall back to
-  // the viewable counter when the host does not supply it.
-  const viewableToday = Math.min(
-    HOUSE_AD_DAILY_CAP,
-    cleanCount(s.viewableTodayHouseTotal ?? counters.viewable),
-  );
+  // Cap counter fails closed (Space159): take the larger valid
+  // count; a supplied-but-junk cap counter reads as cap reached,
+  // never as 0 remaining reopened. Clicked>viewable likewise.
+  const suppliedCap = s.viewableTodayHouseTotal;
+  const viewableToday = Math.min(HOUSE_AD_DAILY_CAP, Math.max(
+    counters.viewable, counters.clicked,
+    suppliedCap === undefined || suppliedCap === null
+      ? 0
+      : Number.isInteger(suppliedCap) && suppliedCap >= 0
+        ? suppliedCap : HOUSE_AD_DAILY_CAP,
+  ));
+  const countersValid = counters.clicked <= counters.viewable &&
+    counters.viewable <= counters.served &&
+    (suppliedCap === undefined || suppliedCap === null ||
+      (Number.isInteger(suppliedCap) && suppliedCap >= 0));
   const creatives = (Array.isArray(s.creatives)
     ? s.creatives
     : PLACEHOLDER_HOUSE_CREATIVES).map(summarizeCreative);
   const plan = cleanText(s.plan, 32);
-  const turnCount = Number.isInteger(s.turnCount) ? s.turnCount : null;
+  const turnCount = Number.isInteger(s.turnCount) && s.turnCount >= 0
+    ? s.turnCount : null;
+  const paused = resolveKillSwitch(s.killSwitch ?? s.paused ?? false);
+  const poolMicros = validPoolMicros(
+    s.poolUsdMicros ?? s.dailyPaidPoolUsdMicros ??
+    s.pool?.dailyPaidPoolUsdMicros);
+  const pool = Object.freeze({
+    dailyPaidPoolUsdMicros: poolMicros ?? 0,
+    valid: poolMicros !== null,
+    funded: poolMicros !== null && poolMicros > 0 && !paused,
+    reason: poolMicros === null ? "pool_unknown_fail_closed"
+      : poolMicros === 0 ? "pool_empty"
+      : paused ? "kill_switch" : null,
+  });
   const reasons = plan === null && turnCount === null
     ? null
     : eligibilityReasons(plan ?? "", turnCount ?? 0, viewableToday);
@@ -173,13 +210,15 @@ export function buildAdsUsageReport(state = {}) {
     section: "ads",
     label: LABEL,
     houseOnly: true,
-    paused: resolveKillSwitch(s.killSwitch ?? s.paused ?? false),
+    paused,
+    pool,
+    countersValid,
     plan,
     turnCount,
     eligible: reasons ? reasons.length === 0 : null,
     eligibilityReasons: Object.freeze(reasons ? [...reasons] : []),
     firstTurnsSuppressed: HOUSE_AD_FIRST_TURNS_SUPPRESSED,
-    localDate: cleanText(s.localDate, 10),
+    localDate: isRealLocalDate(s.localDate) ? s.localDate : null,
     counters,
     cap: Object.freeze({
       viewablePerDayTotalHouse: HOUSE_AD_DAILY_CAP,
@@ -223,6 +262,10 @@ export function formatAdsUsageReport(report) {
       `clicked ${r.counters.clicked}`,
     `Cap: ${r.cap.viewableToday}/${r.cap.viewablePerDayTotalHouse} ` +
       `viewable today, ${r.cap.remainingToday} remaining`,
+    `Daily paid pool: $${((validPoolMicros(r.pool?.dailyPaidPoolUsdMicros) ?? 0) / 1_000_000).toFixed(2)}` +
+      (r.pool?.funded === true
+        ? " (funded by received sponsor revenue/credits)"
+        : " (fail-closed: paid Free off until a sponsor has actually paid)"),
     "Revenue: $0 (house ads only; no paid, direct, affiliate or " +
       "network ads, no credit)",
     `Context tags: ${r.tags.length ? r.tags.join(", ") : "none"}` +
@@ -246,7 +289,9 @@ export function createUsageCommand({ getState = () => ({}) } = {}) {
       if (!parsed.matched) return { handled: false };
       if (parsed.help)
         return { handled: true, help: USAGE_HELP, report: null, text: USAGE_HELP };
-      const report = buildAdsUsageReport(getState());
+      let state;
+      try { state = getState(); } catch { state = { killSwitch: true }; }
+      const report = buildAdsUsageReport(state);
       return {
         handled: true, help: null, report,
         text: formatAdsUsageReport(report),
