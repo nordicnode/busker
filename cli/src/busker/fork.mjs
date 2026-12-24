@@ -2,16 +2,21 @@
 // Rebrand is overlay-only: binary name `busker`, BYOK config, Godot pack.
 // No prompt mutation (docs/CACHING.md); upstream LICENSE kept intact.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   resolveBuskerConfig,
   scrubEnv,
   validateForkConfigContent,
 } from "./env-config-ad.mjs";
-import { applyRoutePin, parseForkRoute } from "./route-pin.mjs";
+import { applyRoutePin, normalizeRoute, parseForkRoute } from "./route-pin.mjs";
+import {
+  BLOCKING_CONFIG_ISSUES,
+  atomicWritePrivateFile,
+  readUserConfig,
+} from "./user-config.mjs";
 import {
   detectGodotProject,
   forkInstalled,
@@ -174,34 +179,128 @@ function defaultKillGroup(child, signal) {
  * Route-pin persistence (docs/CACHING.md rule 5): one pin per
  * project+session, stored in the user's cache dir (never the
  * project, same rule as the prewarm marker). The filename is a hash
- * of cwd + session selector — no path or repo name on disk beyond
- * the cache dir itself, and the file holds only route id + epoch.
+ * of project root + session selector — no path or repo name on disk
+ * beyond the cache dir itself, and the file holds only route id,
+ * epoch, and (when known) the session id it belongs to.
+ *
+ * Project root, not raw cwd: users run from scripts/ and other
+ * subdirs, and a pin keyed by the exact cwd was invisible when the
+ * same session resumed from the project root (or vice versa), so
+ * the resumed session drifted onto config-default routing. Godot
+ * root wins, then the nearest .git ancestor, then cwd itself.
+ * Pins written before root keying are still read as a fallback.
  */
-export function routePinPath(env = process.env, cwd = process.cwd(), session = null) {
-  const key = createHash("sha256").update(`${cwd}\0${session ?? "default"}`).digest("hex");
+export function projectRootForPin(cwd = process.cwd()) {
+  const godot = detectGodotProject(cwd);
+  if (godot.isGodot && godot.root) return godot.root;
+  let dir = resolve(cwd);
+  for (let depth = 0; depth < 64; depth++) {
+    if (existsSync(join(dir, ".git"))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return resolve(cwd);
+}
+
+function pinFilePath(env, projectKey, session) {
+  const key = createHash("sha256")
+    .update(`${projectKey}\0${session ?? "default"}`)
+    .digest("hex");
   return join(dirname(prewarmMarkerPath(env)), "route-pins", `${key}.json`);
 }
 
-export function readRoutePin(env = process.env, cwd = process.cwd(), session = null) {
+export function routePinPath(env = process.env, cwd = process.cwd(), session = null) {
+  return pinFilePath(env, projectRootForPin(cwd), session);
+}
+
+const MAX_PIN_BYTES = 4096;
+const PIN_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+function readPinFile(path) {
+  let raw;
   try {
-    const parsed = JSON.parse(readFileSync(routePinPath(env, cwd, session), "utf8"));
-    if (parsed && typeof parsed.route === "string" && Number.isSafeInteger(parsed.epoch)) {
-      const i = parsed.route.indexOf("/");
-      if (i <= 0) return null;
-      return {
-        route: { provider: parsed.route.slice(0, i), model: parsed.route.slice(i + 1), id: parsed.route },
-        epoch: parsed.epoch,
-      };
+    const st = statSync(path);
+    if (!st.isFile() || st.size > MAX_PIN_BYTES) return { pin: null, corrupt: true };
+    raw = readFileSync(path, "utf8");
+  } catch (error) {
+    // Absent is a fresh session; anything else unreadable is
+    // corrupt state the caller may want to surface.
+    return { pin: null, corrupt: error?.code !== "ENOENT" };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    const route = normalizeRoute(parsed?.route);
+    // Strict: a stored route must already be in canonical form and
+    // the epoch a real generation. The old reader accepted epoch 0
+    // and junk routes, and pinRoute then refused the whole run as
+    // "invalid --model" even when the user passed a valid route.
+    if (
+      !route ||
+      route.id !== parsed.route ||
+      !Number.isSafeInteger(parsed.epoch) ||
+      parsed.epoch < 1 ||
+      parsed.epoch >= Number.MAX_SAFE_INTEGER
+    ) {
+      return { pin: null, corrupt: true };
     }
-  } catch { /* absent/corrupt pin = unpinned, never a crash */ }
-  return null;
+    return {
+      pin: {
+        route,
+        epoch: parsed.epoch,
+        session:
+          typeof parsed.session === "string" && PIN_SESSION_ID.test(parsed.session)
+            ? parsed.session
+            : null,
+      },
+      corrupt: false,
+    };
+  } catch {
+    return { pin: null, corrupt: true };
+  }
+}
+
+/** Pin plus whether a pin file existed but was unreadable/junk. */
+export function inspectRoutePin(env = process.env, cwd = process.cwd(), session = null) {
+  const root = projectRootForPin(cwd);
+  const primary = readPinFile(pinFilePath(env, root, session));
+  if (primary.pin || resolve(cwd) === root) return primary;
+  // Legacy fallback: pins keyed by raw cwd before root keying.
+  const legacy = readPinFile(pinFilePath(env, resolve(cwd), session));
+  if (legacy.pin) return legacy;
+  return { pin: null, corrupt: primary.corrupt || legacy.corrupt };
+}
+
+export function readRoutePin(env = process.env, cwd = process.cwd(), session = null) {
+  return inspectRoutePin(env, cwd, session).pin;
 }
 
 export function writeRoutePin(state, env = process.env, cwd = process.cwd(), session = null) {
   try {
-    const path = routePinPath(env, cwd, session);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify({ route: state.route.id, epoch: state.epoch }) + "\n");
+    const route = normalizeRoute(state?.route);
+    if (
+      !route ||
+      route.id !== state.route.id ||
+      !Number.isSafeInteger(state.epoch) ||
+      state.epoch < 1
+    ) {
+      return false;
+    }
+    const record = { route: route.id, epoch: state.epoch };
+    // Remember which upstream session this pin belongs to when the
+    // selector is a real id, so the "last" alias can hand --continue
+    // the same cache identity the named session had.
+    const sessionId =
+      typeof session === "string" && PIN_SESSION_ID.test(session) &&
+      !["default", "last", "continue"].includes(session)
+        ? session
+        : typeof state.session === "string" && PIN_SESSION_ID.test(state.session)
+          ? state.session
+          : null;
+    if (sessionId) record.session = sessionId;
+    // Atomic + 0600 (user-config.mjs): a crash mid-write must not
+    // leave a torn pin that blocks or misroutes the next resume.
+    atomicWritePrivateFile(routePinPath(env, cwd, session), JSON.stringify(record) + "\n");
     return true;
   } catch {
     return false;
@@ -239,27 +338,117 @@ export function runFork(
   } = {},
 ) {
   if (!forkInstalled()) return Promise.resolve(null);
-  // Route pinning (docs/CACHING.md rule 5): an explicit --model pins
-  // the session route; resuming a session without --model re-injects
-  // the pinned route so config defaults cannot drift it mid-session
-  // and fragment the prefix cache. A route switch bumps the cache
-  // epoch and is surfaced on stderr, never silent. Invalid --model
-  // fails before spawn (value never echoed: it may be a mistyped key).
-  const routeSel = parseForkRoute(argv);
-  const sessionKey = routeSel.session || (routeSel.continue ? "continue" : null);
-  const storedPin = pinState !== undefined ? pinState : readRoutePin(env, cwd, sessionKey);
-  const pin = applyRoutePin(argv, storedPin);
-  if (!pin.ok) {
-    err?.write?.("busker: invalid --model route (expected provider/model); not starting the fork.\n");
-    return Promise.resolve(1);
-  }
-  argv = pin.argv;
-  if (pin.route && pinState === undefined) writeRoutePin(pin.state, env, cwd, sessionKey);
-  if (pin.switched) {
-    err?.write?.(
-      `busker: route switch to ${pin.route.id} — new cache epoch ${pin.state.epoch}, ` +
-        "cached prefix will be rebuilt (not reused across routes).\n",
-    );
+  // Route resolution for agent commands (docs/CACHING.md rule 5),
+  // highest precedence first:
+  //   1. explicit --model/-m — pins the session route; a switch
+  //      bumps the cache epoch and is surfaced, never silent.
+  //   2. session resume pin (--session/--continue) — re-injected so
+  //      a resumed session cannot drift onto config defaults and
+  //      fragment its prefix cache. --continue reads the "last"
+  //      alias every pinned run updates: a fresh run creates an
+  //      upstream session whose id Busker never sees, so keying
+  //      only by the literal selector left --continue unpinned.
+  //   3. BUSKER_DEFAULT_MODEL, then the persisted default route
+  //      (`busker config set-model`) — injected and pinned like an
+  //      explicit choice, so first-run BYOK setup happens once.
+  // Invalid explicit/env routes and a corrupt persisted config
+  // fail before spawn (values never echoed: they may be mistyped
+  // keys). Other fork commands (models/auth/session/...) take no
+  // route and pass through untouched.
+  let pin = {
+    ok: true, argv, state: null, switched: false,
+    prefixStable: false, injected: false, route: null,
+  };
+  let cacheSession = "last";
+  if (argv[0] === "run" || argv[0] === "mini") {
+    const routeSel = parseForkRoute(argv);
+    if (routeSel.session === "") {
+      err?.write?.("busker: invalid --session (expected a session id); not starting the fork.\n");
+      return Promise.resolve(1);
+    }
+    let storedPin = null;
+    let pinCorrupt = false;
+    if (pinState !== undefined) {
+      storedPin = pinState;
+    } else if (routeSel.session) {
+      ({ pin: storedPin, corrupt: pinCorrupt } = inspectRoutePin(env, cwd, routeSel.session));
+    } else if (routeSel.continue) {
+      // "last" first: it is updated by every pinned run, while a
+      // "continue" pin from an older resume would otherwise shadow
+      // the session that actually ran most recently.
+      for (const key of ["last", "continue", null]) {
+        const inspected = inspectRoutePin(env, cwd, key);
+        if (inspected.pin) { storedPin = inspected.pin; break; }
+        pinCorrupt = pinCorrupt || inspected.corrupt;
+      }
+    } else {
+      ({ pin: storedPin, corrupt: pinCorrupt } = inspectRoutePin(env, cwd, null));
+    }
+    cacheSession = routeSel.session || storedPin?.session || "last";
+    if (routeSel.model !== null) {
+      pin = applyRoutePin(argv, storedPin);
+      if (!pin.ok) {
+        err?.write?.("busker: invalid --model route (expected provider/model); not starting the fork.\n");
+        return Promise.resolve(1);
+      }
+    } else if ((routeSel.session || routeSel.continue) && storedPin) {
+      pin = applyRoutePin(argv, storedPin);
+    } else {
+      let defaultRoute = null;
+      let envDefault;
+      try { envDefault = env?.BUSKER_DEFAULT_MODEL; } catch { envDefault = "junk"; }
+      if (typeof envDefault === "string" && envDefault.trim().length > 0) {
+        const normalized = normalizeRoute(envDefault.trim());
+        if (!normalized || normalized.id !== envDefault.trim()) {
+          err?.write?.("busker: invalid BUSKER_DEFAULT_MODEL route (expected provider/model); not starting the fork.\n");
+          return Promise.resolve(1);
+        }
+        defaultRoute = normalized.id;
+      } else if (envDefault !== undefined && typeof envDefault !== "string") {
+        err?.write?.("busker: invalid BUSKER_DEFAULT_MODEL route (expected provider/model); not starting the fork.\n");
+        return Promise.resolve(1);
+      } else {
+        const userConfig = readUserConfig(env);
+        const blocking = userConfig.issues.filter((issue) =>
+          BLOCKING_CONFIG_ISSUES.has(issue),
+        );
+        if (blocking.length > 0) {
+          err?.write?.(
+            `busker: persisted config invalid (${blocking.join(", ")}); not starting the fork. ` +
+              "Fix it or run `busker config set-model provider/model`.\n",
+          );
+          return Promise.resolve(1);
+        }
+        defaultRoute = userConfig.config.defaultRoute;
+      }
+      if (defaultRoute) {
+        pin = applyRoutePin([argv[0], "--model", defaultRoute, ...argv.slice(1)], storedPin);
+        pin = { ...pin, injected: true };
+      } else {
+        pin = applyRoutePin(argv, storedPin);
+        if ((routeSel.session || routeSel.continue) && pinCorrupt) {
+          err?.write?.(
+            "busker: stored route pin unreadable; resuming unpinned. " +
+              "Pass --model provider/model to re-pin this session.\n",
+          );
+        }
+      }
+    }
+    argv = pin.argv;
+    if (pin.route && pinState === undefined) {
+      const state = { ...pin.state, session: cacheSession === "last" ? null : cacheSession };
+      const keys = new Set(["last"]);
+      if (routeSel.session) keys.add(routeSel.session);
+      if (routeSel.continue) keys.add("continue");
+      if (!routeSel.session && !routeSel.continue) keys.add(null);
+      for (const key of keys) writeRoutePin(state, env, cwd, key);
+    }
+    if (pin.switched) {
+      err?.write?.(
+        `busker: route switch to ${pin.route.id} — new cache epoch ${pin.state.epoch}, ` +
+          "cached prefix will be rebuilt (not reused across routes).\n",
+      );
+    }
   }
   // Startup heartbeat: fork boot is CPU-bound TS transpile/import and
   // produces no output until the first model response. Warm mock runs
@@ -290,7 +479,7 @@ export function runFork(
               BUSKER_CACHE_EPOCH: String(pin.state.epoch),
               BUSKER_PREFIX_STABLE: pin.prefixStable ? "1" : "0",
               BUSKER_CACHE_KEY: createHash("sha256")
-                .update(`${pin.route.id}\0${pin.state.epoch}\0${cwd}\0${sessionKey ?? "default"}`)
+                .update(`${pin.route.id}\0${pin.state.epoch}\0${projectRootForPin(cwd)}\0${cacheSession}`)
                 .digest("hex"),
             }
           : {}),

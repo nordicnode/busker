@@ -174,8 +174,10 @@ export function formatCacheGate(gate) {
 
 /**
  * Extract the route/session selectors from fork argv (`run`/`mini`).
- * `--model provider/model`, `--model=provider/model`,
- * `--session <id>` / `-s <id>`, `--continue` / `-c`. Values are
+ * `--model provider/model`, `--model=provider/model`, `-m <route>`
+ * (upstream alias — unparsed, an `-m` run pinned nothing and its
+ * session resumed unpinned), `--session <id>` / `-s <id>`,
+ * `--continue` / `-c`. Values are
  * returned raw; normalizeRoute decides validity. A flag with no
  * value yields model/session = "" (present but invalid), never a
  * silent fallthrough to config defaults.
@@ -187,8 +189,9 @@ export function parseForkRoute(argv) {
   let cont = false;
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
-    if (a === "--model") model = args[i + 1] ?? "";
+    if (a === "--model" || a === "-m") model = args[i + 1] ?? "";
     else if (typeof a === "string" && a.startsWith("--model=")) model = a.slice(8);
+    else if (typeof a === "string" && a.startsWith("-m=")) model = a.slice(3);
     else if (a === "--session" || a === "-s") session = args[i + 1] ?? "";
     else if (typeof a === "string" && a.startsWith("--session=")) session = a.slice(10);
     else if (a === "--continue" || a === "-c") cont = true;

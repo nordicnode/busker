@@ -60,6 +60,7 @@ const COMMAND_USAGE = {
   prewarm: "Usage: busker prewarm [--model provider/model] — pay first-run fork bootstrap cost up front.",
   godot: "Usage: busker godot — Godot launch-wedge pack status for this directory (or a parent project).",
   usage: "Usage: busker usage — tier / daily pool / your share from the backend (BUSKER_API_URL).",
+  config: "Usage: busker config [show | set-model provider/model | clear-model] — persisted non-secret preferences (default BYOK route). Keys are never stored.",
   run: "Usage: busker run [--model provider/model] <msg> — agent run via the OpenCode fork (BYOK).",
   mini: "Usage: busker mini — interactive TUI via the OpenCode fork.",
 };
@@ -161,6 +162,42 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     if (adLine) err(adLine);
     return 0;
   }
+  if (cmd === "config") {
+    // Persisted preferences (user-config.mjs): the default BYOK
+    // route, set once instead of repeating --model every run.
+    // Strict args, junk never echoed (a mistyped route may be a key).
+    if (wantsHelp) { out(COMMAND_USAGE.config); return 0; }
+    const { formatUserConfig, readUserConfig, writeDefaultRoute } =
+      await import("./busker/user-config.mjs");
+    const [sub, value, ...extra] = rest;
+    if (sub === undefined || sub === "show") {
+      if (value !== undefined) { out(COMMAND_USAGE.config); return 1; }
+      out(formatUserConfig(readUserConfig(env)));
+      return 0;
+    }
+    if (sub === "set-model" || sub === "clear-model") {
+      const argsOk = sub === "set-model"
+        ? typeof value === "string" && extra.length === 0
+        : value === undefined;
+      if (!argsOk) { out(COMMAND_USAGE.config); return 1; }
+      const result = writeDefaultRoute(sub === "set-model" ? value : null, env);
+      if (!result.ok) {
+        out(result.error === "invalid_route"
+          ? "busker: invalid route (expected provider/model); config unchanged."
+          : `busker: could not write config (${result.path}).`);
+        return 1;
+      }
+      if (result.replacedIssues.length > 0) {
+        out(`Replaced invalid config (${result.replacedIssues.join(", ")}).`);
+      }
+      out(result.defaultRoute
+        ? `Default route: ${result.defaultRoute} (saved to ${result.path})`
+        : `Default route cleared (${result.path})`);
+      return 0;
+    }
+    out(COMMAND_USAGE.config);
+    return 1;
+  }
   if (cmd === "prewarm") {
     // Pay the fork's first-run bootstrap/provider-install cost up
     // front instead of inside the first real task. Without --model
@@ -223,6 +260,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
         "  busker prewarm     pay first-run fork bootstrap cost up front [--model provider/model]",
         "  busker godot       Godot launch-wedge pack status for this directory",
         "  busker usage       tier / daily pool / your share from the backend (BUSKER_API_URL)",
+        "  busker config      persisted default route (set-model provider/model | clear-model)",
         "  busker run <msg>   agent run via the OpenCode fork (BYOK config: cli/src/busker/fork.mjs)",
         "  busker mini        interactive TUI via the OpenCode fork",
         "",
@@ -243,6 +281,8 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     }
     const godot = detectGodotProject(cwd);
     out(godot.isGodot ? `Godot project: yes${godot.name ? ` (${godot.name})` : ""}` : "Godot project: no (no project.godot here or in a parent directory)");
+    const { formatUserConfig, readUserConfig } = await import("./busker/user-config.mjs");
+    out(formatUserConfig(readUserConfig(env)));
     const { doctorCacheGate, formatCacheGate } = await import("./busker/route-pin.mjs");
     out(formatCacheGate(doctorCacheGate(env)));
     const state = readiness ?? forkReadiness();
