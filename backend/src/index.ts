@@ -53,6 +53,11 @@ import {
   sponsorConfigConfigView,
 } from "./biz-sponsor-credits-export.ts";
 import {
+  godotSettingsWriteConfigView,
+  promoBadgeSurfaceConfigView,
+  sponsorLineRenderConfigView,
+} from "./biz-settings-sponsor-promo.ts";
+import {
   authenticate,
   createD1RefreshStore,
   createD1UserStore,
@@ -507,6 +512,13 @@ export default {
           sponsor_config: sponsorConfigConfigView(),
           credits_rollover: creditsRolloverConfigView(),
           open_books_export: openBooksExportConfigView(),
+          // BIZ settings/sponsor/promo (settings46/sponsor56/
+          // promo41 selective): Godot settings write plan,
+          // sponsor line render decision, promo badge surface.
+          // Decision only, executes/renders nothing, pool $0.
+          godot_settings_write: godotSettingsWriteConfigView(),
+          sponsor_line_render: sponsorLineRenderConfigView(),
+          promo_badge_surface: promoBadgeSurfaceConfigView(),
           // Entitlement grant writer terms: mock/operator-comp
           // only, writer hard-disabled, no payment/spend.
           entitlement_grant: entitlementGrantConfigView(),
