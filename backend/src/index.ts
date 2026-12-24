@@ -121,8 +121,11 @@ export { GuestQuota } from "./guest-quota.ts";
 // DATA lane modules landed, not yet traffic-wired: abuse rate
 // limits (src/abuse/, HAL-SET env, params_unset denies all; needs
 // DO serialisation before gating), telemetry rollup/retention
-// (src/telemetry-rollup.ts, migration 0006), Open Books record +
-// static generator (src/open-books*.ts, plan-only, no hosting).
+// (src/telemetry-rollup.ts, migration 0006). Open Books daily
+// aggregate (src/open-books-daily.ts) is wired inert into
+// transparency as a provisional preview (published/hosting hard
+// false, record null with blockers when unprovable); the static
+// generator (src/open-books-generator.ts) stays plan-only.
 // Do not expose to external users.
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -349,9 +352,10 @@ export default {
       request.method === "GET" &&
       (url.pathname === "/v1/transparency" || url.pathname === "/v1/open-books")
     ) {
-      // Open Books = same public aggregates (buyer/amount labels
-      // only, null when unreadable); daily record generator is
-      // src/open-books*.ts, no separate hosting yet.
+      // Open Books = same public aggregates plus the inert
+      // open_books_daily preview (yesterday's D1 aggregates as
+      // a validated record, or null + blockers; published and
+      // hosting_enabled hard false, no separate hosting).
       return handleTransparency({
         loadPool: () => loadDailyPaidPool(env),
         db: env.DB,

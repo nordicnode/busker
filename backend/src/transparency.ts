@@ -9,6 +9,7 @@ import {
   usagePoolTransparency,
   validateUsageRows,
 } from "./data-core.ts";
+import { loadOpenBooksDaily } from "./open-books-daily.ts";
 
 // Public transparency surface (ADR-0007, docs/TRANSPARENCY.md):
 // aggregates only — yesterday's recognised revenue by source,
@@ -21,6 +22,8 @@ export interface TransparencyDeps {
   loadPool(): Promise<DailyPaidPool>;
   db: NightlyDb;
   today(): string;
+  /** Clock for the Open Books preview stamp; tests pin it. */
+  nowIso?: () => string;
 }
 
 interface RevenueRow {
@@ -165,6 +168,18 @@ export async function handleTransparency(
     todaySpendByRoute = null;
   }
 
+  // Open Books daily aggregate (src/open-books-daily.ts):
+  // yesterday's D1 aggregates as a validated record preview.
+  // Inert — published/hosting_enabled hard false, record null
+  // with named blockers when a figure cannot be stated
+  // honestly. Isolated: its failure never nulls the
+  // aggregates above.
+  const openBooksDaily = await loadOpenBooksDaily(
+    deps.db,
+    yesterday,
+    deps.nowIso?.() ?? new Date().toISOString(),
+  );
+
   const infra = pool.fixedInfraUsdMicros;
   const net =
     recognisedTotal === null || spendTotal === null || infra === null
@@ -194,5 +209,6 @@ export async function handleTransparency(
     pool_utilisation_bps: poolTransparency?.utilisationBps ?? null,
     paid_providers: pool.providers,
     out_of_pocket_cap_usd_micros_per_month: 10_000_000,
+    open_books_daily: openBooksDaily,
   });
 }
