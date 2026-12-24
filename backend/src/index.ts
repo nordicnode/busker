@@ -58,6 +58,11 @@ import {
   sponsorLineRenderConfigView,
 } from "./biz-settings-sponsor-promo.ts";
 import {
+  byokErrorConfigView,
+  godotSceneWriteConfigView,
+  usageCapConfigView,
+} from "./biz-byok-godot-usage.ts";
+import {
   authenticate,
   createD1RefreshStore,
   createD1UserStore,
@@ -519,6 +524,15 @@ export default {
           godot_settings_write: godotSettingsWriteConfigView(),
           sponsor_line_render: sponsorLineRenderConfigView(),
           promo_badge_surface: promoBadgeSurfaceConfigView(),
+          // BIZ BYOK-error/Godot-write/usage-cap
+          // (byok35/godot46/usage34 selective): coarse
+          // BYOK error surface, approval-gated Godot
+          // scene/script write plan with headless check
+          // after, usage-cap/pool-empty message terms.
+          // Decision only, executes/spends nothing.
+          byok_error: byokErrorConfigView(),
+          godot_scene_write: godotSceneWriteConfigView(),
+          usage_cap: usageCapConfigView(),
           // Entitlement grant writer terms: mock/operator-comp
           // only, writer hard-disabled, no payment/spend.
           entitlement_grant: entitlementGrantConfigView(),

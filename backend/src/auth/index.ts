@@ -47,7 +47,27 @@
 // wired (unit tests) refresh stays stateless — index.ts always
 // wires the D1 store, and a store error fails closed.
 
+import { readBoundedJson } from "../bounded-body.ts";
 import type { KillSwitchConfig } from "../kill-switch.ts";
+
+/** PASS 353 selective (telemetry 480ea4e5 body/auth bounded,
+ * repo-native): device-poll/refresh request bodies previously
+ * buffered via request.json() with no size or time bound
+ * before validation. Reads stream under this cap (refresh
+ * token max 4096 chars plus JSON overhead) and the session
+ * RPC time bound; oversize/hung/malformed is the existing
+ * invalid_request verdict, fail-closed. */
+export const AUTH_BODY_MAX_BYTES = 8_192;
+
+async function readAuthBody(request: Request): Promise<unknown> {
+  return readBoundedJson(
+    request.body,
+    request.headers,
+    AUTH_BODY_MAX_BYTES,
+    SESSION_RPC_TIMEOUT_MS,
+    "auth_body_invalid",
+  );
+}
 
 export type Tier = "guest" | "free" | "plus" | "byok" | "banned";
 
@@ -578,7 +598,7 @@ export async function handleDevicePoll(
 
   let body: unknown;
   try {
-    body = await request.json();
+    body = await readAuthBody(request);
   } catch {
     if (pausedResponse) return pausedResponse;
     return json({ error: "invalid_request", detail: "body must be JSON" }, 400);
@@ -753,7 +773,7 @@ export async function handleRefresh(
 
   let body: unknown;
   try {
-    body = await request.json();
+    body = await readAuthBody(request);
   } catch {
     if (pausedResponse) return pausedResponse;
     return json({ error: "invalid_request", detail: "body must be JSON" }, 400);
