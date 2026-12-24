@@ -37,6 +37,7 @@ import {
   DAILY_VIEWABLE_CAP,
   PLACEHOLDER_HOUSE_CREATIVES,
   normalizeCreative,
+  creativeExpiryReason,
   validateCreative,
 } from "./house.mjs";
 import { adsNext, sanitizeCoarseTags } from "./next.mjs";
@@ -89,7 +90,7 @@ const creativeType = (c) =>
 
 // Approved house creatives in list order, mirroring adsNext's filter
 // so an index computed here selects the same creative there.
-function approvedHouse(creatives) {
+function approvedHouse(creatives, nowMs) {
   if (!Array.isArray(creatives)) return [];
   const approved = [];
   const seen = new Set();
@@ -97,7 +98,8 @@ function approvedHouse(creatives) {
     try {
       const c = creatives[i];
       if (creativeType(c) !== "house" ||
-          classifyCreative(c).suppressed || validateCreative(c).length)
+          classifyCreative(c).suppressed || validateCreative(c).length ||
+          creativeExpiryReason(c, nowMs))
         continue;
       const normalized = normalizeCreative(c);
       // Mirror adsNext duplicate-id rejection so a pick index
@@ -165,7 +167,7 @@ export function decideWaterfall(input = {}) {
   let enabled, killSwitch, creatives, plan, route, turnCount,
     viewableTodayHouseTotal, viewableByCreative, width,
     hasEligiblePaid, paidCandidates,
-    pacing, shownCounts, index, after, rawTags, impressionIdFactory;
+    pacing, shownCounts, index, after, rawTags, impressionIdFactory, nowMs;
   try {
     if (input === null || typeof input !== "object" || Array.isArray(input))
       input = {};
@@ -176,7 +178,7 @@ export function decideWaterfall(input = {}) {
       width = null, hasEligiblePaid = false,
       paidCandidates = null, pacing = null, shownCounts = null,
       index = 0, after = null, tags: rawTags = {},
-      impressionIdFactory = null,
+      impressionIdFactory = null, nowMs = null,
     } = input);
   } catch {
     enabled = false; killSwitch = true; creatives = [];
@@ -243,7 +245,7 @@ export function decideWaterfall(input = {}) {
     };
   }
 
-  const approved = approvedHouse(creatives);
+  const approved = approvedHouse(creatives, nowMs);
   const pick = pickEvenIndex(approved, { shownCounts, index, after });
   if (pick === null) return finish({ reasons: ["invalid_shown_counts"], pacingInfo });
 
@@ -265,6 +267,7 @@ export function decideWaterfall(input = {}) {
     after: null,
     tags: rawTags,
     impressionIdFactory,
+    nowMs,
   });
   if (!house.ad)
     return finish({ reasons: house.reasons, rejected: house.rejected, pacingInfo });

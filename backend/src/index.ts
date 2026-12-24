@@ -48,6 +48,11 @@ import {
   sessionResumeConfigView,
 } from "./biz-config-resume-headless.ts";
 import {
+  creditsRolloverConfigView,
+  openBooksExportConfigView,
+  sponsorConfigConfigView,
+} from "./biz-sponsor-credits-export.ts";
+import {
   authenticate,
   createD1RefreshStore,
   createD1UserStore,
@@ -494,6 +499,14 @@ export default {
           config_persistence: configPersistenceConfigView(),
           session_resume: sessionResumeConfigView(),
           godot_headless_check: headlessCheckConfigView(),
+          // BIZ sponsor/credits/export (sponsor47/credits46/
+          // export35 selective): flat received-only sponsor
+          // config, vendor-locked credits tranches with
+          // 7-day rollover, deterministic OpenBooks series
+          // export. Decision only, serving disabled, pool $0.
+          sponsor_config: sponsorConfigConfigView(),
+          credits_rollover: creditsRolloverConfigView(),
+          open_books_export: openBooksExportConfigView(),
           // Entitlement grant writer terms: mock/operator-comp
           // only, writer hard-disabled, no payment/spend.
           entitlement_grant: entitlementGrantConfigView(),

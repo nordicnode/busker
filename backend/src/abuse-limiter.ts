@@ -27,6 +27,7 @@
 // network-bucket source yet (never an IP), so enabling it
 // denies params_unset instead of admitting unbucketed.
 
+import { boundedOp, readBoundedJson } from "./bounded-body.ts";
 import {
   createRateLimiter,
   DENY_REASONS,
@@ -58,6 +59,20 @@ export interface AbuseLimiterPort {
     leaseId: string;
     actualCostMicros: number;
   }): Promise<boolean>;
+}
+
+/** PASS 351: quota RPCs bounded in time and body size.
+ * Lower-only override; junk fails closed, never unbounded. */
+export const ABUSE_LIMITER_RPC_TIMEOUT_MS = 2_000;
+export const ABUSE_LIMITER_BODY_MAX_BYTES = 4_096;
+export function resolveAbuseLimiterRpcTimeoutMs(
+  value: unknown,
+): number | null {
+  if (value === undefined) return ABUSE_LIMITER_RPC_TIMEOUT_MS;
+  return Number.isSafeInteger(value) && (value as number) >= 1 &&
+      (value as number) <= ABUSE_LIMITER_RPC_TIMEOUT_MS
+    ? (value as number)
+    : null;
 }
 
 const UNAVAILABLE: AbuseAdmission = {
@@ -126,44 +141,62 @@ async function identityHash(
 export function createAbuseLimiterPort(input: {
   namespace?: DurableObjectNamespace;
   hmacSecret?: string;
+  rpcTimeoutMs?: number;
 }): AbuseLimiterPort {
+  const timeoutMs = resolveAbuseLimiterRpcTimeoutMs(
+    (input as { rpcTimeoutMs?: unknown } | null)?.rpcTimeoutMs,
+  );
   const stub = () =>
     input.namespace?.get(input.namespace.idFromName("abuse-limiter"));
   return {
     async admit({ subject, estimatedCostMicros }) {
-      if (!input.namespace || !input.hmacSecret || !subject) {
+      if (!input.namespace || !input.hmacSecret || !subject ||
+          timeoutMs === null) {
         return UNAVAILABLE;
       }
       try {
-        const [accountId, deviceId] = await Promise.all([
-          identityHash(input.hmacSecret, "busker-abuse-account-v1", subject),
-          identityHash(input.hmacSecret, "busker-abuse-device-v1", subject),
-        ]);
-        const response = await stub()?.fetch("https://abuse-limiter/admit", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ accountId, deviceId, estimatedCostMicros }),
-        });
-        if (!response) return UNAVAILABLE;
-        return parseAdmission(await response.json());
+        return await boundedOp((async () => {
+          const [accountId, deviceId] = await Promise.all([
+            identityHash(input.hmacSecret as string, "busker-abuse-account-v1", subject),
+            identityHash(input.hmacSecret as string, "busker-abuse-device-v1", subject),
+          ]);
+          const response = await stub()?.fetch("https://abuse-limiter/admit", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ accountId, deviceId, estimatedCostMicros }),
+          });
+          if (!response) return UNAVAILABLE;
+          return parseAdmission(await readBoundedJson(
+            response.body, response.headers,
+            ABUSE_LIMITER_BODY_MAX_BYTES, timeoutMs,
+            "abuse_limiter_body_unavailable",
+          ));
+        })(), timeoutMs, "abuse_limiter_rpc_timed_out");
       } catch {
         return UNAVAILABLE;
       }
     },
     async settle({ leaseId, actualCostMicros }) {
-      if (!input.namespace || !LEASE_ID.test(leaseId ?? "")) return false;
+      if (!input.namespace || !LEASE_ID.test(leaseId ?? "") ||
+          timeoutMs === null) return false;
       try {
-        const response = await stub()?.fetch("https://abuse-limiter/settle", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ leaseId, actualCostMicros }),
-        });
-        if (!response) return false;
-        const body: unknown = await response.json();
-        return (
-          typeof body === "object" && body !== null &&
-          (body as Record<string, unknown>).ok === true
-        );
+        return await boundedOp((async () => {
+          const response = await stub()?.fetch("https://abuse-limiter/settle", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ leaseId, actualCostMicros }),
+          });
+          if (!response) return false;
+          const body: unknown = await readBoundedJson(
+            response.body, response.headers,
+            ABUSE_LIMITER_BODY_MAX_BYTES, timeoutMs,
+            "abuse_limiter_body_unavailable",
+          );
+          return (
+            typeof body === "object" && body !== null &&
+            (body as Record<string, unknown>).ok === true
+          );
+        })(), timeoutMs, "abuse_limiter_rpc_timed_out");
       } catch {
         return false;
       }
@@ -190,12 +223,18 @@ export class AbuseLimiter {
   // read-check-write must be one critical section.
   private queue: Promise<unknown> = Promise.resolve();
 
+  private timeoutMs: number | null;
+
   constructor(
     ctx: DurableObjectState,
     env: Record<string, string | undefined>,
+    options: { rpcTimeoutMs?: number } = {},
   ) {
     this.ctx = ctx;
     this.env = env;
+    this.timeoutMs = resolveAbuseLimiterRpcTimeoutMs(
+      (options as { rpcTimeoutMs?: unknown } | null)?.rpcTimeoutMs,
+    );
   }
 
   private async load(): Promise<InMemoryRateLimitStore | null> {
@@ -204,7 +243,12 @@ export class AbuseLimiter {
     const store = new InMemoryRateLimitStore();
     let saved: string | undefined;
     try {
-      saved = await this.ctx.storage.get<string>("abuse-limiter-v1");
+      if (this.timeoutMs === null) throw new Error("abuse_bad_rpc_timeout");
+      saved = await boundedOp(
+        Promise.resolve().then(() =>
+          this.ctx.storage.get<string>("abuse-limiter-v1")),
+        this.timeoutMs, "abuse_limiter_rpc_timed_out",
+      );
     } catch {
       this.broken = true;
       return null;
@@ -254,9 +298,13 @@ export class AbuseLimiter {
       else counters.push([key, raw.getCounter(key)]);
     }
     try {
-      await this.ctx.storage.put(
-        "abuse-limiter-v1",
-        JSON.stringify({ buckets, counters, leases: raw.getLeases() }),
+      if (this.timeoutMs === null) return false;
+      await boundedOp(
+        Promise.resolve().then(() => this.ctx.storage.put(
+          "abuse-limiter-v1",
+          JSON.stringify({ buckets, counters, leases: raw.getLeases() }),
+        )),
+        this.timeoutMs, "abuse_limiter_rpc_timed_out",
       );
       return true;
     } catch {
@@ -281,7 +329,12 @@ export class AbuseLimiter {
     }
     let body: unknown;
     try {
-      body = await request.json();
+      if (this.timeoutMs === null) throw new Error("abuse_bad_rpc_timeout");
+      body = await readBoundedJson(
+        request.body, request.headers,
+        ABUSE_LIMITER_BODY_MAX_BYTES, this.timeoutMs,
+        "abuse_limiter_body_unavailable",
+      );
     } catch {
       body = null;
     }

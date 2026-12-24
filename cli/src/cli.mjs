@@ -56,7 +56,7 @@ export function byokStatus(env = process.env) {
 export { detectGodotProject };
 
 const COMMAND_USAGE = {
-  doctor: "Usage: busker doctor — Node/Bun, BYOK key presence (names only), Godot detection, fork state.",
+  doctor: "Usage: busker doctor — Node/Bun, BYOK key presence (names only), Godot detection, fork state, backend kill/pool/promo/provider + abuse-limits status (no values shown).",
   prewarm: "Usage: busker prewarm [--model provider/model] — pay first-run fork bootstrap cost up front.",
   godot: "Usage: busker godot — Godot launch-wedge pack status for this directory (or a parent project).",
   usage: "Usage: busker usage — tier / daily pool / your share from the backend (BUSKER_API_URL).",
@@ -491,17 +491,30 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     out(isPrewarmed(env) ? "Fork prewarm: done" : "Fork prewarm: not done (first run will be slow; run `busker prewarm`)");
     const { createForkChrome } = await import("./busker/fork-chrome.mjs");
     out(createForkChrome({ env }).statusLine());
-    // Abuse-params status from the backend's public /v1/config
-    // (names/reasons only, values never shown, no token sent).
-    // Best-effort and time-bounded: no BUSKER_API_URL, an
+    // Backend status from the public /v1/config, one bounded
+    // fetch for both surfaces: kill/pool/promo/provider state
+    // (booleans/codes/counts only, no amounts, model names or
+    // provider id) and abuse-params status (names/reasons
+    // only). No token sent. Best-effort: no BUSKER_API_URL, an
     // unreachable backend, or a junk payload renders "unknown"
     // and doctor still exits 0 — BYOK doctor must work offline.
-    const { fetchAbuseParams, formatAbuseParams } =
+    const { fetchBackendConfig, formatConfigStatus } =
+      await import("./busker/config-status.mjs");
+    const { formatAbuseParams } =
       await import("./busker/abuse-params.mjs");
-    const abuseParams = await fetchAbuseParams({ env, fetchFn });
-    out(formatAbuseParams(
-      abuseParams.error ? { unavailable: true } : abuseParams.body,
-    ));
+    const config = await fetchBackendConfig({ env, fetchFn });
+    for (const line of formatConfigStatus(
+      config.error ? { unavailable: true } : config.body,
+    )) out(line);
+    let abuseParams = { unavailable: true };
+    if (!config.error) {
+      try {
+        abuseParams = config.body.abuse_params;
+      } catch {
+        abuseParams = { unavailable: true };
+      }
+    }
+    out(formatAbuseParams(abuseParams));
     if (!byokStatus(env).some((p) => p.configured)) {
       out("No BYOK key set. Set one of the env vars above to use your own provider key.");
     }

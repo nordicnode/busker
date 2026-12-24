@@ -38,6 +38,7 @@ import {
   isEligible,
   normalizeCreative,
   validateCreative,
+  creativeExpiryReason,
 } from "./house.mjs";
 import { classifyCreative } from "./suppression.mjs";
 
@@ -98,7 +99,7 @@ export function adsNext(input = {}) {
   // fails closed, never a 500 (header contract).
   let enabled, killSwitch, creatives, plan, route, turnCount,
     viewableTodayHouseTotal, viewableByCreative, width,
-    hasEligiblePaid, index, after,
+    hasEligiblePaid, index, after, nowMs,
     rawTags, impressionIdFactory;
   try {
     if (input === null || typeof input !== "object" || Array.isArray(input))
@@ -109,7 +110,7 @@ export function adsNext(input = {}) {
       viewableTodayHouseTotal, viewableByCreative = undefined,
       width = null, hasEligiblePaid = false,
       index = 0, after = null, tags: rawTags = {},
-      impressionIdFactory = null,
+      impressionIdFactory = null, nowMs = null,
     } = input);
   } catch {
     return decision({ reasons: ["invalid_request"] });
@@ -148,6 +149,8 @@ export function adsNext(input = {}) {
         continue;
       }
       const errors = validateCreative(creative);
+      const expiry = creativeExpiryReason(creative, nowMs);
+      if (expiry) errors.push(expiry);
       if (errors.length) {
         rejected.push({ id: safeId(creative), errors });
         continue;
@@ -293,6 +296,9 @@ function handleAdsNextRequestInner({ method = ADS_NEXT_METHOD, query = {}, ...co
     // capped creative. (Was dropped here, so shared-store per-ad
     // counts never reached rotation through this handler.)
     viewableByCreative: context.viewableByCreative,
+    // Host clock only, never query: a client-supplied now could
+    // resurrect an expired house creative.
+    nowMs: context.nowMs,
     width:
       context.width !== undefined
         ? context.width
