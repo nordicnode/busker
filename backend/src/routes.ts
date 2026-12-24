@@ -25,6 +25,7 @@ import {
   isPromoModel,
   isPromoShapedModel,
   isProviderNotDispatched,
+  PROMO_KILL_SURFACE,
   isSaneProviderId,
   SessionRoutePins,
   validateProviderResult,
@@ -1490,6 +1491,21 @@ export async function handleCompletions(
   };
 
   if (parsed.mode === "promo") {
+    // The promo_models kill surface binds server-side: an
+    // operator disabling that route name in the live switch
+    // stops promo here whatever route name the client sent
+    // (the generic check above only sees the client's name).
+    if (isRouteDisabled(PROMO_KILL_SURFACE)) {
+      return json(
+        {
+          error: "route_disabled",
+          route: PROMO_KILL_SURFACE,
+          mode: "promo",
+          fallback: ["byok"],
+        },
+        503,
+      );
+    }
     let promoModels: string[] = [];
     let promoBadge = "";
     let promoProvider: ProviderPort | null = null;

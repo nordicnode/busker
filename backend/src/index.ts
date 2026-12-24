@@ -111,8 +111,11 @@ export { AbuseLimiter } from "./abuse-limiter.ts";
 // enforcing the runtime kill-switch + daily paid pool reserve/settle
 // (src/routes.ts). Provider/promo (src/provider.ts): mock only via
 // BUSKER_MOCK_PROVIDER=1, promo $0 allowlist via PROMO_MODELS
-// (empty = off, badge + opt-in), otherwise provider_not_configured
-// at $0. Refresh tokens revocable via migration 0007.
+// (empty/junk entry = off, badge + opt-in; /v1/config advertises
+// promo only with a wired provider, not paused, promo_models
+// surface live — the gates completions enforce), otherwise
+// provider_not_configured at $0. Refresh tokens revocable via
+// migration 0007.
 // Entitlement (src/entitlement.ts, migration 0008): read-only
 // mock/operator-comp Plus, fail-closed free, signup always 501, no
 // spend authority. Grant writer (src/entitlement-grant.ts) is
@@ -183,6 +186,19 @@ function entitlementDeps(env: Env): EntitlementDeps {
   };
 }
 
+/** The one provider construction both completions and
+ * /v1/config read, so config can never advertise a promo (or
+ * paid) route completions would refuse as unconfigured.
+ * Mock XOR real adapter; both flags set = ambiguous, fail
+ * closed to no provider (httpProviderFromEnv refuses, and
+ * the mock must not silently win over a real config). */
+function providerForEnv(env: Env) {
+  return env.BUSKER_MOCK_PROVIDER === "1" &&
+      env.BUSKER_REAL_PROVIDER === "1"
+    ? null
+    : providerFromEnv(env) ?? httpProviderFromEnv(env);
+}
+
 async function routeDeps(env: Env): Promise<RouteDeps> {
   const stub = env.GLOBAL_BUDGET.get(
     env.GLOBAL_BUDGET.idFromName("global"),
@@ -196,13 +212,7 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
     today: () => new Date().toISOString().slice(0, 10),
     newReservationId: () => crypto.randomUUID(),
     authenticate: (request) => authenticate(request, authDeps(env)),
-    // Mock XOR real adapter; both flags set = ambiguous, fail
-    // closed to no provider (httpProviderFromEnv refuses, and
-    // the mock must not silently win over a real config).
-    provider: env.BUSKER_MOCK_PROVIDER === "1" &&
-        env.BUSKER_REAL_PROVIDER === "1"
-      ? null
-      : providerFromEnv(env) ?? httpProviderFromEnv(env),
+    provider: providerForEnv(env),
     promo: parsePromoConfig(env.PROMO_MODELS),
     routePins: routePins,
     sessionTracker: sessionTracker,
@@ -269,6 +279,15 @@ export default {
       ]);
       const paused = killSwitch.paused || !runtime.valid || runtime.paused;
       const waitlist = waitlistView({ ...runtime, paused });
+      // Promo advertised only when it can actually run: valid
+      // $0 allowlist AND a wired provider AND not paused AND
+      // the promo_models kill surface not disabled — the same
+      // gates completions enforce, from the same snapshots.
+      const promo = promoConfigView(parsePromoConfig(env.PROMO_MODELS), {
+        providerConfigured: providerForEnv(env) !== null,
+        paused,
+        disabledRoutes: [...killSwitch.disabledRoutes],
+      });
       return new Response(
         JSON.stringify({
           stub: true,
@@ -296,7 +315,7 @@ export default {
           // Godot pack readiness with named blockers (never a
           // ship decision). Public aggregates/terms only.
           byok: byokConfigView(),
-          promo: promoConfigView(parsePromoConfig(env.PROMO_MODELS)),
+          promo,
           godot: godotConfigView(),
           // BIZ router/house/kill wiring (router31/house40/
           // kill40 selective): modes the CLI may offer, house
@@ -309,8 +328,7 @@ export default {
             poolUsdMicros: pool.poolUsdMicros,
             dailyCapUsdMicros: runtime.valid
               ? runtime.dailyCapUsdMicros : 0,
-            promoConfigured:
-              promoConfigView(parsePromoConfig(env.PROMO_MODELS)).enabled,
+            promoConfigured: promo.enabled,
             disabledRoutes: [...killSwitch.disabledRoutes],
           }),
           house: houseWiring({
@@ -326,6 +344,7 @@ export default {
             paidEnabled: runtime.valid && runtime.paidEnabled,
             adsEnabled:
               HOUSE_ADS_ENABLED && runtime.valid && runtime.adsEnabled,
+            disabledRoutes: [...killSwitch.disabledRoutes],
           }),
           // BIZ session/cache/Godot (session29/cache31/
           // godot31 selective): start-plan terms, cache-prefix
