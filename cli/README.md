@@ -20,6 +20,20 @@ dependency-free Node overlay shell with
 Run it: `node cli/bin/busker.js --version` (or `npm link` in `cli/`).
 Tests: `npm test --workspace cli`.
 
+First run from a clean checkout (smoke-tested 2026-12-23, main
+`77274be`): prerequisites are Node >=22 and Bun (https://bun.sh) —
+`busker doctor` reports both, plus BYOK key presence and fork
+state. Fork dependencies are not in git, so install them once with
+the exact command `busker doctor` prints
+(`cd '<checkout>/cli/upstream' && bun install --filter @opencode/cli`),
+set one BYOK env var (see `busker doctor`), then `busker prewarm`.
+Until deps are installed, fork commands fail fast with that fix
+instead of a raw bun module error. `npm pack` in `cli/` produces an
+installable tarball (`files` allowlist: bin/src/godot/upstream +
+notices; tests, scripts and census JSON stay in the repo); the
+package stays `private: true` — no registry publish, packaging and
+licence/D1 decisions are still open, ship NO-GO.
+
 ## OpenCode fork import (B-002, 2026-12-23)
 
 Upstream https://github.com/anomalyco/opencode (MIT, branch `dev`),

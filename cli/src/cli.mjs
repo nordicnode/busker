@@ -24,6 +24,7 @@ import {
   runFork,
 } from "./busker/fork.mjs";
 import { join } from "node:path";
+import { BUN_INSTALL_URL, findBun, formatRuntimeStatus, runtimeStatus } from "./busker/runtime.mjs";
 // overlay.mjs (usage) and route-pin.mjs (doctor cache gate) are
 // imported lazily inside their commands: --version/--help/run are the
 // hot startup path and should not pay to load them.
@@ -61,6 +62,9 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
       out("OpenCode fork not installed: cli/upstream missing. See cli/README.md.");
     } else {
       out("Busker fork dependencies are not installed yet, so the agent cannot start.");
+      // The fix itself needs bun; telling a user without it to run
+      // `bun install` just moves the failure to "command not found".
+      if (!findBun(env)) out(`Bun is not on your PATH yet — install it first: ${BUN_INSTALL_URL}`);
       out(`Install them once:  ${state.fix}`);
       out("Then run `busker prewarm` to pay the first-run bootstrap cost up front.");
     }
@@ -158,6 +162,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
     return 0;
   }
   if (cmd === "doctor") {
+    for (const line of formatRuntimeStatus(runtimeStatus(env))) out(line);
     out("BYOK providers (launch allowlist; presence only, keys never shown):");
     for (const p of byokStatus(env)) {
       out(`  ${p.configured ? "configured" : "not set   "}  ${p.label}  (${p.env})`);
