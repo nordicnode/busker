@@ -99,6 +99,12 @@ export function redactString(value) {
   // Cookie headers: every pair on the line is credential material,
   // not just the first \S+ token.
   out = out.replace(/\b(set-cookie|cookie)(\s*[:=]\s*)[^\r\n]+/gi, `$1$2${REDACTED}`);
+  // Authorization headers: the whole value is credential material
+  // whatever the scheme. The generic header rule below only drops
+  // the first token, which is the scheme word ("token", "Bot",
+  // "Api-Key", or a Bearer under 8 chars), so the credential after
+  // it survived verbatim (bug hunt 2026-12-23, a3fc477..77274be).
+  out = out.replace(/\b((?:proxy-)?authorization)(\s*[:=]\s*)[^\r\n]+/gi, `$1$2${REDACTED}`);
   for (const pattern of PATTERNS) {
     out = out.replace(pattern, (match, prefix) => {
       if (typeof prefix !== "string" || !match.startsWith(prefix)) return REDACTED;
