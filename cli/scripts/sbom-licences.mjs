@@ -10,7 +10,7 @@
 // Licences are never guessed, inferred from a different version, or
 // copied from a similarly named package.
 //
-// Output: cli/SBOM-licences.json, one record per SBOM entry (921 at
+// Output: cli/SBOM-licences.json, one record per SBOM entry (843 at
 // time of writing), deterministic: sorted by SBOM key, fixed key order,
 // no timestamps. The file doubles as the resume cache: re-running
 // reuses every record already checked against the registry and only
@@ -133,7 +133,7 @@ export function buildLicenceIndex(sbom, registryResults) {
     generatedBy: "cli/scripts/sbom-licences.mjs",
     source: "cli/SBOM.json",
     registry: REGISTRY,
-    note: "Licence is UNKNOWN unless an in-tree manifest (see cli/SBOM.json) or the npm registry document for that exact name@version states it; see licenceSource. Registry metadata is a snapshot at scan time and can be edited by publishers afterwards.",
+    note: "Licence is UNKNOWN unless an in-tree manifest or the recognised upstream root licence for a silent workspace manifest (see cli/SBOM.json), or the npm registry document for that exact name@version, states it; see licenceSource. Registry metadata is a snapshot at scan time and can be edited by publishers afterwards.",
     counts: {
       total: packages.length,
       uniqueNameVersions: new Set(packages.map((p) => `${p.name}@${p.version}`))

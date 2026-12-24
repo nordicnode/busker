@@ -140,7 +140,8 @@ fails, and `--strict` fails while any LGPL row remains.
 source/licence/holder record before any font/audio asset ships
 (census: font 2, audio 91, cleared 0, all excluded).
 `cli/scripts/deps-prune.mjs` plans single-target packaging prune
-(linux-x64: keep 691, prune 149 incl. sharp whole, flag 3 UNKNOWN);
+(linux-x64: keep 683, prune 149 incl. sharp whole, flag 11 duplicate
+rows, UNKNOWN 0);
 plan only, packaging decision still open.
 
 Patched after import (2026-12-23, caching shared head,
@@ -328,18 +329,18 @@ including cold, 98.9% from request #8 onward (unchanged); raw
 entries start UNKNOWN. `node cli/scripts/sbom-licences.mjs` queries
 the public npm registry document for each unique registry
 name@version and writes `cli/SBOM-licences.json`: licence known
-840/843, UNKNOWN 3. The output doubles as a resume cache
+843/843, UNKNOWN 0. The output doubles as a resume cache
 (`--offline` rebuilds from cache, `--refresh` re-checks everything,
 `--check` fails if stale); CI runs fixture tests only, no network.
 Licences are recorded exactly as the registry states them, never
 guessed; registry metadata is a scan-time snapshot publishers can
 edit afterwards.
 
-Counts by licence (843 entries): MIT 568, Apache-2.0 115, ISC 72,
+Counts by licence (843 entries): MIT 571, Apache-2.0 115, ISC 72,
 BlueOak-1.0.0 15, BSD-2-Clause 14, MPL-2.0 12, LGPL-3.0-or-later 10,
 MIT AND LGPL-2.1-or-later 8, BSD-3-Clause 6, MIT OR Apache-2.0 5,
 apache-2.0 4 (lowercase as stated), Apache-2.0 AND
-LGPL-3.0-or-later 3, UNKNOWN 3, CC0-1.0 2, and 1 each of
+LGPL-3.0-or-later 3, CC0-1.0 2, and 1 each of
 (AFL-2.1 OR BSD-3-Clause), (MIT OR CC0-1.0), 0BSD, Apache-2.0 AND
 LGPL-3.0-or-later AND MIT, CC-BY-3.0, CC-BY-4.0. No SEE LICENSE
 entries remain after the claude-agent-sdk removal above.
@@ -351,10 +352,19 @@ LGPL-3.0-or-later), `@img/sharp-win32-*`/`@img/sharp-wasm32` 0.34.5
 (8 platform packages, MIT AND LGPL-2.1-or-later). MPL-2.0:
 `lightningcss` + 11 platform packages 1.33.0. Proprietary `@anthropic-ai/claude-agent-sdk` was
 removed entirely (above). CC-BY: `caniuse-lite` (CC-BY-4.0), `spdx-exceptions`
-(CC-BY-3.0). The 3 remaining UNKNOWN are workspace packages whose
-manifests state no licence: `@opencode/httpapi-codegen`,
-`@opencode/latex`, `@opencode/merman`. Every registry entry
-(819/819) now has a stated licence.
+(CC-BY-3.0). The 3 workspace packages whose manifests state no
+licence (`@opencode/httpapi-codegen`, `@opencode/latex`,
+`@opencode/merman`) are recorded as MIT under the upstream root
+licence, with per-row provenance naming both `upstream/LICENSE` and
+the silent manifest: the root LICENSE text is the MIT template, the
+root manifest states MIT, and none of the 3 package directories
+carries a licence/notice file stating different terms. That is the
+only inheritance the generator allows — registry entries never
+inherit, an unrecognised or disagreed root licence inherits nothing,
+and any in-package licence file keeps the row UNKNOWN. Every
+registry entry (819/819) has a stated licence. Inventory provenance,
+not legal clearance; ship stays NO-GO (LGPL source offer, asset
+provenance, Busker licence/D1).
 
 ## Upstream asset inventory (2026-12-23)
 
@@ -497,7 +507,7 @@ attribution text: independent fork of OpenCode, non-affiliation
 adjacent, upstream MIT text verbatim, fork base
 `1b18877181a7c61336769ab1ee4e189403096872`, third-party rows via
 THIRD_PARTY_NOTICES/in-CLI licences, unknown = exclude, SBOM flags
-recorded (840/843 known, UNKNOWN 3, LGPL/MPL/CC-BY
+recorded (843/843 known, UNKNOWN 0, LGPL/MPL/CC-BY
 flags above). No Busker licence is granted by the notice and no
 licence file is added by assumption: licence/D1 remains Mikey's
 decision. Census, not clearance; ship stays NO-GO.
@@ -526,8 +536,10 @@ allowlist above already cover them, and the one-liners wrote to
 
 - `cli/scripts/generate-notices.mjs` renders
   `cli/THIRD_PARTY_NOTICES.md` from `cli/SBOM-licences.json`:
-  921 packages listed, 12 blockers (3 UNKNOWN workspace packages +
-  9 `@anthropic-ai/claude-agent-sdk*` SEE LICENSE rows). Licence
+  832 packages listed, 0 blockers (the 3 UNKNOWN workspace packages
+  resolved via upstream root-licence provenance above; the
+  `@anthropic-ai/claude-agent-sdk*` SEE LICENSE rows were removed
+  with the SDK). Licence
   inventory only — no licence texts are fabricated, `--strict`
   exits 1 while blockers remain, CI runs `--check` for freshness.
   Not legal clearance; ship stays NO-GO.
@@ -546,8 +558,9 @@ allowlist above already cover them, and the one-liners wrote to
 - `cli/scripts/licence-validator.mjs` denies shipped rows whose
   licence is UNKNOWN/UNLICENSED/LicenseRef, plain GPL/AGPL (LGPL
   is flagged for review, not denied as GPL), SSPL, BUSL, -NC/-ND,
-  or SEE LICENSE. On the current SBOM: rows 921, bad 12, exit 1 —
-  honest NO-GO, so CI does not gate on it yet.
+  or SEE LICENSE. On the current SBOM: rows 843, bad 0, exit 0.
+  That clears only this deny list, not distribution: LGPL source
+  offer, asset provenance and Busker licence/D1 keep ship NO-GO.
 
 Tests: `cli/test/legal-code-checks.test.mjs` (9 tests). No Busker
 licence is granted or assumed by any of this; licence/D1 remains

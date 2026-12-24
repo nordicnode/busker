@@ -13,6 +13,24 @@
 // package or the manifest version exactly equals the entry version. The
 // manifest path is recorded in "licenceSource".
 //
+// Root-licence rule (2026-12-23): a workspace package whose own manifest
+// states no licence takes the upstream root licence ONLY when every link
+// is in-tree evidence, never by assumption: the upstream root LICENSE
+// file's text is a recognised licence (MIT template fingerprint), the
+// upstream root manifest states that same licence, the package manifest
+// is inside the upstream tree, and the package directory carries no
+// licence/notice file of its own that could state different terms. The
+// package is upstream's own software, not a third-party dependency, so
+// the root licence is its licence; the provenance string says exactly
+// that and names the silent manifest. Registry/other entries never
+// inherit, a missing or unrecognised root licence inherits nothing, and
+// any contrary in-package licence file keeps the entry UNKNOWN. This
+// resolves @opencode/httpapi-codegen, @opencode/latex and
+// @opencode/merman (private workspace packages, silent manifests, no
+// in-package licence file) from UNKNOWN to MIT with that provenance. It
+// is inventory provenance, not legal clearance, and it grants no Busker
+// licence: licence/D1 remains Mikey's decision, ship stays NO-GO.
+//
 // Usage:
 //   node cli/scripts/sbom.mjs           write cli/SBOM.json
 //   node cli/scripts/sbom.mjs --check   exit 1 if cli/SBOM.json is stale
@@ -108,16 +126,87 @@ export function readManifests(upstreamDir = UPSTREAM_DIR) {
           return null;
         };
         const licence = licenceOf(pkg.license) ?? licenceOf(pkg.licenses);
+        // A licence/notice file in the package's own directory could
+        // state terms different from the upstream root licence; its
+        // presence blocks root-licence inheritance (fail closed).
+        let ownLicenceFile = null;
+        try {
+          for (const sibling of readdirSync(dir)) {
+            if (/^(licen[cs]e|copying|notice)(\..*)?$/i.test(sibling)) {
+              ownLicenceFile = relative(cliDir, join(dir, sibling));
+              break;
+            }
+          }
+        } catch {
+          ownLicenceFile = "unreadable";
+        }
         manifests.set(pkg.name, {
           version: typeof pkg.version === "string" ? pkg.version : null,
           licence,
           path: relative(cliDir, path),
+          ownLicenceFile,
         });
       }
     }
   };
   walk(upstreamDir);
   return manifests;
+}
+
+// Recognise a licence from its text, narrowly: only the MIT template
+// fingerprint is recognised today. Anything else returns null, so an
+// unrecognised root licence inherits nothing (fail closed) instead of
+// being labelled by guesswork.
+export function identifyLicenceText(text) {
+  if (typeof text !== "string") return null;
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (
+    /^MIT License Copyright/i.test(flat) &&
+    flat.includes(
+      "Permission is hereby granted, free of charge, to any person obtaining a copy",
+    ) &&
+    flat.includes('THE SOFTWARE IS PROVIDED "AS IS"')
+  ) {
+    return "MIT";
+  }
+  return null;
+}
+
+// The upstream root licence, only when the root LICENSE text and the
+// root manifest agree on the same recognised licence. Returns
+// { licence, path } or null.
+export function readRootLicence(upstreamDir = UPSTREAM_DIR) {
+  let licenceFile = null;
+  let text = null;
+  for (const name of ["LICENSE", "LICENCE", "LICENSE.md", "LICENCE.md"]) {
+    const path = join(upstreamDir, name);
+    if (existsSync(path)) {
+      licenceFile = path;
+      try {
+        text = readFileSync(path, "utf8");
+      } catch {
+        return null;
+      }
+      break;
+    }
+  }
+  if (!licenceFile) return null;
+  const licence = identifyLicenceText(text);
+  if (!licence) return null;
+  let rootManifest;
+  try {
+    rootManifest = JSON.parse(
+      readFileSync(join(upstreamDir, "package.json"), "utf8"),
+    );
+  } catch {
+    return null;
+  }
+  const stated =
+    typeof rootManifest.license === "string"
+      ? rootManifest.license.trim()
+      : null;
+  if (stated !== licence) return null;
+  return { licence, path: relative(cliDir, licenceFile) };
 }
 
 // "name@version" / "@scope/name@version" / "name@workspace:path"
@@ -127,7 +216,7 @@ function splitSpec(spec) {
   return { name: spec.slice(0, at), rest: spec.slice(at + 1) };
 }
 
-export function buildSbom(lock, manifests) {
+export function buildSbom(lock, manifests, rootLicence = null) {
   if (!lock || typeof lock.packages !== "object" || lock.packages === null) {
     throw new Error("bun.lock has no packages section");
   }
@@ -169,6 +258,26 @@ export function buildSbom(lock, manifests) {
     ) {
       licence = manifest.licence;
       licenceSource = manifest.path;
+    } else if (
+      // Root-licence rule: workspace package, silent manifest inside
+      // the upstream tree, no in-package licence/notice file, and a
+      // recognised root licence the root manifest agrees with.
+      isWorkspace &&
+      manifest &&
+      !manifest.licence &&
+      !manifest.ownLicenceFile &&
+      typeof manifest.path === "string" &&
+      manifest.path.startsWith("upstream/") &&
+      rootLicence &&
+      typeof rootLicence.licence === "string" &&
+      rootLicence.licence &&
+      typeof rootLicence.path === "string" &&
+      rootLicence.path
+    ) {
+      licence = rootLicence.licence;
+      licenceSource =
+        `${rootLicence.path} (upstream root licence; ` +
+        `${manifest.path} states no licence)`;
     }
 
     packages.push({
@@ -198,7 +307,7 @@ export function buildSbom(lock, manifests) {
     generatedBy: "cli/scripts/sbom.mjs",
     source: "cli/upstream/bun.lock",
     lockfileVersion: lock.lockfileVersion ?? null,
-    note: "Licence is UNKNOWN unless the lockfile or an in-tree package.json states it; see licenceSource. Registry licences are not in bun.lock and must be filled by a metadata scan before distribution.",
+    note: "Licence is UNKNOWN unless the lockfile or an in-tree package.json states it, or a silent workspace manifest inherits the recognised upstream root licence (see licenceSource for the exact provenance). Registry licences are not in bun.lock and must be filled by a metadata scan before distribution.",
     counts: {
       total: packages.length,
       uniqueNameVersions: new Set(packages.map((p) => `${p.name}@${p.version}`))
@@ -220,7 +329,7 @@ export function renderSbom(sbom) {
 
 export function generateSbomText() {
   const lock = parseLockfile(readFileSync(LOCKFILE_PATH, "utf8"));
-  return renderSbom(buildSbom(lock, readManifests()));
+  return renderSbom(buildSbom(lock, readManifests(), readRootLicence()));
 }
 
 function main(argv) {
