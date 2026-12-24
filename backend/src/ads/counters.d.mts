@@ -24,6 +24,10 @@ export interface D1HouseCounters {
     installDayHash: string;
     localDate: string;
   }): Promise<number>;
+  viewableByCreative(bucket: {
+    installDayHash: string;
+    localDate: string;
+  }): Promise<Record<string, number>>;
   creativeStats(options: { localDate: string }): Promise<
     Array<{ creativeId: string } & HouseCounters>
   >;

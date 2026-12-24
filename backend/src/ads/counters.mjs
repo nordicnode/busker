@@ -41,6 +41,12 @@
 // Direct/paid counters are absent by design: house-only at launch,
 // aggregate direct cap is Mikey decision #6, not invented here.
 //
+// Per-ad cap (cap 3/ad/day): viewableByCreative reads per-creative
+// viewable counts for a bucket from the event log, and migration
+// 0015's trigger refuses a 4th viewable for one creative in SQL
+// (409 per_ad_cap_reached here), matching the memory endpoint.
+// Serving stays disabled; placeholders serve nothing.
+//
 // PASS 341 selective hardening (nordicnode0012@gmail.com Space59
 // delta 59 tar f195b0bc vs 3c04164, ads 2cb89d6c ops bounded;
 // repo-native, not verbatim — Space has no read/download actions):
@@ -53,7 +59,11 @@
 // cap / not-ready, a late insert landing still counts exactly once
 // (dedupe/cap SQL), and a late rejection is swallowed.
 
-import { DAILY_VIEWABLE_CAP, PLACEHOLDER_HOUSE_CREATIVES } from "./house.mjs";
+import {
+  DAILY_VIEWABLE_CAP,
+  PER_AD_CAP_REASON,
+  PLACEHOLDER_HOUSE_CREATIVES,
+} from "./house.mjs";
 import {
   sanitizeImpressionEvent,
   validateImpressionEvent,
@@ -107,6 +117,15 @@ export const HOUSE_COUNTER_SQL = Object.freeze({
   counters:
     "SELECT served, viewable, clicked FROM house_daily_counters " +
     "WHERE install_day_hash = ? AND local_date = ?",
+  // Per-ad viewable counts for one bucket/day (cap 3/ad/day),
+  // derived from the append-only event log itself: no second
+  // counter table to drift from the events that were counted.
+  viewableByCreative:
+    "SELECT creative_id, COUNT(*) AS viewable " +
+    "FROM house_impression_events " +
+    "WHERE install_day_hash = ? AND local_date = ? " +
+    "AND event_type = 'viewable' " +
+    "GROUP BY creative_id ORDER BY creative_id",
   creativeStats:
     "SELECT creative_id, served, viewable, clicked " +
     "FROM house_daily_creative_stats WHERE local_date = ? " +
@@ -188,6 +207,8 @@ const toCounters = (row) =>
 // constraint backstops without leaking raw errors to clients.
 const isCapError = (err) =>
   /daily_cap_reached/.test(String(err?.message ?? err));
+const isPerAdCapError = (err) =>
+  /per_ad_cap_reached/.test(String(err?.message ?? err));
 const isDuplicateError = (err) =>
   /UNIQUE constraint failed.*house_impression_events/.test(
     String(err?.message ?? err),
@@ -260,6 +281,43 @@ export function createD1HouseCounters(
     }
   }
 
+  // Per-ad viewable counts for the bucket (cap 3/ad/day): the
+  // read GET /v1/ads/next rotation needs to skip a capped
+  // creative instead of serving it a 4th time. Rows are strictly
+  // validated — junk, duplicates, or an unbounded result throw
+  // rather than reporting a guessed map; the shared store maps
+  // that to cap-all (fail closed). Legacy counts above the cap
+  // are reported as recorded, never clamped down.
+  async function viewableByCreative(bucket) {
+    const { installDayHash, localDate } = bucket ?? {};
+    if (typeof installDayHash !== "string" ||
+        installDayHash.length < 1 || installDayHash.length > 128 ||
+        installDayHash.includes(";") ||
+        typeof localDate !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(localDate))
+      throw new TypeError("viewableByCreative bucket invalid");
+    const { results } = await boundedHouseOp(
+      d1Session(db)
+        .prepare(HOUSE_COUNTER_SQL.viewableByCreative)
+        .bind(installDayHash, localDate)
+        .all(),
+      opMs,
+    );
+    if (!Array.isArray(results) || results.length > 64)
+      throw new Error("house_per_ad_read_invalid");
+    const counts = {};
+    for (const row of results) {
+      const id = row?.creative_id;
+      const viewable = row?.viewable;
+      if (typeof id !== "string" || id.length < 1 || id.length > 128 ||
+          id.includes(";") || !Number.isSafeInteger(viewable) ||
+          viewable < 0 || Object.hasOwn(counts, id))
+        throw new Error("house_per_ad_read_invalid");
+      counts[id] = viewable;
+    }
+    return counts;
+  }
+
   async function recordEvent(rawEvent = {}, { now = 0 } = {}) {
     if (rawEvent === null || typeof rawEvent !== "object" ||
         Array.isArray(rawEvent))
@@ -302,6 +360,11 @@ export function createD1HouseCounters(
         };
       return { status: 202, counted: true, counters: toCounters(row) };
     } catch (err) {
+      if (isPerAdCapError(err))
+        return {
+          status: 409, counted: false, errors: [PER_AD_CAP_REASON],
+          counters: await readCounters(session, bucket),
+        };
       if (isCapError(err))
         return {
           status: 409, counted: false, errors: ["daily_cap_reached"],
@@ -356,6 +419,7 @@ export function createD1HouseCounters(
     recordEvent,
     counters,
     viewableTodayHouseTotal,
+    viewableByCreative,
     creativeStats,
     servableCreatives,
     schemaInfo,

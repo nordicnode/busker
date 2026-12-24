@@ -288,6 +288,11 @@ function handleAdsNextRequestInner({ method = ADS_NEXT_METHOD, query = {}, ...co
         fromQuery("viewableTodayHouseTotal", "viewable_today_house_total"),
       ),
     ),
+    // Server context only, never query: per-ad counts are the
+    // store's record, a client-supplied map could only reopen a
+    // capped creative. (Was dropped here, so shared-store per-ad
+    // counts never reached rotation through this handler.)
+    viewableByCreative: context.viewableByCreative,
     width:
       context.width !== undefined
         ? context.width
