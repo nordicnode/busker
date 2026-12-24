@@ -27,6 +27,17 @@
 // kill-switch state at close is not recorded, so it reports
 // the schema's honest "unknown".
 //
+// PASS 363 selective hardening (nordicnode0012@gmail.com
+// Space59 vs main d36f8cc, corrections d3bdc4fb D1 bounded,
+// open-books 50d44ab9 reads bounded; repo-native, not
+// verbatim): the dbTimeoutMs option was read outside the
+// fail-closed try, so a throwing getter escaped
+// loadOpenBooksDaily instead of yielding aggregate_unreadable;
+// and revenue/usage row fields were re-read after their length
+// checks, so a flipping getter could swap in an oversize
+// string past the bound. Options are now read fail-closed and
+// each row is snapshotted once by name before validation.
+//
 // PASS 355 selective hardening (nordicnode0012@gmail.com
 // Space59 vs main 23ef369, revenue-pool 5ab18039 body
 // bounded; repo-native, not verbatim): row counts/time were
@@ -146,8 +157,13 @@ export async function loadOpenBooksDaily(
   nowIso: string,
   options: { dbTimeoutMs?: number } = {},
 ): Promise<OpenBooksDailyPreview> {
-  const timeoutMs = (options as { dbTimeoutMs?: unknown } | null)
-    ?.dbTimeoutMs;
+  let timeoutMs: unknown;
+  try {
+    timeoutMs = (options as { dbTimeoutMs?: unknown } | null)
+      ?.dbTimeoutMs;
+  } catch {
+    return preview(dayUtc, null, ["aggregate_unreadable"]);
+  }
   if (timeoutMs !== undefined &&
       (!Number.isSafeInteger(timeoutMs) || (timeoutMs as number) < 1 ||
         (timeoutMs as number) > OPEN_BOOKS_DAILY_DB_TIMEOUT_MS)) {
@@ -179,7 +195,17 @@ export async function loadOpenBooksDaily(
     let sponsorCash = 0;
     let refunds = 0;
     const entries: RevenueEntry[] = [];
-    for (const row of revenue.results) {
+    for (const rawRow of revenue.results) {
+      // Snapshot once by name: validated fields are the used
+      // fields, a flipping getter cannot swap past the bound.
+      const row = {
+        source: rawRow.source,
+        amount_usd_micros: rawRow.amount_usd_micros,
+        refunded_usd_micros: rawRow.refunded_usd_micros,
+        received_at: rawRow.received_at,
+        period_start: rawRow.period_start,
+        period_end: rawRow.period_end,
+      };
       const refunded = row.refunded_usd_micros ?? 0;
       if (!isCount(row.amount_usd_micros) || !isCount(refunded)
         || refunded > row.amount_usd_micros
@@ -197,11 +223,11 @@ export async function loadOpenBooksDaily(
       entries.push({
         amountUsdMicros: row.amount_usd_micros,
         refundedUsdMicros: refunded,
-        receivedDay: String(row.received_at).slice(0, 10),
+        receivedDay: row.received_at.slice(0, 10),
         periodStartDay: row.period_start,
         periodEndDay: row.period_end,
       });
-      if (String(row.received_at).slice(0, 10) !== dayUtc) continue;
+      if (row.received_at.slice(0, 10) !== dayUtc) continue;
       if (row.source === "ads") adCash += row.amount_usd_micros;
       else if (row.source === "sponsor") sponsorCash += row.amount_usd_micros;
       else if (!blockers.includes("unmapped_revenue_source")) {
@@ -262,7 +288,15 @@ export async function loadOpenBooksDaily(
     let paidTokensIn = 0;
     let paidTokensOut = 0;
     let cachedTokens = 0;
-    for (const row of usage.results) {
+    for (const rawRow of usage.results) {
+      const row = {
+        model: rawRow.model,
+        calls: rawRow.calls,
+        input_tokens: rawRow.input_tokens,
+        cached_tokens: rawRow.cached_tokens,
+        output_tokens: rawRow.output_tokens,
+        cost: rawRow.cost,
+      };
       if (typeof row.model !== "string" || row.model.length > 256
         || !isCount(row.calls)
         || !isCount(row.input_tokens) || !isCount(row.cached_tokens)

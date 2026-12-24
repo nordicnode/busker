@@ -13,6 +13,35 @@
 // the whole day's metrics to null. Insert is idempotent on the
 // primary key (paid rows key on the reservation id), so the one
 // retry below can never double-count a request.
+//
+// PASS 363 selective hardening (nordicnode0012@gmail.com Space59
+// vs main d36f8cc, corrections d3bdc4fb D1 bounded, open-books
+// 50d44ab9 reads bounded; repo-native, not verbatim — Space has
+// no read/download actions): this writer feeds the Open Books /
+// transparency aggregates and the ledger corrections reconcile
+// against it, but its D1 insert was unbounded standalone (only
+// the routes caller raced it), so a hung binding wedged record()
+// and the retry never even started. Now each attempt races
+// USAGE_LEDGER_DB_TIMEOUT_MS (lower-only override, junk config
+// records nothing and never touches D1); a timeout is not
+// retried against a hung binding, a late landing is idempotent
+// (INSERT OR IGNORE) with any late rejection swallowed.
+
+import { boundedOp } from "./bounded-body.ts";
+
+export const USAGE_LEDGER_DB_TIMEOUT_MS = 2_000;
+
+/** Lower-only timeout resolution; null = junk config. */
+export function resolveUsageLedgerDbTimeoutMs(
+  value: unknown,
+): number | null {
+  if (value === undefined) return USAGE_LEDGER_DB_TIMEOUT_MS;
+  if (!Number.isSafeInteger(value) || (value as number) < 1 ||
+      (value as number) > USAGE_LEDGER_DB_TIMEOUT_MS) {
+    return null;
+  }
+  return value as number;
+}
 
 export interface UsageLedgerEntry {
   id: string;
@@ -105,26 +134,47 @@ export const USAGE_LEDGER_INSERT_SQL =
  * primary-key ignore makes a replayed insert a no-op, so a
  * transient D1 failure gets a second chance without ever
  * double-counting cache tokens or spend. */
-export function createD1UsageLedger(db: UsageLedgerDb): UsageLedgerPort {
+export function createD1UsageLedger(
+  db: UsageLedgerDb,
+  options: { dbTimeoutMs?: number } = {},
+): UsageLedgerPort {
+  let timeoutInput: unknown;
+  try {
+    timeoutInput = (options as { dbTimeoutMs?: unknown } | null)
+      ?.dbTimeoutMs;
+  } catch {
+    timeoutInput = null;
+  }
+  const bound = resolveUsageLedgerDbTimeoutMs(timeoutInput);
   return {
     async record(entry) {
       const valid = validateUsageLedgerEntry(entry);
-      if (!valid) return false;
+      if (!valid || bound === null) return false;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          await db.prepare(USAGE_LEDGER_INSERT_SQL).bind(
-            valid.id,
-            valid.userId,
-            valid.ts,
-            valid.route,
-            valid.model,
-            valid.inputTokens,
-            valid.cachedTokens,
-            valid.outputTokens,
-            valid.costUsdMicros,
-          ).run();
+          await boundedOp(
+            db.prepare(USAGE_LEDGER_INSERT_SQL).bind(
+              valid.id,
+              valid.userId,
+              valid.ts,
+              valid.route,
+              valid.model,
+              valid.inputTokens,
+              valid.cachedTokens,
+              valid.outputTokens,
+              valid.costUsdMicros,
+            ).run(),
+            bound,
+            "usage_ledger_db_timed_out",
+          );
           return true;
-        } catch {
+        } catch (err) {
+          // A hung binding is not retried: the late landing is
+          // idempotent and the disagreement stays visible.
+          if (err instanceof Error &&
+              err.message === "usage_ledger_db_timed_out") {
+            return false;
+          }
           // Retry once, then report failure; the caller never
           // turns a metrics-write failure into a second spend.
         }
