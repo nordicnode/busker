@@ -32,6 +32,7 @@ import {
   type ProviderPort,
 } from "./provider.ts";
 import { byokWiring, promoWiring } from "./biz-wiring.ts";
+import type { UsageLedgerPort } from "./usage-ledger.ts";
 
 // Request handlers for the first wired backend slice. Kept free of
 // Cloudflare imports so they unit-test under Node; index.ts injects the
@@ -299,6 +300,14 @@ export interface RouteDeps {
   holdHeartbeat?: () => Promise<unknown>;
   /** Lower-only heartbeat period, 1..HEARTBEAT_MS. */
   heartbeatMs?: number;
+  /**
+   * usage_ledger writer (src/usage-ledger.ts). Index always sets
+   * the D1 store; omitted only in unit tests. One row per
+   * provider run that settled/completed feeds the transparency
+   * cache-metrics aggregation. A failed write never changes
+   * admission, settle, or the completion already paid for.
+   */
+  usageLedger?: UsageLedgerPort;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -1175,6 +1184,54 @@ export async function handleCompletions(
     }
   };
 
+  // Cache-metrics aggregation wiring: record the settled/
+  // completed run in usage_ledger, the table transparency
+  // aggregates by route. No authenticated subject = no row
+  // (never invent a user); BYOK never reaches here (direct,
+  // Busker sees no usage). Write failure is contained: the
+  // completion is already settled, and refusing it would invite
+  // a retry that spends twice. Idempotent ids (reservation id
+  // on paid) make the writer's retry safe.
+  const recordUsageLedger = async (
+    id: string,
+    result: {
+      model: string; inputTokens: number;
+      cachedTokens: number; outputTokens: number;
+    } | null,
+    costUsdMicros: number,
+  ): Promise<void> => {
+    let ledger: RouteDeps["usageLedger"];
+    try { ledger = deps.usageLedger; } catch { return; }
+    if (!ledger || !claims?.sub) return;
+    try {
+      const record = ledger.record;
+      if (typeof record !== "function") return;
+      await record.call(ledger, {
+        id,
+        userId: claims.sub,
+        ts: new Date().toISOString(),
+        route: pinnedRoute,
+        model: result?.model ?? parsed.model ?? "unknown",
+        inputTokens: result?.inputTokens ?? 0,
+        cachedTokens: result?.cachedTokens ?? 0,
+        outputTokens: result?.outputTokens ?? 0,
+        costUsdMicros,
+      });
+    } catch {
+      // Metrics write never changes admission/settle/response.
+    }
+  };
+  const newUsageId = (): string => {
+    try {
+      const newId = deps.newReservationId;
+      if (typeof newId !== "function") return "";
+      const id: unknown = newId.call(deps);
+      return typeof id === "string" ? id : "";
+    } catch {
+      return "";
+    }
+  };
+
   if (parsed.mode === "promo") {
     let promoModels: string[] = [];
     let promoBadge = "";
@@ -1260,6 +1317,7 @@ export async function handleCompletions(
       return json({ error: "promo_cost_nonzero", fallback: ["byok"] }, 502);
     }
     await recordCacheTurn(result.inputTokens, result.cachedTokens);
+    await recordUsageLedger(newUsageId(), result, 0);
     return json({
       status: "ok",
       mode: "promo",
@@ -1404,6 +1462,7 @@ export async function handleCompletions(
       return json({ error: "provider_error", fallback: ["byok"] }, 502);
     }
     await recordCacheTurn(result.inputTokens, result.cachedTokens);
+    await recordUsageLedger(newUsageId(), result, result.costUsdMicros);
     return json({
       status: "ok",
       mode: "paid",
@@ -1867,6 +1926,7 @@ export async function handleCompletions(
         502,
       );
     }
+    await recordUsageLedger(reservationId, result, reserved);
     await observePoolAlerts(deps, pool, day);
     return json(
       {
@@ -1905,6 +1965,7 @@ export async function handleCompletions(
     if (!(await settleOnce(reserved, "reserved_unknown"))) {
       return settleFailed();
     }
+    await recordUsageLedger(reservationId, null, reserved);
     await observePoolAlerts(deps, pool, day);
     return json(
       {
@@ -1935,6 +1996,7 @@ export async function handleCompletions(
       providerReportedUsdMicros: result.costUsdMicros,
     });
     if (!settled) return settleFailed();
+    await recordUsageLedger(reservationId, result, reserved);
     await observePoolAlerts(deps, pool, day);
     return json(
       {
@@ -1966,6 +2028,7 @@ export async function handleCompletions(
     if (!(await settleOnce(actual, "provider_reported"))) {
       return settleFailed();
     }
+    await recordUsageLedger(reservationId, result, actual);
     await observePoolAlerts(deps, pool, day);
     return json(
       {
@@ -1983,6 +2046,7 @@ export async function handleCompletions(
   if (!(await settleOnce(actual, "provider_reported"))) return settleFailed();
   await observePoolAlerts(deps, pool, day);
   await recordCacheTurn(result.inputTokens, result.cachedTokens);
+  await recordUsageLedger(reservationId, result, actual);
   return json({
     ...guestField,
     status: "ok",
