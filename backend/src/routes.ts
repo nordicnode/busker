@@ -1024,6 +1024,9 @@ export async function handleCompletions(
     }
     if (
       !result || result.costUsdMicros > parsed.maxCostUsdMicros ||
+      // PASS309: promo-shaped result on the paid route ran on
+      // logging/training terms with no badge/opt-in: refuse.
+      isPromoShapedModel(result.model) ||
       (parsed.model !== null && result.model !== parsed.model)
     ) {
       return json({ error: "provider_error", fallback: ["byok"] }, 502);
@@ -1485,7 +1488,14 @@ export async function handleCompletions(
   }
 
   const actual = result.costUsdMicros;
-  if (parsed.model !== null && result.model !== parsed.model) {
+  if (
+    // PASS309: a promo-shaped model returned on the paid route ran
+    // on logging/training terms with no badge/opt-in, even when
+    // the client named no model: refuse like a mismatch, settle
+    // the real capped spend.
+    isPromoShapedModel(result.model) ||
+    (parsed.model !== null && result.model !== parsed.model)
+  ) {
     // (#91) The provider ran and reported a validated cost for a
     // model we did not ask for: refuse the completion, but settle
     // the real (<= reservation) spend so the pool is not
