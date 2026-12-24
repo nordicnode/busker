@@ -108,8 +108,6 @@ export function validateCreative(input) {
   else if (typeof c.headline === "string" && !c.headline.trim())
     errors.push("headline_blank");
   if (hasControls(c.headline)) errors.push("headline_control_chars");
-  if (typeof c.headline === "string" && !c.headline.trim())
-    errors.push("headline_blank");
   if (typeof c.headline !== "string" ||
       MIMICRY_PREFIXES.some((p) => c.headline.trim().toLowerCase().startsWith(p)))
     errors.push("headline_mimicry");

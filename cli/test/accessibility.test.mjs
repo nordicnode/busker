@@ -38,9 +38,14 @@ test("no-color forces plain over link; FORCE_COLOR cannot override", () => {
   assert.ok(PLAIN.startsWith("[Ad] "));
 });
 
-test("bidi/format/C1 injection never renders; ZWJ/RTL ok", () => {
-  for (const ch of ["\u202E", "\u2066", "\u200B", "\uFEFF", "\u009B", "\u00AD"])
-    assert.equal(renderHouseAd({ ...AD, headline: `Hi${ch}there` }), null, ch.codePointAt(0).toString(16));
+test("bidi/format/C1 injection never reaches the terminal; ZWJ/RTL ok", () => {
+  // Backend validateCreative rejects format-carrying creatives;
+  // CLI strip-to-space (Space135 parity) is the second line, so a
+  // rendered line must never carry the char itself.
+  for (const ch of ["\u202E", "\u2066", "\u200B", "\uFEFF", "\u009B", "\u00AD"]) {
+    const line = renderHouseAd({ ...AD, headline: `Hi${ch}there` });
+    assert.ok(line === null || !line.includes(ch), ch.codePointAt(0).toString(16));
+  }
   assert.notEqual(renderHouseAd({ ...AD, headline: "Join 👩‍💻 today" }), null);
   assert.equal(renderHouseAd({ ...AD, headline: "   " }), null);
   assert.equal(renderHouseAd({ ...AD, advertiser: "  " }), null);

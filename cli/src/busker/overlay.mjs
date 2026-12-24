@@ -192,31 +192,14 @@ export function noColorRequested(env) {
   }
 }
 
-const FORMAT_CONTROLS = new Set([
-  0x00ad, 0x061c, 0x200b, 0x200e, 0x200f, 0x2060, 0xfeff,
-]);
-const hasFormatControls = (v) =>
-  typeof v === "string" && [...v].some((ch) => {
-    const cp = ch.codePointAt(0);
-    return (cp >= 127 && cp <= 159) || FORMAT_CONTROLS.has(cp) ||
-      (cp >= 0x202a && cp <= 0x202e) ||
-      (cp >= 0x2066 && cp <= 0x2069);
-  });
-
 // A creative is renderable only with a real https destination.
-// Placeholder/reserved destinations, userinfo, mimicry text and
-// bidi controls serve nothing, ever (env-config-ad.mjs). Format
-// controls in headline/advertiser reject the whole creative
-// (Space134), stricter than env-config-ad's strip-to-space.
+// Placeholder/reserved destinations, userinfo and mimicry text
+// serve nothing, ever (env-config-ad.mjs). Bidi/format controls in
+// headline/advertiser are stripped to space by validateAdCreative
+// (Space135 parity, merged main); the backend validateCreative
+// rejects them outright, so a format-carrying creative never
+// reaches the CLI from the server in the first place.
 export function renderableHouseAd(ad) {
-  try {
-    if (ad && typeof ad === "object" &&
-        (hasFormatControls(ad.headline) || hasFormatControls(ad.advertiser))) {
-      return null;
-    }
-  } catch {
-    return null;
-  }
   return validateAdCreative(ad);
 }
 
