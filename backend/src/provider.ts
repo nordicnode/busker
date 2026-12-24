@@ -82,6 +82,11 @@
 // promo-shaped model (a null model returned a paid-shaped id at
 // $0), and route pins refresh LRU order so an active session is
 // not evicted ahead of idle newer ones.
+// PASS 316 selective hardening (nordicnode0012@gmail.com Space59
+// vs main 4e3d83f, repo-native): a leading "promo" segment is
+// promo-shaped too ("promo/model-x" ran on the paid route and
+// could never be allowlisted), and a promo-shaped mock default
+// model is never returned on the paid route.
 // PASS 307 selective hardening (Space 54 files PASS 307 tar
 // da729e42 vs de2c0f5, repo-native): promo-shaped means a real
 // "promo" segment, not any id containing the substring —
@@ -205,10 +210,11 @@ export function isSaneProviderId(v: unknown, max = 256): v is string {
  * logging/training, with no badge ever shown.
  */
 export function isPromoShapedModel(model: string): boolean {
-  // Segment-boundary match: "acme/promo/model" and "x/promo-y"
-  // are promo-shaped; "vendor/promotional-1" merely contains
+  // Segment-boundary match: "acme/promo/model", "x/promo-y" and
+  // a leading "promo/model-x" segment are promo-shaped;
+  // "vendor/promotional-1" merely contains
   // the substring and is an ordinary paid model.
-  return model.endsWith(":free") || /\/promo($|[-/])/.test(model);
+  return model.endsWith(":free") || /(^|\/)promo($|[-/])/.test(model);
 }
 
 /**
@@ -276,7 +282,10 @@ export function validateProviderResult(
 
 /** Deterministic $0 mock. Never invents spend; echoes no prompt. */
 export function createMockProvider(model = "mock/mock-1"): ProviderPort {
-  const safeModel = isSaneProviderId(model) ? model : "mock/mock-1";
+  const safeModel =
+    isSaneProviderId(model) && !isPromoShapedModel(model)
+      ? model
+      : "mock/mock-1";
   return {
     async complete(request) {
       let messages: { role: string; content: string }[];
