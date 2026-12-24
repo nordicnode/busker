@@ -230,7 +230,7 @@ test("paused + BYOK: promo is not BYOK-direct and stays paused", async () => {
   const res = await handleCompletions(
     post(
       "/v1/agent/completions",
-      { ...base, mode: "promo", model: "promo-model", promo_opt_in: true },
+      { ...base, mode: "promo", max_cost_usd_micros: 0, model: "promo-model", promo_opt_in: true },
       headers,
     ),
     d,

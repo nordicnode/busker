@@ -205,7 +205,7 @@ test("junk poolEnabled fails closed; promo badge control refused", async () => {
     promo: { models: ["a/b:free"], badge: "free\u0007stuff" },
   });
   const res = await handleCompletions(
-    req({ ...base, mode: "promo", promo_opt_in: true, model: "a/b:free" }),
+    req({ ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true, model: "a/b:free" }),
     deps,
   );
   assert.equal(res.status, 501);

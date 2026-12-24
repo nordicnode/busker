@@ -69,7 +69,9 @@ test("kill-switch paused stops every mode, BYOK included", async () => {
     }),
   });
   for (const mode of ["paid", "promo", "byok"]) {
-    const res = await handleCompletions(completion({ ...paid, mode }), d);
+    // PASS 320: promo is $0-only, a paid ceiling refuses at parse.
+    const body = mode === "promo" ? { ...paid, mode, max_cost_usd_micros: 0 } : { ...paid, mode };
+    const res = await handleCompletions(completion(body), d);
     assert.equal(res.status, 503);
     assert.equal((await res.json() as Json).error, "kill_switch_paused");
   }
