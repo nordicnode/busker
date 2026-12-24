@@ -28,6 +28,11 @@ import {
   sessionStartConfigView,
 } from "./biz-session-cache-godot.ts";
 import {
+  editApprovalConfigView,
+  toolLoopConfigView,
+  usageAccountingConfigView,
+} from "./biz-tool-edit-usage.ts";
+import {
   authenticate,
   createD1RefreshStore,
   createD1UserStore,
@@ -49,6 +54,7 @@ import { createGuestQuotaPort } from "./guest-quota.ts";
 import { createD1AlertStore, createWebhookAlertSink } from "./alerts.ts";
 import { createKvPaidPauseWriter, OverCapGuard } from "./over-cap-guard.ts";
 import { SessionTracker } from "./session.ts";
+import { createD1UsageLedger } from "./usage-ledger.ts";
 
 // House ads stay disabled until HAL flips this on approved
 // destinations/approver (Mikey's call). Placeholder creatives are
@@ -184,6 +190,8 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
     alerts: createD1AlertStore(env.DB),
     dailyCapUsdMicros: runtime.valid ? runtime.dailyCapUsdMicros : 0,
     overCapGuard: overCapGuardFor(env),
+    // usage_ledger writer feeding transparency cache metrics.
+    usageLedger: createD1UsageLedger(env.DB),
   };
 }
 
@@ -275,6 +283,12 @@ export default {
           session_start: sessionStartConfigView(),
           cache_prefix: cachePrefixConfigView(),
           godot_tools: godotToolsConfigView(),
+          // BIZ tool/edit/usage (tool34/edit30/usage35
+          // selective): bounded tool loop, hash-scoped edit
+          // approval, aggregate usage accounting terms.
+          tool_loop: toolLoopConfigView(),
+          edit_approval: editApprovalConfigView(),
+          usage_accounting: usageAccountingConfigView(),
           models: [],
         }),
         {

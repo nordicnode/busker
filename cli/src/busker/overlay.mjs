@@ -64,10 +64,11 @@ export function resolveApiBase(env = process.env) {
   }
 }
 
-async function getJson(path, { env, fetchFn, readFile }) {
+async function getJson(path, { env, fetchFn, readFile, auth = true }) {
   const base = resolveApiBase(env);
   if (!base) return { error: "BUSKER_API_URL is not set (or not https/loopback). Set it to your Busker backend." };
-  const token = resolveSessionToken(env, readFile);
+  // Public aggregates never need the session token: do not send it.
+  const token = auth ? resolveSessionToken(env, readFile) : null;
   let res;
   try {
     res = await fetchFn(`${base}${path}`, {
@@ -92,6 +93,12 @@ export async function fetchUsage({ env = process.env, fetchFn = fetch, readFile 
   return getJson("/v1/usage", { env, fetchFn, readFile });
 }
 
+// Public pool/Open Books aggregates (GET /v1/transparency): no
+// session token is sent, aggregates only, nulls stay null.
+export async function fetchTransparency({ env = process.env, fetchFn = fetch, readFile = readFileSync } = {}) {
+  return getJson("/v1/transparency", { env, fetchFn, readFile, auth: false });
+}
+
 // Money display fails closed (Space159): only safe-integer
 // micros in range render as dollars; negative/fractional/huge/
 // junk reads "unknown", never a funded-looking amount. Daily
@@ -101,7 +108,7 @@ const validMicros = (v, cap) =>
 const usd = (micros) =>
   micros === null
     ? "unknown"
-    : `$${(micros / 1_000_000).toFixed(micros !== 0 && micros < 10_000 ? 4 : 2)}`;
+    : `$${(micros / 1_000_000).toFixed(micros !== 0 && Math.abs(micros) < 10_000 ? 4 : 2)}`;
 
 // Server-supplied strings are printed to the user's terminal:
 // strip C0/C1/DEL and bidi/format controls so a hostile or buggy
@@ -114,9 +121,63 @@ function safeLabel(value, max = 64) {
   return clean || null;
 }
 
+const isMicros = (v) => Number.isSafeInteger(v) && v >= 0;
+const isBps = (v) => Number.isSafeInteger(v) && v >= 0 && v <= 10_000;
+
+// Pool transparency lines from /v1/transparency, reconciled against
+// /v1/usage before anything is shown: same day, same pool, and
+// spent/remaining/overspend/utilisation must agree arithmetically.
+// Anything junk or mismatched renders "unknown", never a figure the
+// two surfaces disagree on. Null transparency = caller did not ask
+// (legacy rendering, no line); { unavailable: true } = fetch failed.
+function transparencyLines(body, t) {
+  if (t === null || t === undefined) return [];
+  const unknown = ["Pool transparency: unknown (public aggregates unavailable or did not reconcile)"];
+  if (typeof t !== "object" || Array.isArray(t) || t.unavailable === true) {
+    return unknown;
+  }
+  const pool = body.daily_paid_pool_usd_micros;
+  const spent = t.pool_spent_today_usd_micros;
+  const remaining = t.pool_remaining_usd_micros;
+  const overspend = t.pool_overspend_usd_micros;
+  const utilisation = t.pool_utilisation_bps;
+  if (
+    t.day !== body.day || !isMicros(pool) ||
+    t.daily_paid_pool_usd_micros !== pool ||
+    !isMicros(spent) || !isMicros(remaining) || !isMicros(overspend) ||
+    remaining !== Math.max(0, pool - spent) ||
+    overspend !== Math.max(0, spent - pool) ||
+    (pool > 0
+      ? !(Number.isSafeInteger(utilisation) && utilisation >= 0 &&
+          utilisation === Number((BigInt(spent) * 10_000n) / BigInt(pool)))
+      : utilisation !== null)
+  ) return unknown;
+  const pct = utilisation === null
+    ? "n/a ($0 pool)"
+    : `${(utilisation / 100).toFixed(1)}%`;
+  const lines = [
+    `Pool spent today: ${usd(spent)} of ${usd(pool)} (${pct} used, ${usd(remaining)} remaining` +
+      (overspend > 0 ? `, ${usd(overspend)} over pool` : "") + ")",
+  ];
+  const rev = t.yesterday_revenue_usd_micros;
+  const ySpend = t.inference_spend_usd_micros;
+  const net = t.net_usd_micros;
+  if (isMicros(rev) && isMicros(ySpend) &&
+      Number.isSafeInteger(net)) {
+    lines.push(
+      `Yesterday: revenue ${usd(rev)}, inference spend ${usd(ySpend)}, net ${usd(net)}`,
+    );
+  }
+  const hit = t.cache_metrics?.totals?.cacheHitRateBps;
+  if (isBps(hit)) {
+    lines.push(`Yesterday cache hit rate: ${(hit / 100).toFixed(1)}%`);
+  }
+  return lines;
+}
+
 // Plain rendering of /v1/usage. Nulls stay honest: share is unknown
 // until the server has active-user counts, never faked client-side.
-export function formatUsage(body = {}) {
+export function formatUsage(body = {}, transparency = null) {
   const b = body && typeof body === "object" && !Array.isArray(body)
     ? body : {};
   const read = (key) => { try { return b[key]; } catch { return undefined; } };
@@ -150,6 +211,7 @@ export function formatUsage(body = {}) {
   const providers = pool !== null && pool > 0 && Array.isArray(rawProviders)
     ? [...new Set(rawProviders.map((p) => safeLabel(p)).filter(Boolean))].slice(0, 16)
     : [];
+  lines.push(...transparencyLines(b, transparency));
   lines.push(
     providers.length
       ? `Paid providers: ${providers.join(", ")}`

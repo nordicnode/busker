@@ -25,6 +25,16 @@ import {
 //   so rolled-over money cannot compound or outlive its 7-day window;
 //   in practice it rolls at most once, which under-uses the pool
 //   rather than risking spend beyond received revenue.
+// PASS 326 selective hardening (nordicnode0012@gmail.com Space59
+// PASS 326 tar c85bf516 vs 29ccfb9, revenue-pool 8b9ec504 spec bdccd3ef;
+// Space publishes no read/download actions, so repo-native
+// port, not verbatim): D1 funding reads are bounded in time
+// and rows. A hung revenue/credits query previously hung the
+// nightly job forever (no fresh $0 record, cron slot wedged);
+// now it times out fail-closed to a $0 pool record, a late
+// landing is ignored and a late rejection swallowed. Funding
+// row sets are LIMIT-capped: past the cap the ledger is not
+// partially counted, the pool is $0.
 
 export interface NightlyDb {
   prepare(sql: string): {
@@ -84,6 +94,49 @@ export interface NightlyResult {
 
 const DAY_MS = 86_400_000;
 
+/** Hard ceiling for one D1 funding read; callers may only lower it. */
+export const POOL_DB_READ_TIMEOUT_MS = 2_000;
+/** Funding rows counted at most; one more row fails closed to $0. */
+export const NIGHTLY_MAX_FUNDING_ROWS = 100_000;
+
+export interface NightlyOptions {
+  /** Lower-only: safe integer 1..POOL_DB_READ_TIMEOUT_MS. */
+  dbReadTimeoutMs?: number;
+}
+
+const D1_TIMED_OUT = Symbol("nightly_d1_timed_out");
+
+async function boundedD1<T>(
+  read: Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  // A late rejection after the timeout wins must never surface
+  // as an unhandled rejection in the cron isolate.
+  void Promise.resolve(read).catch(() => {});
+  const signal = AbortSignal.timeout(timeoutMs);
+  const raced = await Promise.race([
+    read,
+    new Promise<typeof D1_TIMED_OUT>((resolve) => {
+      if (signal.aborted) resolve(D1_TIMED_OUT);
+      else {
+        signal.addEventListener("abort", () => resolve(D1_TIMED_OUT), {
+          once: true,
+        });
+      }
+    }),
+  ]);
+  if (raced === D1_TIMED_OUT) throw new Error("pool_db_unavailable");
+  return raced;
+}
+
+function fundingRows<T>(value: unknown): T[] {
+  const results = (value as { results?: unknown } | null)?.results;
+  if (!Array.isArray(results) || results.length > NIGHTLY_MAX_FUNDING_ROWS) {
+    throw new Error("nightly_funding_rows_unbounded");
+  }
+  return results as T[];
+}
+
 export function addDays(day: string, delta: number): string {
   const ms = Date.parse(`${day}T00:00:00Z`);
   if (!Number.isFinite(ms)) return "";
@@ -142,9 +195,28 @@ async function writePoolRecord(
 export async function runNightlyPool(
   env: NightlyEnv,
   today: string = new Date().toISOString().slice(0, 10),
+  options: NightlyOptions = {},
 ): Promise<NightlyResult> {
   const yesterday = addDays(today, -1);
   if (!yesterday) return zeroResult(today, "invalid_day");
+  let dbReadTimeoutMs: unknown;
+  try {
+    dbReadTimeoutMs = options?.dbReadTimeoutMs ?? POOL_DB_READ_TIMEOUT_MS;
+  } catch {
+    dbReadTimeoutMs = null;
+  }
+  if (
+    !Number.isSafeInteger(dbReadTimeoutMs) ||
+    (dbReadTimeoutMs as number) < 1 ||
+    (dbReadTimeoutMs as number) > POOL_DB_READ_TIMEOUT_MS
+  ) {
+    const bad = zeroResult(today, "pool_bad_db_timeout");
+    try {
+      await writePoolRecord(env, bad);
+    } catch { /* stale record already fails closed */ }
+    return bad;
+  }
+  const timeoutMs = dbReadTimeoutMs as number;
 
   let result: NightlyResult;
   try {
@@ -157,21 +229,27 @@ export async function runNightlyPool(
       return result;
     }
 
-    const revenue = await env.DB.prepare(
-      "SELECT source, amount_usd_micros, refunded_usd_micros, received_at," +
-        " period_start, period_end FROM revenue_ledger" +
-        " WHERE substr(received_at, 1, 10) <= ?",
-    )
-      .bind(yesterday)
-      .all<RevenueRow>();
-    const credits = await env.DB.prepare(
-      "SELECT amount_usd_micros, spent_usd_micros, received_at, expires_at" +
-        " FROM credits WHERE substr(received_at, 1, 10) = ?",
-    )
-      .bind(yesterday)
-      .all<CreditRow>();
+    const revenueRows = fundingRows<RevenueRow>(await boundedD1(
+      env.DB.prepare(
+        "SELECT source, amount_usd_micros, refunded_usd_micros, received_at," +
+          " period_start, period_end FROM revenue_ledger" +
+          " WHERE substr(received_at, 1, 10) <= ? LIMIT ?",
+      )
+        .bind(yesterday, NIGHTLY_MAX_FUNDING_ROWS + 1)
+        .all<RevenueRow>(),
+      timeoutMs,
+    ));
+    const creditRows = fundingRows<CreditRow>(await boundedD1(
+      env.DB.prepare(
+        "SELECT amount_usd_micros, spent_usd_micros, received_at, expires_at" +
+          " FROM credits WHERE substr(received_at, 1, 10) = ? LIMIT ?",
+      )
+        .bind(yesterday, NIGHTLY_MAX_FUNDING_ROWS + 1)
+        .all<CreditRow>(),
+      timeoutMs,
+    ));
 
-    const entries: RevenueEntry[] = revenue.results.map((row) => ({
+    const entries: RevenueEntry[] = revenueRows.map((row) => ({
       amountUsdMicros: row.amount_usd_micros,
       refundedUsdMicros: row.refunded_usd_micros ?? 0,
       receivedDay: String(row.received_at).slice(0, 10),
@@ -182,14 +260,14 @@ export async function runNightlyPool(
 
     // Sponsor-first gate: a direct sponsor or ad network must actually
     // have paid (net of refunds) before paid Free models turn on.
-    const sponsorGateOpen = revenue.results.some(
+    const sponsorGateOpen = revenueRows.some(
       (row) =>
         (row.source === "sponsor" || row.source === "ads") &&
         row.amount_usd_micros - (row.refunded_usd_micros ?? 0) > 0,
     );
 
     let creditsAllotted = 0;
-    for (const row of credits.results) {
+    for (const row of creditRows) {
       if (row.expires_at && String(row.expires_at).slice(0, 10) < today) {
         continue;
       }
@@ -205,19 +283,19 @@ export async function runNightlyPool(
     // migration not applied) means no rollover, never invented money.
     let rollover = 0;
     try {
-      const prior = await env.DB.prepare(
+      const prior = await boundedD1(env.DB.prepare(
         "SELECT pool_usd_micros, base_pool_usd_micros FROM pool_days" +
           " WHERE day = ?",
       )
         .bind(yesterday)
-        .first<PoolDayRow>();
+        .first<PoolDayRow>(), timeoutMs);
       if (prior) {
-        const spentRow = await env.DB.prepare(
+        const spentRow = await boundedD1(env.DB.prepare(
           "SELECT COALESCE(SUM(cost_usd_micros), 0) AS spent" +
             " FROM usage_ledger WHERE substr(ts, 1, 10) = ?",
         )
           .bind(yesterday)
-          .first<{ spent: number }>();
+          .first<{ spent: number }>(), timeoutMs);
         const spent = Math.max(0, Math.floor(spentRow?.spent ?? 0) || 0);
         const unused = Math.max(0, prior.pool_usd_micros - spent);
         rollover = Math.min(unused, Math.max(0, prior.base_pool_usd_micros));

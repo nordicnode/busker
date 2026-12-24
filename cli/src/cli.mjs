@@ -139,10 +139,17 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
       const n = i >= 0 ? Number.parseInt(rest[i + 1], 10) : NaN;
       return Number.isInteger(n) && n >= 0 ? n : dflt;
     };
-    const { fetchHouseAdLine, fetchUsage, formatUsage } = await import("./busker/overlay.mjs");
+    const { fetchHouseAdLine, fetchTransparency, fetchUsage, formatUsage } =
+      await import("./busker/overlay.mjs");
     const { body, error } = await fetchUsage({ env, fetchFn });
     if (error) { out(error); return 1; }
-    out(formatUsage(body));
+    // Public pool transparency is best-effort: a failed aggregates
+    // fetch must not break `busker usage`, it renders as unknown.
+    const transparency = await fetchTransparency({ env, fetchFn });
+    out(formatUsage(
+      body,
+      transparency.error ? { unavailable: true } : transparency.body,
+    ));
     const adLine = await fetchHouseAdLine({
       env, fetchFn, tier: body.tier,
       turnCount: flag("--turns", 0),
