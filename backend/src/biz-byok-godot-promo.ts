@@ -27,7 +27,7 @@ const FORBIDDEN = new Set(["user", "user_id", "username", "email",
   "api_key", "key", "token", "password", "secret", "cookie",
   "card", "card_number", "account_id", "iban", "note", "notes"]);
 const SLUG = /^[a-z0-9][a-z0-9._-]{1,63}$/;
-const MODEL = /^[a-z0-9][a-z0-9._\/:-]{1,127}$/;
+const MODEL = /^[a-z0-9][a-z0-9._/:-]{1,127}$/;
 const ENV_REF = /^[A-Z][A-Z0-9_]{2,63}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const BYOK_PROVIDERS = ["anthropic", "deepseek", "google",
