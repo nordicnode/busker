@@ -340,6 +340,23 @@ function parseCompletionRequestInner(value: unknown): CompletionRequest | null {
     if (totalContent > 1_000_000) return null;
     messages.push({ role, content });
   }
+  // Tool/streaming/session hardening (nordicnode008@gmail.com
+  // report, repo-native): system turns only as a leading block
+  // (a mid-conversation system turn is prompt-injection shaped),
+  // and a tool result only after an assistant/tool turn (an
+  // orphan tool turn has no call to answer).
+  for (let i = 0; i < messages.length; i++) {
+    const role = messages[i].role;
+    if (role === "system" && i > 0 && messages[i - 1].role !== "system") {
+      return null;
+    }
+    if (role === "tool" &&
+        (i === 0 || (messages[i - 1].role !== "assistant" &&
+          messages[i - 1].role !== "tool" &&
+          messages[i - 1].role !== "user"))) {
+      return null;
+    }
+  }
   // No non-empty user turn = nothing to complete: system/tool/
   // assistant-only or blank requests never reserve or spend.
   if (!messages.some((m) => m.role === "user" && m.content.trim().length > 0)) {
@@ -793,6 +810,13 @@ async function readCompletionsJson(
         const { done, value } = await reader.read();
         if (done) break;
         if (!value) continue;
+        // A chunk that is not bytes has no trustworthy length:
+        // byteLength undefined would NaN the cap total and
+        // bypass the byte limit entirely.
+        if (!(value instanceof Uint8Array)) {
+          try { await reader.cancel(); } catch { /* refusal stands */ }
+          return { ok: false, tooLarge: false };
+        }
         // Chunk-count cap too: millions of 1-byte chunks stay
         // under the byte cap while burning memory/CPU per chunk.
         if (chunks.length >= 65_536) {
@@ -814,6 +838,7 @@ async function readCompletionsJson(
         }
         chunks.push(value);
       }
+      try { reader.releaseLock(); } catch { /* already released */ }
       const bytes = new Uint8Array(total);
       let offset = 0;
       for (const chunk of chunks) {
@@ -1038,7 +1063,7 @@ export async function handleCompletions(
     if (!sessionTracker || !alertsDep) return;
     try {
       const rec = sessionTracker.recordUsage(
-        parsed.sessionId, inputTokens, cachedTokens, pinOwner,
+        parsed.sessionId, inputTokens, cachedTokens, pinOwner, Date.now(),
       );
       if (rec.ok) {
         await observeCacheAlerts({ alerts: alertsDep, stats: rec.stats });
