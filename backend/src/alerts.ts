@@ -17,6 +17,14 @@
 // money/token/bps metadata only; content fields refuse the whole
 // observe. Thresholds are boundary-inclusive integer comparisons.
 
+// PASS 351 selective hardening (nordicnode0012@gmail.com
+// Space59 PASS 351, byok-quota 0bb5517d, alerts 4e276cc7,
+// repo-native, not verbatim): alert bodies are bounded in
+// size, not only time. An observe array / payload / external
+// alert input previously had no size cap before D1 writes or
+// the webhook POST; oversize now refuses whole before any
+// write or fetch, never a partial observe.
+//
 // PASS 349 selective hardening (nordicnode0012@gmail.com
 // Space59 PASS 349 tar 8e13583c, alerts af903ead, repo-native,
 // not verbatim): the webhook sink client bounds its response
@@ -96,6 +104,43 @@ async function boundedObserve<T>(
     return raced;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/** PASS 351 body bounds: max alerts per observe, max payload
+ * JSON bytes per alert. Oversize refuses whole, pre-write. */
+export const ALERT_OBSERVE_MAX_ALERTS = 64;
+export const ALERT_PAYLOAD_MAX_BYTES = 4_096;
+
+function alertBodyOk(alert: unknown): boolean {
+  try {
+    if (typeof alert !== "object" || alert === null ||
+        Array.isArray(alert)) return false;
+    const a = alert as Record<string, unknown>;
+    if (typeof a.kind !== "string" || a.kind.length > 64 ||
+        typeof a.scope !== "string" || a.scope.length > 128 ||
+        (a.severity !== "warning" && a.severity !== "critical") ||
+        typeof a.source !== "string" || a.source.length > 32) {
+      return false;
+    }
+    if (typeof a.payload === "object" && a.payload !== null &&
+        !Array.isArray(a.payload)) {
+      for (const v of Object.values(
+        a.payload as Record<string, unknown>)) {
+        if (typeof v === "string" && v.length > 128) return false;
+        if (typeof v !== "string" && typeof v !== "number") {
+          return false;
+        }
+      }
+    } else if (a.payload !== undefined) {
+      return false;
+    }
+    const payload = JSON.stringify(a.payload ?? null);
+    return payload !== undefined &&
+      new TextEncoder().encode(payload).byteLength <=
+        ALERT_PAYLOAD_MAX_BYTES;
+  } catch {
+    return false;
   }
 }
 
@@ -553,6 +598,27 @@ const ALERT_PAYLOAD_KEYS = new Set([
 /** One alert, snapshot-read once and allowlist-validated for
  * external delivery; null = refuse whole, send nothing. */
 export function validateExternalAlert(input: unknown): Alert | null {
+  // PASS 351: bound the raw input before snapshot stringifies
+  // it — exact keys, bounded strings, bounded payload entries.
+  try {
+    if (typeof input !== "object" || input === null ||
+        Array.isArray(input)) return null;
+    const raw = input as Record<string, unknown>;
+    if (Object.keys(raw).length > 5) return null;
+    for (const k of ["kind", "severity", "source", "scope"]) {
+      const v = raw[k];
+      if (v !== undefined &&
+          (typeof v !== "string" || v.length > 128)) return null;
+    }
+    const payload = raw.payload;
+    if (typeof payload === "object" && payload !== null &&
+        !Array.isArray(payload) &&
+        Object.keys(payload as Record<string, unknown>).length >
+          ALERT_PAYLOAD_KEYS.size) return null;
+  } catch {
+    return null;
+  }
+  if (!alertBodyOk(input)) return null;
   const a = snapshot(input);
   if (!a) return null;
   if (Object.keys(a).some((k) =>
@@ -853,6 +919,11 @@ export function createD1AlertStore(
   return {
     async observe(source, alerts, scope) {
       if (alerts === null) return;
+      if (!Array.isArray(alerts) ||
+          alerts.length > ALERT_OBSERVE_MAX_ALERTS ||
+          alerts.some((a) => !alertBodyOk(a))) {
+        throw new Error("alert_body_too_large");
+      }
       await boundedObserve(
         (async () => {
           const transitions =
@@ -863,6 +934,9 @@ export function createD1AlertStore(
       );
     },
     async raise(alert) {
+      if (!alertBodyOk(alert)) {
+        throw new Error("alert_body_too_large");
+      }
       return boundedObserve(
         (async () => {
       // Additive and idempotent per alert_key: an existing row (even
