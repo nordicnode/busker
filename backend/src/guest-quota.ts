@@ -31,7 +31,12 @@
 // out reserve may have burned quota server-side; it is never
 // refunded, consistent with reserve-counts-immediately.
 
+import { readBoundedJson } from "./bounded-body.ts";
+
 export const GUEST_QUOTA_RPC_TIMEOUT_MS = 2_000;
+/** PASS 351: quota bodies bounded in size as well as time;
+ * request.json()/response.json() buffered without a cap. */
+export const GUEST_QUOTA_BODY_MAX_BYTES = 4_096;
 export const GUEST_DAILY_MAX = 3;
 export const GUEST_GLOBAL_DAILY_MAX = 300;
 const HASH = /^[0-9a-f]{64}$/;
@@ -400,7 +405,10 @@ export class GuestQuota {
     }
     let body: unknown;
     try {
-      body = await request.json();
+      body = await readBoundedJson(
+        request.body, request.headers, GUEST_QUOTA_BODY_MAX_BYTES,
+        GUEST_QUOTA_RPC_TIMEOUT_MS, "guest_quota_body_unavailable",
+      );
     } catch {
       return Response.json(
         { allowed: false, reason: "guest_quota_unavailable" },
@@ -528,7 +536,10 @@ export function createGuestQuotaPort(input: {
         return UNAVAILABLE;
       }
       try {
-        const guest_key_hash = await guestKeyHash(input.hmacSecret, subject);
+        const hashed = await boundedRpc(
+          guestKeyHash(input.hmacSecret, subject), timeoutMs);
+        if (hashed === RPC_TIMED_OUT) return UNAVAILABLE;
+        const guest_key_hash = hashed;
         const stub = input.namespace.get(
           input.namespace.idFromName("guest-quota"),
         );
@@ -544,7 +555,11 @@ export function createGuestQuotaPort(input: {
                   day,
                 }),
               });
-            return parseDecision(await response.json());
+            return parseDecision(await readBoundedJson(
+              response.body, response.headers,
+              GUEST_QUOTA_BODY_MAX_BYTES, timeoutMs,
+              "guest_quota_body_unavailable",
+            ));
           })(),
           timeoutMs,
         );
