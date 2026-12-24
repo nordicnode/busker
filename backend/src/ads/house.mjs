@@ -81,17 +81,32 @@ export function normalizeCreative(c = {}) {
   };
 }
 
+// Bidi/format parity (Space135 selective): C0/C1/DEL plus invisible
+// format characters that reorder or hide rendered text (bidi
+// embeddings/overrides/isolates, directional marks, zero-width
+// space, word joiner, BOM, soft hyphen) are controls. ZWJ/ZWNJ stay
+// allowed: load-bearing in emoji and Arabic-script words.
+const FORMAT_CONTROLS = new Set([
+  0x00ad, 0x061c, 0x200b, 0x200e, 0x200f,
+  0x202a, 0x202b, 0x202c, 0x202d, 0x202e,
+  0x2060, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff,
+]);
 const hasControls = (text) =>
-  [...String(text)].some((ch) => ch.codePointAt(0) < 32 || ch.codePointAt(0) === 127);
+  [...String(text)].some((ch) => {
+    const cp = ch.codePointAt(0);
+    return cp < 32 || (cp >= 127 && cp <= 159) || FORMAT_CONTROLS.has(cp);
+  });
 const codePointLength = (text) => [...String(text)].length;
 
 export function validateCreative(input) {
   const c = normalizeCreative(input);
   const errors = [];
   if (typeof c.id !== "string" || !c.id || hasControls(c.id)) errors.push("id_missing_or_control");
-  if (typeof c.advertiser !== "string" || !c.advertiser || hasControls(c.advertiser)) errors.push("advertiser_missing_or_control");
+  if (typeof c.advertiser !== "string" || !c.advertiser.trim() || hasControls(c.advertiser)) errors.push("advertiser_missing_or_control");
   if (!(codePointLength(c.headline) >= 1 && codePointLength(c.headline) <= MAX_HEADLINE))
     errors.push("headline_length");
+  else if (typeof c.headline === "string" && !c.headline.trim())
+    errors.push("headline_blank");
   if (hasControls(c.headline)) errors.push("headline_control_chars");
   if (typeof c.headline !== "string" ||
       MIMICRY_PREFIXES.some((p) => c.headline.trim().toLowerCase().startsWith(p)))
