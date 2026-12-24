@@ -58,6 +58,33 @@
 // refuses a promo request naming a non-promo model and a paid
 // request with a $0 ceiling, agreeing with routes.ts; session
 // route pins can be bound to an authenticated owner.
+// PASS 299 selective hardening (Space PASS 299 tar 362add16 vs
+// e50a2a9, config 00b059d2 / provider 56de68d5 / completions
+// 07dca0bc, repo-native): isPromoModel itself requires the
+// log/train + opt-in badge — a hand-built config with a hidden
+// or junk badge is not a $0 promo allowlist, agreeing with the
+// badge check routes.ts already made. Lone surrogates are
+// unsafe echoed text too: garbled encoding, never a completion.
+
+// PASS 296 selective hardening (Space PASS 296 tar 3ba64153 vs
+// e1b3402, repo-native): result cost above the $100 ceiling
+// parseCompletionRequest admits can never be covered by a
+// reservation here and is garbled; the mock envelope refuses
+// the same ceiling, agreeing with routes.ts.
+// PASS 302 selective hardening (Space PASS 302 tar af4e297e vs
+// 2b88fdb, repo-native): a promo-shaped model never runs on the
+// paid route (mock agrees with routes.ts parse), and invisible
+// format characters (soft hyphen, zero-width space, LRM/RLM,
+// word joiner, BOM) are unsafe in echoed text, matching the ADS
+// bidi-parity set; ZWJ/ZWNJ stay allowed for real scripts.
+// PASS 307 selective hardening (Space 54 files PASS 307 tar
+// da729e42 vs de2c0f5, repo-native): promo-shaped means a real
+// "promo" segment, not any id containing the substring —
+// "vendor/promotional-1" is a paid model and must never enter
+// the $0 allowlist by config, nor be refused on the paid route.
+// Invisible tag/format characters (Unicode tags, interlinear
+// annotation, invisible operators) are unsafe echoed text too:
+// they can hide instructions in a terminal or log.
 
 export interface ProviderRequest {
   sessionId: string;
@@ -80,13 +107,51 @@ export interface ProviderResult {
 }
 
 export interface ProviderPort {
+  /**
+   * Zero-loss contract (settle policy, ADR-0007): once complete() is
+   * called the paid route assumes the request MAY have reached the
+   * provider and been billed. Any throw, timeout or junk result is
+   * then settled at the FULL reservation (cost_source
+   * reserved_unknown). The only way to get a $0 settle is to throw
+   * a ProviderNotDispatchedError, and an adapter may throw it ONLY
+   * when it provably sent nothing (it failed validation/serialisation
+   * before opening any connection).
+   */
   complete(request: ProviderRequest): Promise<ProviderResult>;
+}
+
+const NOT_DISPATCHED = Symbol.for("busker.provider.not_dispatched");
+
+/** Thrown by a provider adapter only when the request provably never
+ * left Busker (pre-send validation). See ProviderPort. */
+export class ProviderNotDispatchedError extends Error {
+  readonly [NOT_DISPATCHED] = true;
+  constructor(message = "provider request not dispatched") {
+    super(message);
+    this.name = "ProviderNotDispatchedError";
+  }
+}
+
+/** True only for a real ProviderNotDispatchedError (instance AND own
+ * brand). Anything else thrown after dispatch is unknown cost. */
+export function isProviderNotDispatched(err: unknown): boolean {
+  try {
+    return err instanceof ProviderNotDispatchedError &&
+      Object.prototype.hasOwnProperty.call(err, NOT_DISPATCHED) &&
+      (err as unknown as Record<symbol, unknown>)[NOT_DISPATCHED] === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
  * Text unsafe to echo to a terminal/log: C0 (except tab/newline/
- * CR), DEL, C1 controls (0x80-0x9f, incl. CSI 0x9b), and bidi
- * override/isolate marks that can visually reorder a line.
+ * CR), DEL, C1 controls (0x80-0x9f, incl. CSI 0x9b), bidi
+ * override/isolate marks that can visually reorder a line, lone
+ * surrogates (garbled encoding that JSON/terminals mangle), and
+ * invisible format characters (soft hyphen, zero-width space,
+ * LRM/RLM, word joiner, BOM) that hide content in a terminal or
+ * log. ZWJ/ZWNJ are legitimate in real scripts and stay allowed.
  */
 export function hasUnsafeControls(text: string): boolean {
   return [...text].some((c) => {
@@ -95,8 +160,21 @@ export function hasUnsafeControls(text: string): boolean {
       (code < 32 && code !== 9 && code !== 10 && code !== 13) ||
       (code >= 127 && code <= 159) ||
       code === 0x061c ||
+      code === 0x00ad ||
+      code === 0x034f ||
+      code === 0x180e ||
+      code === 0x200b ||
+      code === 0x200e ||
+      code === 0x200f ||
+      code === 0x2060 ||
+      code === 0xfeff ||
       (code >= 0x202a && code <= 0x202e) ||
-      (code >= 0x2066 && code <= 0x2069)
+      (code >= 0x2061 && code <= 0x2064) ||
+      (code >= 0x2066 && code <= 0x206f) ||
+      (code >= 0xfff9 && code <= 0xfffb) ||
+      code === 0xe0001 ||
+      (code >= 0xe0020 && code <= 0xe007f) ||
+      (code >= 0xd800 && code <= 0xdfff)
     );
   });
 }
@@ -112,6 +190,20 @@ export function isSaneProviderId(v: unknown, max = 256): v is string {
     !v.endsWith("/") &&
     !v.endsWith(":")
   );
+}
+
+/**
+ * Promo-shaped model id: $0 promo naming (":free" suffix or
+ * "/promo" segment). Such a model may only run on the promo
+ * route, with allowlist + badge + opt-in; naming one on the
+ * paid route would spend the pool on a model whose terms are
+ * logging/training, with no badge ever shown.
+ */
+export function isPromoShapedModel(model: string): boolean {
+  // Segment-boundary match: "acme/promo/model" and "x/promo-y"
+  // are promo-shaped; "vendor/promotional-1" merely contains
+  // the substring and is an ordinary paid model.
+  return model.endsWith(":free") || /\/promo($|[-/])/.test(model);
 }
 
 /**
@@ -143,6 +235,7 @@ export function validateProviderResult(
   for (const n of [cost, cached, input, output]) {
     if (!Number.isSafeInteger(n) || (n as number) < 0) return null;
   }
+  if ((cost as number) > 100_000_000) return null;
   // Token figures beyond any request this backend admits
   // (<=1M chars in) are garbled, not usage to record/echo.
   if ((input as number) > 10_000_000 || (output as number) > 10_000_000) {
@@ -197,14 +290,20 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
           (mode !== "promo" && mode !== "paid") ||
           !Number.isSafeInteger(maxCost) ||
           (maxCost as number) < 0 ||
+          (maxCost as number) > 100_000_000 ||
           (mode === "promo" && maxCost !== 0) ||
           // Paid with a $0 ceiling is incoherent (routes.ts
           // refuses it at parse); promo naming a non-promo
           // model must never run at $0 under a paid name.
           (mode === "paid" && maxCost === 0) ||
           (mode === "promo" && typeof reqModel === "string" &&
-            !(reqModel.endsWith(":free") ||
-              reqModel.includes("/promo"))) ||
+            !isPromoShapedModel(reqModel)) ||
+          // Paid naming a promo-shaped model is the mirror
+          // incoherence: pool spend on logging/training terms
+          // with no badge/opt-in. Routes.ts parse refuses it;
+          // the mock agrees.
+          (mode === "paid" && typeof reqModel === "string" &&
+            isPromoShapedModel(reqModel)) ||
           (reqModel !== undefined && reqModel !== null &&
             !isSaneProviderId(reqModel)) ||
           !Array.isArray(messagesRaw) ||
@@ -237,7 +336,8 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
           throw new Error("invalid provider request");
         }
       } catch {
-        throw new Error("invalid provider request");
+        // The mock validates before "sending": nothing left Busker.
+        throw new ProviderNotDispatchedError("invalid provider request");
       }
       const inputTokens = Math.max(
         1,
@@ -287,7 +387,7 @@ export function parsePromoConfig(raw: string | undefined): PromoConfig {
             s.length >= 3 &&
             s.includes("/") &&
             isSaneProviderId(s) &&
-            (s.endsWith(":free") || s.includes("/promo")),
+            isPromoShapedModel(s),
         ),
     ),
   ];
@@ -299,6 +399,20 @@ export function isPromoModel(config: PromoConfig, model: string): boolean {
     if (!config || !Array.isArray(config.models)) return false;
     if (config.models.length > 64) return false;
     const models = [...config.models];
+    // The badge is part of the $0 bargain, never hidden: a
+    // config whose badge does not carry the log/train + opt-in
+    // warning (or is junk/oversized/control-bearing) is off.
+    const badge: unknown = config.badge;
+    if (
+      typeof badge !== "string" ||
+      badge.length === 0 ||
+      badge.length > 512 ||
+      hasUnsafeControls(badge) ||
+      !/log\/train/i.test(badge) ||
+      !/opt-in/i.test(badge)
+    ) {
+      return false;
+    }
     return (
       models.length >= 1 &&
       models.length <= 64 &&
@@ -310,7 +424,7 @@ export function isPromoModel(config: PromoConfig, model: string): boolean {
           m.length >= 3 &&
           m.includes("/") &&
           isSaneProviderId(m) &&
-          (m.endsWith(":free") || m.includes("/promo")),
+          isPromoShapedModel(m),
       ) &&
       isSaneProviderId(model) &&
       models.includes(model)

@@ -23,6 +23,10 @@
 // the $1/day hard cap or present-but-junk revenue/credits/infra
 // figures read as $0, providers bounded/sane/deduped, and a
 // throwing CONFIG getter reads as $0.
+// PASS 296 selective hardening (Space PASS 296 tar 3ba64153 vs
+// e1b3402, repo-native): the reader key agrees with the nightly
+// writer (fixed_infra_usd_micros); the infra figure was silently
+// lost to a misspelled key, so usage/transparency reported null.
 
 export const DAILY_PAID_POOL_KV_KEY = "daily-paid-pool";
 export const MAX_ROLLOVER_DAYS = 7;
@@ -271,7 +275,7 @@ export function parseDailyPaidPool(
     const pool = raw.daily_paid_pool_usd_micros;
     const yesterday = raw.yesterday_revenue_usd_micros;
     const credits = raw.credits_allotted_usd_micros;
-    const infra = raw.fixedInfra_usd_micros;
+    const infra = raw.fixed_infra_usd_micros;
     const providersRaw = raw.providers;
     if (!Number.isFinite(strictDayMs(today))) return EMPTY_POOL;
     if (day !== today) return EMPTY_POOL;
