@@ -20,6 +20,7 @@ import {
 import type { SessionTracker } from "./session.ts";
 import type { OverCapGuardPort } from "./over-cap-guard.ts";
 import {
+  hasLoneSurrogate,
   hasUnsafeControls,
   isPromoModel,
   isPromoShapedModel,
@@ -336,6 +337,11 @@ function parseCompletionRequestInner(value: unknown): CompletionRequest | null {
       return null;
     }
     if (typeof content !== "string" || content.length > 200_000) return null;
+    // PASS 318: lone surrogates are garbled encoding (the body
+    // stream already decodes fatal UTF-8; JSON escapes are the
+    // remaining route in). Never ship a prompt whose bytes
+    // mutate at the provider / cache-prefix boundary.
+    if (hasLoneSurrogate(content)) return null;
     totalContent += content.length;
     if (totalContent > 1_000_000) return null;
     messages.push({ role, content });

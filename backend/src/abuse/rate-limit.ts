@@ -13,6 +13,13 @@
 // - Network layer off unless enabled; coarse bucket code, never IP.
 // - Lease expiry frees slot, reserved cost stays; settle refunds once.
 // Caller serialises admit/settle (DO / reservation transaction).
+// PASS 318 selective hardening (nordicnode0012@gmail.com Space59
+// vs main 4e3d83f, repo-native): prune drops corrupt leases
+// instead of bricking the limiter forever, velocity retry-after
+// accounts for a future-dated bucket, a tightened-to-zero
+// concurrency limit does not promise a 1s retry, and a settle
+// actual above the $10/month hard cap is garbled, never written
+// into the daily counters.
 
 export const HARD_CAP_MONTH_MICROS = 10_000_000;
 export const COHORTS = ["probationary", "established", "restricted"] as const;
@@ -97,7 +104,10 @@ export class InMemoryRateLimitStore implements RateLimitStore {
     const today = utcDay(nowMs);
     for (const [k, v] of this.#buckets) if (nowMs - v.updatedAtMs >= 60_000) this.#buckets.delete(k);
     for (const k of this.#counters.keys()) if (!k.endsWith(`:${today}`)) this.#counters.delete(k);
-    this.#leases = this.#leases.filter((l) => !validLease(l) || (!l.settled && l.expiresAtMs > nowMs));
+    // Corrupt leases are dropped: keeping one made every later
+    // admit/settle fail store_unavailable forever, with prune
+    // (the recovery path) unable to clear it.
+    this.#leases = this.#leases.filter((l) => validLease(l) && !l.settled && l.expiresAtMs > nowMs);
   }
 }
 
@@ -248,7 +258,12 @@ export function createRateLimiter(config: RateLimitConfig, store: RateLimitStore
       const updatedAtMs = Math.max(nowMs, prev?.updatedAtMs ?? 0);
       return {
         reason, signal, limit, observed: Math.floor(usedMilli / 1000), windowSeconds: 60,
-        retryAfterSeconds: limit === 0 ? 60 : Math.max(1, Math.ceil((excessMilli * 60_000) / (limit * 1000) / 1000)),
+        // A future-dated bucket (clock skew in the store) does
+        // not refill until its timestamp: retry-after must
+        // include that freeze, not promise 60s into an hour.
+        retryAfterSeconds: Math.max(1, Math.ceil(
+          (Math.max(0, (prev?.updatedAtMs ?? nowMs) - nowMs) +
+            (limit === 0 ? 60_000 : (excessMilli * 60_000) / (limit * 1000))) / 1000)),
         usageBpsAfter: limit === 0 ? 10_000 : Math.floor(((usedMilli + 1000) * 10_000) / capacityMilli),
         denied: excessMilli > 0,
         write: {
@@ -275,7 +290,8 @@ export function createRateLimiter(config: RateLimitConfig, store: RateLimitStore
         .reduce((min, l) => Math.min(min, l.expiresAtMs), Infinity);
       return {
         reason, signal: "concurrency", limit, observed: count, windowSeconds: 0,
-        retryAfterSeconds: soonest === Infinity ? 1 : Math.max(1, Math.ceil((soonest - nowMs) / 1000)),
+        retryAfterSeconds: limit === 0 ? 60
+          : soonest === Infinity ? 1 : Math.max(1, Math.ceil((soonest - nowMs) / 1000)),
         usageBpsAfter: limit === 0 ? 10_000 : Math.floor(((count + 1) * 10_000) / limit),
         denied: count >= limit, write: null,
       };
@@ -339,7 +355,12 @@ export function createRateLimiter(config: RateLimitConfig, store: RateLimitStore
   function settle(leaseId: string, actualCostMicros: number, nowMs: number) {
     const fail = (reasonCode: "unknown_lease" | "already_settled" | "invalid_input" | "store_unavailable") =>
       ({ ok: false, reasonCode, refundedMicros: 0, extraMicros: 0 });
-    if (!valid || typeof leaseId !== "string" || !isInt(actualCostMicros) || actualCostMicros < 0 || !validClock(nowMs)) return fail("invalid_input");
+    // An actual above the $10/month hard cap is garbled (the
+    // estimate it settles was bounded by a cohort ceiling under
+    // that cap): refuse and leave the lease unsettled with its
+    // reservation counting, never poison the daily counters
+    // with an absurd figure no later admit can reason about.
+    if (!valid || typeof leaseId !== "string" || !isInt(actualCostMicros) || actualCostMicros < 0 || actualCostMicros > HARD_CAP_MONTH_MICROS || !validClock(nowMs)) return fail("invalid_input");
     try {
       const leases = store.getLeases();
       if (!validLeases(leases)) return fail("store_unavailable");
@@ -354,6 +375,9 @@ export function createRateLimiter(config: RateLimitConfig, store: RateLimitStore
         if (prev !== undefined && !validCounter(prev)) throw new Error("corrupt counter");
         return prev;
       });
+      if (prevs.some((prev) => (prev?.usedMicros ?? 0) + delta > Number.MAX_SAFE_INTEGER)) {
+        return fail("store_unavailable");
+      }
       const writes = [...keys.map((key, i) => ({
         apply: () => store.setCounter(key, { usedMicros: Math.max(0, (prevs[i]?.usedMicros ?? 0) + delta) }),
         rollback: () => {

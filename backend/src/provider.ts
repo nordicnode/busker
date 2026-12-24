@@ -189,6 +189,23 @@ export function hasUnsafeControls(text: string): boolean {
   });
 }
 
+/** Lone UTF-16 surrogates: garbled encoding whose bytes mutate
+ * at any UTF-8 boundary (provider, cache prefix, log). Valid
+ * surrogate pairs (emoji etc.) are fine. */
+export function hasLoneSurrogate(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = text.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      i++;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 const SANE_ID = /^[A-Za-z0-9][A-Za-z0-9._\-/:]*$/;
 export function isSaneProviderId(v: unknown, max = 256): v is string {
   return (
@@ -339,7 +356,10 @@ export function createMockProvider(model = "mock/mock-1"): ProviderPort {
             (role !== "system" && role !== "user" &&
               role !== "assistant" && role !== "tool") ||
             typeof content !== "string" ||
-            content.length > 200_000
+            content.length > 200_000 ||
+            // PASS 318: mock agrees with routes.ts parse — lone
+            // surrogates are garbled, never a prompt to run.
+            hasLoneSurrogate(content)
           ) {
             throw new Error("invalid provider request");
           }
