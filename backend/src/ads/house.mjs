@@ -24,6 +24,8 @@ export const FIRST_TURNS_SUPPRESSED = 3;
 // single definition so next/waterfall/usage/perf cannot drift.
 export const ELIGIBILITY_REASONS = Object.freeze({
   plan: "plan_not_free_or_guest",
+  byokRoute: "byok_route_no_ads",
+  unknownRoute: "route_unknown_no_ads",
   firstTurns: "first_turns_suppressed",
   dailyCap: "daily_cap_reached",
   width: "width_below_32",
@@ -35,6 +37,20 @@ export const DAILY_CAP_REASON = ELIGIBILITY_REASONS.dailyCap;
 export const VIEWABLE_FOCUS_MS = 1000;
 export const MAX_URL_BYTES = 2083;
 export const ELIGIBLE_PLANS = new Set(["free", "guest"]);
+// Ads fund Busker-served inference only. A BYOK route (user's own
+// key, direct to provider, their bill) never carries ads, whatever
+// the account plan says -- a Free account on its own key is BYOK.
+// Route is optional for legacy callers (plan check alone), but a
+// supplied route must be a known Busker-served route: byok refuses
+// outright and junk fails closed rather than falling back to plan.
+export const AD_ELIGIBLE_ROUTES = new Set(["pool", "promo"]);
+export function routeAdsReason(route) {
+  if (route === undefined || route === null) return null;
+  if (typeof route !== "string") return ELIGIBILITY_REASONS.unknownRoute;
+  const r = route.trim().toLowerCase();
+  if (r === "byok") return ELIGIBILITY_REASONS.byokRoute;
+  return AD_ELIGIBLE_ROUTES.has(r) ? null : ELIGIBILITY_REASONS.unknownRoute;
+}
 export const PLAIN_SUFFIX = " (/ad)";
 const MIMICRY_PREFIXES = ["error:", "warning:", "warn:", "system:", "notice:"];
 
@@ -65,17 +81,32 @@ export function normalizeCreative(c = {}) {
   };
 }
 
+// Bidi/format parity (Space135 selective): C0/C1/DEL plus invisible
+// format characters that reorder or hide rendered text (bidi
+// embeddings/overrides/isolates, directional marks, zero-width
+// space, word joiner, BOM, soft hyphen) are controls. ZWJ/ZWNJ stay
+// allowed: load-bearing in emoji and Arabic-script words.
+const FORMAT_CONTROLS = new Set([
+  0x00ad, 0x061c, 0x200b, 0x200e, 0x200f,
+  0x202a, 0x202b, 0x202c, 0x202d, 0x202e,
+  0x2060, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff,
+]);
 const hasControls = (text) =>
-  [...String(text)].some((ch) => ch.codePointAt(0) < 32 || ch.codePointAt(0) === 127);
+  [...String(text)].some((ch) => {
+    const cp = ch.codePointAt(0);
+    return cp < 32 || (cp >= 127 && cp <= 159) || FORMAT_CONTROLS.has(cp);
+  });
 const codePointLength = (text) => [...String(text)].length;
 
 export function validateCreative(input) {
   const c = normalizeCreative(input);
   const errors = [];
   if (typeof c.id !== "string" || !c.id || hasControls(c.id)) errors.push("id_missing_or_control");
-  if (typeof c.advertiser !== "string" || !c.advertiser || hasControls(c.advertiser)) errors.push("advertiser_missing_or_control");
+  if (typeof c.advertiser !== "string" || !c.advertiser.trim() || hasControls(c.advertiser)) errors.push("advertiser_missing_or_control");
   if (!(codePointLength(c.headline) >= 1 && codePointLength(c.headline) <= MAX_HEADLINE))
     errors.push("headline_length");
+  else if (typeof c.headline === "string" && !c.headline.trim())
+    errors.push("headline_blank");
   if (hasControls(c.headline)) errors.push("headline_control_chars");
   if (typeof c.headline !== "string" ||
       MIMICRY_PREFIXES.some((p) => c.headline.trim().toLowerCase().startsWith(p)))
@@ -104,7 +135,7 @@ export function validateCreative(input) {
 }
 
 export function isEligible({
-  plan, turnCount, viewableTodayHouseTotal,
+  plan, route, turnCount, viewableTodayHouseTotal,
   width = null, hasEligiblePaid = false, creative = null,
   // snake_case aliases
   turn_count, viewable_today_house_total, has_eligible_paid,
@@ -113,6 +144,8 @@ export function isEligible({
   viewableTodayHouseTotal ??= viewable_today_house_total;
   hasEligiblePaid = has_eligible_paid ?? hasEligiblePaid;
   const reasons = [];
+  const routeReason = routeAdsReason(route);
+  if (routeReason) reasons.push(routeReason);
   if (typeof plan !== "string" ||
       !ELIGIBLE_PLANS.has(plan.trim().toLowerCase()))
     reasons.push(PLAN_REASON);

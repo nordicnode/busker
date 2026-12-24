@@ -533,3 +533,18 @@ reports) rendered for the user to review; it has no sending
 path. Junk or throwing getters fail both closed. Policy
 enforcement only, not legal clearance; ship stays NO-GO.
 Tests: `cli/test/legal-crash-support.test.mjs`.
+
+Incident + age gates (nordicnode008@gmail.com 2026-12-23
+reports; exact pastes never arrived, so repo-native):
+`src/busker/incident.mjs` classifies security/privacy/spend
+incidents from closed signals, computes 72-hour regulator and
+24-hour escalation planning deadlines, and emits the containment
+checklist; it sends and publishes nothing
+(`send_authorized`/`publish_authorized` always false), and junk
+records escalate instead of reading as no incident.
+`src/busker/age-gate.mjs` requires a current 18+
+self-attestation for Guest/Free/Plus/lab opt-in, never accepts
+or stores a date of birth, and fails closed on unknown, stale,
+expired or revoked attestation. Policy enforcement only, not
+legal clearance; ship stays NO-GO.
+Tests: `cli/test/legal-incident-age.test.mjs`.

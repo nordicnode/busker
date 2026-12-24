@@ -450,7 +450,7 @@ const IDENTITY_QUERY_PARAM =
 // normalized destination plus its display domain, or null.
 export function validateAdDestination(raw) {
   if (typeof raw !== "string" || !raw.trim()) return null;
-  if (/[\s\\\u0000-\u001f\u007f]/.test(raw)) return null;
+  if (/[\s\\\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/.test(raw)) return null;
   let url;
   try {
     url = new URL(raw.trim());
@@ -479,8 +479,12 @@ export function validateAdDestination(raw) {
   return { destinationUrl: url.href, displayDomain: host };
 }
 
+// Full bidi/format parity set (Space135): C0/C1/DEL, soft hyphen,
+// Arabic letter mark, zero-width space, directional marks,
+// embeddings/overrides, word joiner, isolates, BOM. ZWJ/ZWNJ,
+// RTL and combining text are legitimate and preserved.
 const BIDI_AND_INVISIBLE =
-  /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
 const MIMICRY_PREFIX =
   /^(?:error|warning|system|notice|alert|sponsored|ad)\s*[:\-]/i;
 
