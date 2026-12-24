@@ -31,6 +31,22 @@ closed. KV propagation is about a minute; if that ever proves too
 slow at scale, move the switch into the Global Durable Object behind
 admin auth, keeping KV as the bootstrap.
 
+**Amendment (2026-12-23): BYOK is exempt from the pause.** BYOK goes
+CLI -> provider with the user's own key and costs Busker $0, so the
+pause no longer locks a BYOK-tier account out of Busker. While paused,
+a BYOK-tier account can still sign in (device flow start/poll and
+refresh), authenticate, read `/v1/usage`, and get its `byok_direct`
+answers (`mode:"byok"` 200; `mode:"paid"` 409 `byok_direct`, before
+any pool, reservation, guest quota or provider work). Everything else
+is unchanged: the pause still refuses every pool- or provider-spending
+path (paid, promo, Plus) for every tier, BYOK included; Free, Guest
+and Plus sessions, new signups and non-BYOK device-flow polls still get
+`kill_switch_paused`; banned is never admitted; a kill-switch dep that
+throws is `auth_unavailable` for everyone. The tier is read from the
+signed JWT (or the stored user row in device poll), never from the
+request body. "`{"paused":true}` hard-stops every tier" above now reads
+"hard-stops every tier's spend".
+
 ## ADR-0005: Caching is a first-class cost discipline (2026-12-23)
 
 Mikey: DeepSeek Harness and OpenChamber have really great caching;
