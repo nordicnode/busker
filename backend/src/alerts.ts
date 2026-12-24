@@ -17,6 +17,18 @@
 // money/token/bps metadata only; content fields refuse the whole
 // observe. Thresholds are boundary-inclusive integer comparisons.
 
+// PASS 345 selective hardening (nordicnode0012@gmail.com
+// Space59 PASS 345 tar 12ab165e, crosscheck 8fbea8fd,
+// observe 9e274eed, repo-native, not verbatim): every D1
+// alert RPC is bounded, not only observe. raise,
+// paidGateBlocked and ack previously awaited D1 unbounded;
+// a hung binding could wedge the over-cap guard, the paid
+// gate, or an operator ack forever. They now race the same
+// lower-only bound; timeout throws alert_op_timed_out,
+// callers already fail closed (guard write_failed/latch,
+// gate 503, ack false-path throw), late landings are
+// ignored and late rejections swallowed.
+//
 // PASS 331 selective hardening (nordicnode0012@gmail.com
 // Space59 PASS 331 tar 8be214ea vs 0edd2d7, alerts 8e064815,
 // repo-native): alert observe is bounded in time. The
@@ -54,6 +66,7 @@ export function resolveAlertObserveTimeoutMs(value: unknown): number {
 async function boundedObserve<T>(
   op: Promise<T>,
   timeoutMs: number,
+  timedOutError = "alert_observe_timed_out",
 ): Promise<T> {
   const tracked = Promise.resolve(op);
   tracked.catch(() => undefined);
@@ -70,7 +83,7 @@ async function boundedObserve<T>(
       }),
     ]);
     if (raced === ALERT_OBSERVE_TIMED_OUT) {
-      throw new Error("alert_observe_timed_out");
+      throw new Error(timedOutError);
     }
     return raced;
   } finally {
@@ -799,6 +812,8 @@ export function createD1AlertStore(
       );
     },
     async raise(alert) {
+      return boundedObserve(
+        (async () => {
       // Additive and idempotent per alert_key: an existing row (even
       // resolved or acked) is left exactly as it is, so a replay of
       // the same request never re-raises or clears an operator ack.
@@ -827,8 +842,14 @@ export function createD1AlertStore(
       const created = row !== null && row !== undefined;
       if (created) await deliver([alert]);
       return created;
+        })(),
+        observeTimeoutMs,
+        "alert_op_timed_out",
+      );
     },
     async paidGateBlocked() {
+      return boundedObserve(
+        (async () => {
       const row = await db
         .prepare(
           `SELECT alert_key FROM alert_state
@@ -838,8 +859,14 @@ export function createD1AlertStore(
         .bind()
         .first<{ alert_key: string }>();
       return row !== null && row !== undefined;
+        })(),
+        observeTimeoutMs,
+        "alert_op_timed_out",
+      );
     },
     async ack(key, by, reason) {
+      return boundedObserve(
+        (async () => {
       if (by !== "hal" && by !== "mikey") return false;
       if (!reason || reason.length > 200 || [...reason].some((c) => { const n = c.charCodeAt(0); return n < 32 || n === 127; })) return false;
       const row = await db
@@ -859,6 +886,10 @@ export function createD1AlertStore(
         .bind(by, reason, nowMs(), key)
         .run();
       return true;
+        })(),
+        observeTimeoutMs,
+        "alert_op_timed_out",
+      );
     },
   };
 }
