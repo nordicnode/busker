@@ -132,6 +132,10 @@ export { GuestQuota } from "./guest-quota.ts";
 // transparency as a provisional preview (published/hosting hard
 // false, record null with blockers when unprovable); the static
 // generator (src/open-books-generator.ts) stays plan-only.
+// Hold heartbeat coordinator is production-wired: routeDeps
+// injects GlobalBudget.heartbeat as holdHeartbeat (lease
+// renewal every TTL/3, max lifetime 3xTTL, definitive loss
+// aborts + settles ceiling).
 // Do not expose to external users.
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -201,6 +205,17 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
     overCapGuard: overCapGuardFor(env),
     // usage_ledger writer feeding transparency cache metrics.
     usageLedger: createD1UsageLedger(env.DB),
+    // Hold heartbeat coordinator (PASS 324 production wiring):
+    // the GlobalBudget DO renews this request's reservation
+    // lease while its paid attempt runs; definitive loss
+    // (unknown/expired/max-lifetime) aborts the attempt and
+    // settles the ceiling instead of spending unreserved.
+    holdHeartbeat: (reservationId) =>
+      stub.heartbeat
+        ? stub.heartbeat(reservationId)
+        : Promise.resolve({
+            ok: false, status: 404, code: "hold_unknown",
+          }),
   };
 }
 
