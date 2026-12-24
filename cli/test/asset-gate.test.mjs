@@ -13,9 +13,12 @@ import {
   buildAllowlist,
   exclusionReasons,
   isShippedCleared,
+  packageFileNegations,
   renderAllowlist,
   runGate,
   verifyAllowlist,
+  verifyPackageFiles,
+  withPackageNegations,
 } from "../scripts/asset-gate.mjs";
 
 function fixtureTree(files) {
@@ -139,4 +142,54 @@ test("real census: 1,345 assets, gate passes, committed files fresh", () => {
     readFileSync(ALLOWLIST_PATH, "utf8"),
     renderAllowlist(buildAllowlist(buildInventory())),
   );
+});
+
+test("package files negate every excluded asset out of the artefact", () => {
+  const inv = fixtureInventory();
+  const allowlist = buildAllowlist(inv);
+  const files = withPackageNegations(
+    ["bin", "upstream", "!upstream/.github", "!upstream/**/node_modules", "NOTICE"],
+    allowlist,
+  );
+  assert.deepEqual(verifyPackageFiles(files, allowlist), []);
+  // Negations sit after "upstream"; shipped asset never negated.
+  assert.ok(files.indexOf("!upstream/packages/ui/src/font.ttf") > files.indexOf("upstream"));
+  assert.ok(!files.includes("!upstream/packages/ui/src/icon.svg"));
+  assert.equal(packageFileNegations(allowlist).length, 5);
+  // Idempotent regeneration.
+  assert.deepEqual(withPackageNegations(files, allowlist), files);
+});
+
+test("package gate rejects missing, early, extra and duplicate negations", () => {
+  const inv = fixtureInventory();
+  const allowlist = buildAllowlist(inv);
+  const good = withPackageNegations(["upstream", "NOTICE"], allowlist);
+  const missing = good.filter((f) => !f.endsWith("font.ttf"));
+  assert.ok(verifyPackageFiles(missing, allowlist)
+    .some((e) => e.includes("not negated")));
+  const early = ["!upstream/packages/ui/src/font.ttf",
+    ...good.filter((f) => !f.endsWith("font.ttf"))];
+  assert.ok(verifyPackageFiles(early, allowlist)
+    .some((e) => e.includes("before")));
+  const extra = [...good, "!upstream/packages/ui/src/icon.svg"];
+  assert.ok(verifyPackageFiles(extra, allowlist)
+    .some((e) => e.includes("not in allowlist")));
+  const dup = [...good, good[1]];
+  assert.ok(verifyPackageFiles(dup, allowlist)
+    .some((e) => e.includes("duplicate")));
+  assert.ok(verifyPackageFiles("upstream", allowlist).length > 0);
+  assert.ok(verifyPackageFiles([], allowlist)
+    .some((e) => e.includes('ship "upstream"')));
+});
+
+test("real package.json negates all 108 excluded, none shipped", () => {
+  const allowlist = buildAllowlist(buildInventory());
+  const pkg = JSON.parse(readFileSync(join(dirname(ALLOWLIST_PATH), "package.json"), "utf8"));
+  assert.deepEqual(verifyPackageFiles(pkg.files, allowlist), []);
+  assert.equal(packageFileNegations(allowlist).length, 108);
+  const { errors } = runGate({ packageFiles: pkg.files });
+  assert.deepEqual(errors, []);
+  const broken = pkg.files.filter((f) => !f.endsWith(".woff2"));
+  assert.ok(runGate({ packageFiles: broken }).errors
+    .some((e) => e.includes("not negated")));
 });

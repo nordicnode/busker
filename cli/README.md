@@ -422,12 +422,20 @@ the shipped set 0, notices carried with the shipped set: `LICENSE` and
 `packages/ui/LICENSE` (both verified present in the tree), plus
 Busker's own `cli/NOTICE`, whose presence the gate also requires. The derived
 allowlist is committed as `cli/ASSET-ALLOWLIST.json`
-(`asset-gate.mjs --write` regenerates it; `--check` fails if stale, if
+(`asset-gate.mjs --write` regenerates it and the matching
+`cli/package.json` `files` negations; `--check` fails if stale, if
 the census drifts from the expected 1,345/106/1,237/108, if any
 exclusion is missing or unreasoned, or if a notice file disappears).
-This is enforcement of current policy, not legal clearance: provenance
-is still unknown for every asset and ship stays NO-GO until legal
-review.
+The artefact side is enforced too: `files` ships `upstream` whole, so
+it carries an exact `!upstream/<path>` negation for each of the 108
+excluded assets (verified by `npm pack --dry-run`: 6,323 → 6,215
+files, 0 excluded assets and 0 font/audio/pdf/video files in the pack;
+the 2 shipped-cleared `.github` logos stay out via the pre-existing
+`!upstream/.github` exclusion). Before this, the allowlist was policy
+on paper while the pack still carried all 108. This is enforcement of
+current policy, not legal clearance: provenance is still unknown for
+every asset, including the shipped images, and ship stays NO-GO until
+legal review.
 
 ## Packaging prototype: compiled binary (2026-12-23)
 
