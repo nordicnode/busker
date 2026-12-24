@@ -69,10 +69,35 @@ export function deviceAggregate(input: unknown) {
     });
   }
   if (devices !== total) return null;
+  // Complementary (secondary) suppression: total_devices is
+  // published, so a single withheld cell equals total minus the
+  // published cells and the suppression hid nothing (bug hunt
+  // a3fc477..77274be). With exactly one small cell, also withhold
+  // the smallest other non-zero cell; when no such cell exists the
+  // small cell IS the total, so the totals are withheld instead.
+  let totalsWithheld = false;
+  if (suppressed === 1) {
+    let partner = -1;
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i]!;
+      if (c.suppressed || c.devices === null || c.devices === 0) continue;
+      if (partner === -1 || c.devices < (cells[partner]!.devices as number)) {
+        partner = i;
+      }
+    }
+    if (partner === -1) {
+      totalsWithheld = true;
+    } else {
+      const c = cells[partner]!;
+      cells[partner] = { platform: c.platform, devices: null,
+        share_bps: null, suppressed: true };
+      suppressed += 1;
+    }
+  }
   return {
-    total_devices: total,
-    total_sessions: sessions,
-    sessions_per_device_bps: total === 0 ? null
+    total_devices: totalsWithheld ? null : total,
+    total_sessions: totalsWithheld ? null : sessions,
+    sessions_per_device_bps: totalsWithheld || total === 0 ? null
       : Math.floor(sessions * 10000 / total),
     cells,
     suppressed_cells: suppressed,
