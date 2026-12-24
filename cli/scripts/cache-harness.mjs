@@ -35,6 +35,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { measurePrefixCache } from "../src/busker/route-pin.mjs";
 
 // ---------- pure computation (unit-tested on fixtures) ----------
 
@@ -376,6 +377,7 @@ export async function runHarness({ turns = 6, keep = false, timeoutMs = 180_000,
         // script runs clean; report the slice actually used.
         ratioFromMainIndex8: analysis.ratioFrom(8),
       },
+      gate: measurePrefixCache(mainBodies.map(canonicalBody)),
       canonicalAnalysis: {
         requests: canonical.requests,
         pairs: canonical.pairs,
@@ -423,6 +425,10 @@ function printReport(report) {
   for (const r of report.canonicalAnalysis.requests) {
     console.log(`  canonical #${r.index}: ${r.bytes} B, prefix hit ${r.hitBytes} B (${pct(r.hitRatio)})`);
   }
+  const g = report.gate;
+  console.log(`B-018 measured gate (canonical, entries 1-20 / 5-20): ${g.status.toUpperCase()} ` +
+    `cumulative ${pct(g.cumulative ?? 0)} (>=90%), steady ${pct(g.steady ?? 0)} (>=95%), ` +
+    `divergences ${g.divergences}`);
   const systems = new Set(report.described.filter((d) => d.toolNames?.length).map((d) => d.systemHash));
   const toolOrders = new Set(report.described.filter((d) => d.toolNames?.length).map((d) => d.toolNames.join(",")));
   console.log(`distinct system-prompt hashes (main): ${systems.size} (${[...systems].join(", ")}); ` +
