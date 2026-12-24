@@ -35,6 +35,7 @@
 
 import {
   hasLoneSurrogate,
+  hasUnsafeControls,
   isPromoShapedModel,
   isSaneProviderId,
   ProviderNotDispatchedError,
@@ -109,7 +110,8 @@ function validateConfig(
     if (
       baseUrl === null ||
       typeof apiKey !== "string" || apiKey.length < 8 ||
-      apiKey.length > 512 || /[\s\x00-\x1f\x7f]/.test(apiKey) ||
+      apiKey.length > 512 || /\s/.test(apiKey) ||
+      hasUnsafeControls(apiKey) ||
       !isSaneProviderId(config.providerId, 128) ||
       !isSaneProviderId(config.defaultModel) ||
       !sanePrice(config.priceInputUsdMicrosPer1M) ||
