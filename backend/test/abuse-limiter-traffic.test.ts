@@ -395,3 +395,21 @@ test("hung abuse admit times out fail-closed, late lease settled $0", async () =
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.deepEqual(lateSettles, [["late-lease", 0]]);
 });
+
+test("hung abuse settle is bounded, completion still returns", async () => {
+  const d = deps({
+    postAdmissionRpcTimeoutMs: 50,
+    abuseLimiter: {
+      admit: async () => ({ allowed: true as const, leaseId: "lease-1" }),
+      settle: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        return true;
+      },
+    },
+  });
+  const started = Date.now();
+  const res = await handleCompletions(request(), d);
+  assert.equal(res.status, 200);
+  assert.ok(Date.now() - started < 400);
+  assert.deepEqual(d.settled.map(([, actual]) => actual), [500]);
+});

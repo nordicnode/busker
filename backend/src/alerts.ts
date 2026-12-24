@@ -14,6 +14,67 @@
 // money/token/bps metadata only; content fields refuse the whole
 // observe. Thresholds are boundary-inclusive integer comparisons.
 
+// PASS 331 selective hardening (nordicnode0012@gmail.com
+// Space59 PASS 331 tar 8be214ea vs 0edd2d7, alerts 8e064815,
+// repo-native): alert observe is bounded in time. The
+// verdict observers take a lower-only observeTimeoutMs
+// config and the D1 store takes the same bound at wiring; a
+// hung observe previously hung its caller (post-admission,
+// after money moved) forever. Timeout is the existing
+// do-not-reconcile 503 verdict / a thrown
+// alert_observe_timed_out the caller already contains; a
+// late landing is ignored by the caller and a late
+// rejection is swallowed. Junk config never observes.
+
+/** Hard ceiling for one alert observe; config may only
+ * lower it. */
+export const ALERT_OBSERVE_TIMEOUT_MS = 2_000;
+const ALERT_OBSERVE_TIMED_OUT =
+  Symbol("busker.alerts.observe_timed_out");
+
+/** Lower-only observe override: 1..ALERT_OBSERVE_TIMEOUT_MS,
+ * else alert_bad_observe_timeout. */
+export function resolveAlertObserveTimeoutMs(value: unknown): number {
+  if (value === undefined) return ALERT_OBSERVE_TIMEOUT_MS;
+  if (
+    !Number.isSafeInteger(value) ||
+    (value as number) < 1 ||
+    (value as number) > ALERT_OBSERVE_TIMEOUT_MS
+  ) {
+    throw new Error("alert_bad_observe_timeout");
+  }
+  return value as number;
+}
+
+/** Race one observe against its bound; timeout throws
+ * alert_observe_timed_out, late rejection swallowed. */
+async function boundedObserve<T>(
+  op: Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  const tracked = Promise.resolve(op);
+  tracked.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raced = await Promise.race([
+      tracked,
+      new Promise<typeof ALERT_OBSERVE_TIMED_OUT>((resolve) => {
+        timer = setTimeout(
+          () => resolve(ALERT_OBSERVE_TIMED_OUT),
+          timeoutMs,
+        );
+        (timer as { unref?: () => void }).unref?.();
+      }),
+    ]);
+    if (raced === ALERT_OBSERVE_TIMED_OUT) {
+      throw new Error("alert_observe_timed_out");
+    }
+    return raced;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export const CACHE_ALERT_FLOOR_BPS = 8500;
 export const CACHE_ALERT_MIN_TURNS = 5;
 export const HARD_CAP_MONTH_MICROS = 10_000_000;
@@ -227,14 +288,25 @@ export async function observeProviderCapAlerts(args: unknown): Promise<ObserveVe
   const fail: ObserveVerdict = {
     ok: false, observed: false, status: 503, error: "money_alert_unavailable",
   };
-  const a = readExactArgs(args, ["alerts", "input"]);
+  const a = readExactArgs(args, ["alerts", "input", "observeTimeoutMs"]);
   if (!a) return fail;
+  let observeTimeoutMs: number;
+  try {
+    observeTimeoutMs = resolveAlertObserveTimeoutMs(a.observeTimeoutMs);
+  } catch {
+    return fail;
+  }
   const parsed = parseProviderCap(a.input);
   if (!parsed) return fail;
   const alerts = a.alerts as AlertPort | null;
   if (!alerts || typeof alerts.observe !== "function") return fail;
   try {
-    await alerts.observe.call(alerts, parsed.source, parsed.desired);
+    await boundedObserve(
+      Promise.resolve(
+        alerts.observe.call(alerts, parsed.source, parsed.desired),
+      ),
+      observeTimeoutMs,
+    );
   } catch {
     return fail;
   }
@@ -252,8 +324,17 @@ export async function observeCacheAlerts(args: unknown): Promise<ObserveVerdict>
   const fail: ObserveVerdict = {
     ok: false, observed: false, status: 503, error: "cache_alert_unavailable",
   };
-  const a = readExactArgs(args, ["alerts", "stats", "aggregate"]);
+  const a = readExactArgs(
+    args,
+    ["alerts", "stats", "aggregate", "observeTimeoutMs"],
+  );
   if (!a) return fail;
+  let observeTimeoutMs: number;
+  try {
+    observeTimeoutMs = resolveAlertObserveTimeoutMs(a.observeTimeoutMs);
+  } catch {
+    return fail;
+  }
   const desired = alertsFromCacheStats(a.stats);
   if (desired === null) return fail;
   if (desired.length === 0 && a.aggregate !== true) {
@@ -262,7 +343,10 @@ export async function observeCacheAlerts(args: unknown): Promise<ObserveVerdict>
   const alerts = a.alerts as AlertPort | null;
   if (!alerts || typeof alerts.observe !== "function") return fail;
   try {
-    await alerts.observe.call(alerts, "cache", desired);
+    await boundedObserve(
+      Promise.resolve(alerts.observe.call(alerts, "cache", desired)),
+      observeTimeoutMs,
+    );
   } catch {
     return fail;
   }
@@ -403,64 +487,83 @@ interface AlertDb {
  * gate. Broken store throws; the caller fails paid closed. Sink /
  * external delivery is still not configured here.
  */
+async function observeD1(
+  db: AlertDb,
+  nowMs: () => number,
+  source: Alert["source"],
+  alerts: Alert[],
+): Promise<void> {
+  const now = nowMs();
+  const seen = new Set<string>();
+  for (const alert of alerts) {
+    if (alert.source !== source) continue;
+    const key = `${alert.source}:${alert.kind}:${alert.scope}`;
+    seen.add(key);
+    await db
+      .prepare(
+        `INSERT INTO alert_state
+           (alert_key, source, kind, scope, severity, payload_json,
+            first_seen_ms, last_seen_ms, resolved_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+         ON CONFLICT(alert_key) DO UPDATE SET
+           severity = excluded.severity,
+           payload_json = excluded.payload_json,
+           last_seen_ms = excluded.last_seen_ms,
+           resolved_at_ms = NULL`,
+      )
+      .bind(
+        key,
+        alert.source,
+        alert.kind,
+        alert.scope,
+        alert.severity,
+        JSON.stringify(alert.payload),
+        now,
+        now,
+      )
+      .run();
+  }
+  const active = await db
+    .prepare(
+      `SELECT alert_key FROM alert_state
+        WHERE source = ? AND resolved_at_ms IS NULL`,
+    )
+    .bind(source)
+    .all<{ alert_key: string }>();
+  for (const row of active.results ?? []) {
+    if (!seen.has(row.alert_key)) {
+      await db
+        .prepare(
+          `UPDATE alert_state SET resolved_at_ms = ?
+            WHERE alert_key = ? AND resolved_at_ms IS NULL`,
+        )
+        .bind(now, row.alert_key)
+        .run();
+    }
+  }
+}
+
 export function createD1AlertStore(
   db: AlertDb,
   nowMs: () => number = () => Date.now(),
+  options: { observeTimeoutMs?: number } = {},
 ): AlertPort & {
   raise(alert: Alert): Promise<boolean>;
   ack(key: string, by: string, reason: string): Promise<boolean>;
 } {
+  // PASS 331: junk observe config is refused at wiring, never
+  // silently unbounded.
+  const observeTimeoutMs = resolveAlertObserveTimeoutMs(
+    (options as { observeTimeoutMs?: unknown } | null)
+      ?.observeTimeoutMs,
+  );
   return {
     async observe(source, alerts) {
       if (alerts === null) return;
-      const now = nowMs();
-      const seen = new Set<string>();
-      for (const alert of alerts) {
-        if (alert.source !== source) continue;
-        const key = `${alert.source}:${alert.kind}:${alert.scope}`;
-        seen.add(key);
-        await db
-          .prepare(
-            `INSERT INTO alert_state
-               (alert_key, source, kind, scope, severity, payload_json,
-                first_seen_ms, last_seen_ms, resolved_at_ms)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
-             ON CONFLICT(alert_key) DO UPDATE SET
-               severity = excluded.severity,
-               payload_json = excluded.payload_json,
-               last_seen_ms = excluded.last_seen_ms,
-               resolved_at_ms = NULL`,
-          )
-          .bind(
-            key,
-            alert.source,
-            alert.kind,
-            alert.scope,
-            alert.severity,
-            JSON.stringify(alert.payload),
-            now,
-            now,
-          )
-          .run();
-      }
-      const active = await db
-        .prepare(
-          `SELECT alert_key FROM alert_state
-            WHERE source = ? AND resolved_at_ms IS NULL`,
-        )
-        .bind(source)
-        .all<{ alert_key: string }>();
-      for (const row of active.results ?? []) {
-        if (!seen.has(row.alert_key)) {
-          await db
-            .prepare(
-              `UPDATE alert_state SET resolved_at_ms = ?
-                WHERE alert_key = ? AND resolved_at_ms IS NULL`,
-            )
-            .bind(now, row.alert_key)
-            .run();
-        }
-      }
+      await boundedObserve(
+        observeD1(db, nowMs, source, alerts),
+        observeTimeoutMs,
+      );
     },
     async raise(alert) {
       // Additive and idempotent per alert_key: an existing row (even
