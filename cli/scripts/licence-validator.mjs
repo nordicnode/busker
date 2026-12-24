@@ -12,8 +12,9 @@
 //
 // Rows stating a disposition are only denied when shipped; SBOM
 // rows state none, so all are treated as shipped. On the current
-// SBOM this reports rows 921, bad 12 (3 UNKNOWN + 9 SEE LICENSE)
-// and exits 1 — honest NO-GO, so CI does not gate on it yet.
+// SBOM this reports rows 843, bad 0 and exits 0. That clears only
+// this deny list; LGPL source offer, asset provenance and Busker
+// licence/D1 keep ship NO-GO.
 //
 // Usage: node cli/scripts/licence-validator.mjs [inventory.json]
 

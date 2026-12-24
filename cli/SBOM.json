@@ -2,18 +2,18 @@
   "generatedBy": "cli/scripts/sbom.mjs",
   "source": "cli/upstream/bun.lock",
   "lockfileVersion": 1,
-  "note": "Licence is UNKNOWN unless the lockfile or an in-tree package.json states it; see licenceSource. Registry licences are not in bun.lock and must be filled by a metadata scan before distribution.",
+  "note": "Licence is UNKNOWN unless the lockfile or an in-tree package.json states it, or a silent workspace manifest inherits the recognised upstream root licence (see licenceSource for the exact provenance). Registry licences are not in bun.lock and must be filled by a metadata scan before distribution.",
   "counts": {
     "total": 843,
     "uniqueNameVersions": 832,
     "workspace": 24,
     "registry": 819,
     "other": 0,
-    "licenceKnown": 22,
-    "licenceUnknown": 821,
+    "licenceKnown": 25,
+    "licenceUnknown": 818,
     "byLicence": {
-      "MIT": 22,
-      "UNKNOWN": 821
+      "MIT": 25,
+      "UNKNOWN": 818
     }
   },
   "packages": [
@@ -1918,24 +1918,24 @@
       "name": "@opencode/httpapi-codegen",
       "version": "2.6.7",
       "source": "workspace",
-      "licence": "UNKNOWN",
-      "licenceSource": null
+      "licence": "MIT",
+      "licenceSource": "upstream/LICENSE (upstream root licence; upstream/packages/httpapi-codegen/package.json states no licence)"
     },
     {
       "key": "@opencode/latex",
       "name": "@opencode/latex",
       "version": "2.6.7",
       "source": "workspace",
-      "licence": "UNKNOWN",
-      "licenceSource": null
+      "licence": "MIT",
+      "licenceSource": "upstream/LICENSE (upstream root licence; upstream/packages/latex/package.json states no licence)"
     },
     {
       "key": "@opencode/merman",
       "name": "@opencode/merman",
       "version": "2.6.7",
       "source": "workspace",
-      "licence": "UNKNOWN",
-      "licenceSource": null
+      "licence": "MIT",
+      "licenceSource": "upstream/LICENSE (upstream root licence; upstream/packages/merman/package.json states no licence)"
     },
     {
       "key": "@opencode/plugin",
