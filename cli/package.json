@@ -12,6 +12,8 @@
     "godot",
     "upstream",
     "!upstream/.github",
+    "!upstream/**/node_modules",
+    "!upstream/**/node_modules/**",
     "NOTICE",
     "THIRD_PARTY_NOTICES.md"
   ],
