@@ -24,3 +24,4 @@ export * from "./distributed-limiter.mjs";
 export * from "./abuse.mjs";
 export * from "./shared-abuse.mjs";
 export * from "./retention.mjs";
+export * from "./core-slot.mjs";

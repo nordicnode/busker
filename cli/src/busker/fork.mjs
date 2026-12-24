@@ -2,9 +2,9 @@
 // Rebrand is overlay-only: binary name `busker`, BYOK config, Godot pack.
 // No prompt mutation (docs/CACHING.md); upstream LICENSE kept intact.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   resolveBuskerConfig,
@@ -119,8 +119,26 @@ export function detectGodotProject(cwd = process.cwd()) {
   if (!existsSync(projectFile)) return { isGodot: false };
   let name = null;
   try {
-    const match = readFileSync(projectFile, "utf8").match(/config\/name="([^"]+)"/);
-    if (match) name = match[1];
+    // Bounded read: project.godot is untrusted repo content on the
+    // startup path; a huge file must not be slurped whole just to
+    // find the display name (it lives in the [application] head).
+    const fd = openSync(projectFile, "r");
+    try {
+      const buf = Buffer.alloc(64 * 1024);
+      const n = readSync(fd, buf, 0, buf.length, 0);
+      const match = buf.toString("utf8", 0, n).match(/config\/name="([^"]+)"/);
+      if (match) {
+        // The name is printed by doctor/godot: strip terminal
+        // controls (ANSI/OSC/CR/bidi) a hostile repo could embed,
+        // and cap the length.
+        name = match[1]
+          .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "")
+          .slice(0, 80)
+          .trim() || null;
+      }
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     // Unreadable project file still counts as a Godot project.
   }
@@ -309,8 +327,15 @@ export function runFork(
  * lives in the user's cache dir, never in the project.
  */
 export function prewarmMarkerPath(env = process.env) {
-  const cache = env.XDG_CACHE_HOME || join(env.HOME || homedir(), ".cache");
-  return join(cache, "busker", "prewarmed");
+  // Absolute paths only: a relative XDG_CACHE_HOME/HOME (XDG spec
+  // says relative values must be ignored) put the marker under the
+  // current project directory — prewarm state then varied by cwd
+  // and Busker wrote into the user's repo, which the marker design
+  // explicitly forbids. Fall back to the OS home dir.
+  const xdg = env.XDG_CACHE_HOME;
+  if (typeof xdg === "string" && isAbsolute(xdg)) return join(xdg, "busker", "prewarmed");
+  const home = typeof env.HOME === "string" && isAbsolute(env.HOME) ? env.HOME : homedir();
+  return join(home, ".cache", "busker", "prewarmed");
 }
 
 export function isPrewarmed(env = process.env) {

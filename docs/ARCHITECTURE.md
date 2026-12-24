@@ -58,7 +58,12 @@ Durable Object): reserve max cost before routing, settle actual
 after, so concurrency overshoot is at most one request's max cost.
 Empty pool = Free/Guest fall back to $0 promo models (badge + opt-in)
 or BYOK with a clear message. BYOK goes CLI-direct and never touches
-the pool.
+the pool. A signed-in BYOK-tier account is a valid session (it can
+read `/v1/usage` and use $0 promo); a paid completion request from it
+gets `409 byok_direct` (go direct with your own key) before any pool,
+reservation or provider work, and Busker refuses (400
+`byok_key_not_accepted`) any request carrying a provider key in a
+header or body field.
 
 The emergency kill-switch is still runtime state in KV (binding
 `CONFIG`, key `kill-switch`), read per request, flippable with no
