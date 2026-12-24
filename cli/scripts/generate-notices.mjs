@@ -17,6 +17,10 @@
 // 11,528 B sha256 f27b79cc..., ok23; exact paste not received
 // HAL-side, rules implemented repo-natively, not verbatim).
 //
+// Hardened 2026-12-23 selective landing of nordicnode008@gmail.com's
+// notices module (reported 13710B ok28; exact paste not received
+// HAL-side, not verbatim): blocker spelling variants, exact
+// duplicate rows listed once.
 // This is an inventory, not licence texts and not legal clearance.
 // Ship stays NO-GO while blockers exist; --strict exits 1 then.
 //
@@ -98,15 +102,28 @@ function labelOf(row) {
 
 export function isBlocker(row) {
   const licence = licenceOf(row);
+  if (licence === null) return true;
+  // Case/spelling variants must not slip a blocker past: "unknown",
+  // "SEE LICENCE IN ...", UNLICENSED (no licence granted at all),
+  // NONE / proprietary / all-rights-reserved.
   return (
-    licence === null ||
-    licence === "UNKNOWN" ||
-    /^SEE LICENSE\b/i.test(licence)
+    /^(?:unknown|unlicensed|none|proprietary|all rights reserved)$/i.test(licence) ||
+    /^SEE LICEN[CS]E\b/i.test(licence)
   );
 }
 
 export function renderNotices(inv) {
-  const rows = [...shippedRows(inv)].sort((a, b) =>
+  // Exact duplicate inventory rows (same name/version/licence) are
+  // listed once; distinct versions of one package all stay.
+  const deduped = [];
+  const seenRows = new Set();
+  for (const r of shippedRows(inv)) {
+    const key = `${singleLine(r.name)}\0${singleLine(String(r.version ?? ""))}\0${licenceOf(r) ?? ""}`;
+    if (seenRows.has(key)) continue;
+    seenRows.add(key);
+    deduped.push(r);
+  }
+  const rows = deduped.sort((a, b) =>
     String(a.key ?? a.purl ?? a.name).localeCompare(
       String(b.key ?? b.purl ?? b.name),
     ),
