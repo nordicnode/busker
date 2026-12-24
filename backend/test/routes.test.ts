@@ -57,7 +57,7 @@ const paid = {
   mode: "paid",
   tier: "free",
   max_cost_usd_micros: 10_000,
-  messages: [{ role: "user", content: "fix the bug" }],
+  agent: "busker-godot@1", input: { type: "user_message", content: "fix the bug" },
 };
 
 test("kill-switch paused stops every mode, BYOK included", async () => {

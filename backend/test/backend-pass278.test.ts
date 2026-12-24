@@ -10,7 +10,7 @@ import { handleCompletions } from "../src/routes.ts";
 
 const base = {
   session_id: "s1", mode: "paid", max_cost_usd_micros: 10_000,
-  messages: [{ role: "user", content: "hi" }],
+  agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
 };
 const req = (body: unknown = base) =>
   new Request("http://x/v1/agent/completions", {
@@ -97,7 +97,7 @@ test("promo badge without log/train + opt-in warning is not configured", async (
       promo: { models: ["a/b:free"], badge },
     });
     const res = await handleCompletions(
-      req({ ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true, model: "a/b:free" }),
+      req({ ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true }),
       deps,
     );
     assert.equal(res.status, 501, badge);
@@ -116,7 +116,7 @@ test("promo badge without log/train + opt-in warning is not configured", async (
     },
   });
   const res = await handleCompletions(
-    req({ ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true, model: "a/b:free" }),
+    req({ ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true }),
     ok.deps,
   );
   assert.equal(res.status, 200);

@@ -38,7 +38,7 @@ const req = (body: unknown) =>
   });
 const base = {
   session_id: "s1",
-  messages: [{ role: "user", content: "hi" }],
+  agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
 };
 
 test("promo config: paid/junk entry garbles whole allowlist off", () => {
@@ -63,13 +63,16 @@ test("promo needs opt-in + allowlisted model, costs $0, badge shown", async () =
   let res = await handleCompletions(req({ ...base, mode: "promo" }), d);
   assert.equal(res.status, 403);
   assert.equal(((await res.json()) as Record<string, unknown>).error, "promo_opt_in_required");
+  // The promo model is the server's (allowlist head): a client
+  // naming any model is refused before promo terms are checked.
   res = await handleCompletions(
     req({ ...base, mode: "promo", promo_opt_in: true, model: "paid/x" }),
     d,
   );
-  assert.equal(res.status, 403);
+  assert.equal(res.status, 400);
+  assert.equal(((await res.json()) as Record<string, unknown>).reason, "client_model");
   res = await handleCompletions(
-    req({ ...base, mode: "promo", promo_opt_in: true, model: "a/b:free" }),
+    req({ ...base, mode: "promo", promo_opt_in: true }),
     d,
   );
   assert.equal(res.status, 200);

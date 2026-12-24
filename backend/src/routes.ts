@@ -46,6 +46,18 @@ import type {
   PrepaidAdmissionPort,
   PrepaidDecision,
 } from "./prepaid.ts";
+import {
+  ephemeralTranscriptSigner,
+  finishTurn,
+  parseAgentEnvelope,
+  providerMessages,
+  REJECTION_MESSAGES,
+  verifyTranscript,
+  type AgentEnvelope,
+  type TranscriptSigner,
+  type TurnOutcome,
+} from "./agent/envelope.ts";
+import { AGENT_MANIFEST_ID, AGENT_PROVIDER_TOOLS } from "./agent/manifest.ts";
 
 // Request handlers for the first wired backend slice. Kept free of
 // Cloudflare imports so they unit-test under Node; index.ts injects the
@@ -162,6 +174,17 @@ import type {
 //   model (":free" / "/promo") is refused at parse — promo
 //   models run only on the promo route, allowlisted, badged
 //   and opted into, never against the sponsor pool.
+// - Server-owned agent (plan 6.5 amendment 2026-12-23): on the
+//   sponsor-funded routes (promo, paid incl. Plus) the client no
+//   longer writes the prompt. It sends a constrained turn envelope
+//   (src/agent/envelope.ts); the Worker supplies the system prompt,
+//   the versioned tool manifest (src/agent/manifest.ts) and the
+//   model. Client system/tools/model/sampling/messages are refused
+//   400 agent_envelope_rejected, never merged. Prior turns must
+//   carry the server's transcript HMAC (bound to account, session
+//   and manifest), model tool calls and client tool results are
+//   checked against the manifest and the ids the server issued.
+//   BYOK ($0 byok_direct answers) keeps its existing shape.
 
 // - PASS 324 selective hardening (nordicnode0012@gmail.com
 //   Space59 vs main d805ca5, repo-native): while a paid attempt
@@ -533,6 +556,14 @@ export interface RouteDeps {
    * BYOK/promo never reach this gate.
    */
   prepaid?: PrepaidAdmissionPort | null;
+  /**
+   * Transcript HMAC for the server-owned agent envelope
+   * (src/agent/envelope.ts). Index sets it from SESSION_JWT_SECRET
+   * (domain-separated); absent = a per-isolate random key, which can
+   * only fail verification, never forge. A throwing getter fails
+   * the sponsored routes closed.
+   */
+  transcriptSigner?: TranscriptSigner;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -556,11 +587,14 @@ interface CompletionRequest {
 }
 
 /**
- * Busker's own completion schema (plan 6.4/6.5), deliberately not
- * OpenAI-compatible: { session_id, mode, tier?, route?,
- * max_cost_usd_micros?, messages: [{ role, content }] }.
- * Returns null for anything malformed; message contents are validated
- * for shape only and never stored or logged.
+ * Legacy completion schema: { session_id, mode, tier?, route?,
+ * max_cost_usd_micros?, model?, messages: [{ role, content }] }.
+ * handleCompletions uses it ONLY for requests answered with a $0
+ * byok_direct confirmation/refusal (mode byok, or a BYOK-tier
+ * account's mode paid): those never reach a provider or the pool.
+ * Every sponsored (promo/paid) request goes through the server-owned
+ * agent envelope instead (parseAgentEnvelope). Returns null for
+ * anything malformed; contents are never stored or logged.
  */
 export function parseCompletionRequest(value: unknown): CompletionRequest | null {
   try {
@@ -696,6 +730,22 @@ function parseCompletionRequestInner(value: unknown): CompletionRequest | null {
     model,
     promoOptIn: promoOptInValue === true,
     messages,
+  };
+}
+
+/** The sponsored request as the rest of the pipeline sees it: the
+ * model is the server's (null = provider default / promo
+ * allowlist head), and the prompt is built from the envelope. */
+function requestFromEnvelope(envelope: AgentEnvelope): CompletionRequest {
+  return {
+    sessionId: envelope.sessionId,
+    mode: envelope.mode,
+    tier: envelope.tier,
+    route: envelope.route,
+    maxCostUsdMicros: envelope.maxCostUsdMicros,
+    model: envelope.mode === "byok" ? envelope.byokModel : null,
+    promoOptIn: envelope.promoOptIn,
+    messages: [],
   };
 }
 
@@ -1238,6 +1288,19 @@ function validReserveDecision(
   }
 }
 
+/** The provider's own default model, when it declares a sane
+ * non-promo one: the paid route requests exactly that model and
+ * refuses a result for any other. Unknown = null (as before). */
+function providerModelOf(provider: ProviderPort | null): string | null {
+  try {
+    const model: unknown = provider?.model;
+    return isSaneProviderId(model) && !isPromoShapedModel(model)
+      ? model : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Snapshot provider.complete once, bound to its provider. */
 function providerComplete(
   provider: ProviderPort | null,
@@ -1370,17 +1433,110 @@ export async function handleCompletions(
   if (bodyCarriesProviderKey(body)) {
     return json(BYOK_KEY_REFUSAL, 400);
   }
-  const parsed = parseCompletionRequest(body);
-  if (!parsed) {
-    return json(
-      {
-        error: "invalid_request",
-        detail:
-          "expected {session_id, mode: byok|promo|paid, messages:[{role,content}]}; paid also needs max_cost_usd_micros",
-      },
-      400,
-    );
+  // Which schema applies is decided by what the request can cost:
+  // $0 byok_direct answers (mode byok, or a BYOK-tier account's
+  // mode paid, refused 409 below) keep the legacy shape; anything
+  // that could reach a sponsor-funded provider must be a
+  // server-owned agent envelope.
+  let rawMode: unknown;
+  try {
+    rawMode = typeof body === "object" && body !== null && !Array.isArray(body)
+      ? (body as Record<string, unknown>).mode
+      : undefined;
+  } catch {
+    rawMode = undefined;
   }
+  const byokShaped =
+    rawMode === "byok" || (claims?.tier === "byok" && rawMode === "paid");
+  let parsed: CompletionRequest | null = null;
+  let envelope: AgentEnvelope | null = null;
+  // Transcript MACs are bound to the authenticated subject.
+  const transcriptOwner = typeof claims?.sub === "string" ? claims.sub : "";
+  if (byokShaped) {
+    parsed = parseCompletionRequest(body);
+    if (!parsed) {
+      // A current CLI sends its usual envelope here too; it is only
+      // read for session/mode, never verified or dispatched.
+      const agentParse = parseAgentEnvelope(body, { allowByok: true });
+      if (agentParse.ok) parsed = requestFromEnvelope(agentParse.envelope);
+    }
+    if (!parsed || (parsed.mode !== "byok" && parsed.mode !== "paid")) {
+      return json(
+        {
+          error: "invalid_request",
+          detail:
+            "expected {session_id, mode: byok, model?}; sponsored modes take a Busker agent envelope",
+        },
+        400,
+      );
+    }
+  } else {
+    const agentParse = parseAgentEnvelope(body);
+    if (!agentParse.ok) {
+      return json(
+        {
+          error: "agent_envelope_rejected",
+          reason: agentParse.rejection.reason,
+          message: agentParse.rejection.message,
+          agent: AGENT_MANIFEST_ID,
+        },
+        400,
+      );
+    }
+    let signer: TranscriptSigner;
+    try {
+      const injected = deps.transcriptSigner;
+      signer = injected ?? ephemeralTranscriptSigner();
+      if (typeof signer?.sign !== "function" || typeof signer?.verify !== "function") {
+        throw new Error("junk signer");
+      }
+    } catch {
+      return json({ error: "agent_state_unavailable", fallback: ["byok"] }, 503);
+    }
+    if (!(await verifyTranscript(agentParse.envelope, transcriptOwner, signer))) {
+      return json(
+        {
+          error: "agent_envelope_rejected",
+          reason: "history_unverified",
+          message: REJECTION_MESSAGES.history_unverified,
+          agent: AGENT_MANIFEST_ID,
+        },
+        400,
+      );
+    }
+    envelope = agentParse.envelope;
+    parsed = requestFromEnvelope(envelope);
+  }
+  // Signs the transcript after a provider answer; same signer
+  // snapshot rule (absent = ephemeral, throwing = unavailable).
+  const completeTurn = async (
+    result: NonNullable<ReturnType<typeof validateProviderResult>>,
+  ): Promise<TurnOutcome> => {
+    if (!envelope) return { ok: false, error: "agent_state_unavailable" };
+    let signer: TranscriptSigner;
+    try {
+      signer = deps.transcriptSigner ?? ephemeralTranscriptSigner();
+    } catch {
+      return { ok: false, error: "agent_state_unavailable" };
+    }
+    try {
+      return await finishTurn(envelope, result, transcriptOwner, signer);
+    } catch {
+      return { ok: false, error: "agent_state_unavailable" };
+    }
+  };
+  const agentFields = (turn: Extract<TurnOutcome, { ok: true }>) => ({
+    agent: AGENT_MANIFEST_ID,
+    completion: turn.assistant.tool_calls.length > 0
+      ? {
+          role: "assistant" as const,
+          content: turn.assistant.content,
+          tool_calls: turn.assistant.tool_calls,
+        }
+      : { role: "assistant" as const, content: turn.assistant.content },
+    history_append: turn.historyAppend,
+    history_mac: turn.historyMac,
+  });
 
   // JWT tier is authoritative; a client-claimed tier in the body is
   // ignored. Plus bypasses the sponsor pool (plan 9.5) but never the
@@ -1496,6 +1652,20 @@ export async function handleCompletions(
       409,
     );
   }
+  // Nothing past this point may run on a client-written prompt:
+  // only a verified server-owned agent envelope reaches a provider.
+  if (!envelope) {
+    return json(
+      {
+        error: "agent_envelope_rejected",
+        reason: "invalid_envelope",
+        message: REJECTION_MESSAGES.invalid_envelope,
+        agent: AGENT_MANIFEST_ID,
+      },
+      400,
+    );
+  }
+  const agentEnvelope: AgentEnvelope = envelope;
   // Belt and braces: nothing past this point (route pins, promo,
   // pool, reservation, guest quota, provider) runs while paused,
   // whatever the tier.
@@ -1742,7 +1912,8 @@ export async function handleCompletions(
           route: pinnedRoute,
           mode: "promo",
           model,
-          messages: parsed.messages,
+          messages: providerMessages(agentEnvelope),
+          tools: AGENT_PROVIDER_TOOLS,
           maxCostUsdMicros: 0,
         }),
       );
@@ -1756,6 +1927,10 @@ export async function handleCompletions(
       // A promo route that reports cost is a bug/config error: refuse
       // rather than spend outside the pool.
       return json({ error: "promo_cost_nonzero", fallback: ["byok"] }, 502);
+    }
+    const promoTurn = await completeTurn(result);
+    if (!promoTurn.ok) {
+      return json({ error: promoTurn.error, fallback: ["byok"] }, 502);
     }
     await recordCacheTurn(result.inputTokens, result.cachedTokens);
     const promoRequestId = newUsageId();
@@ -1786,7 +1961,7 @@ export async function handleCompletions(
         output_tokens: result.outputTokens,
         cached_tokens: result.cachedTokens,
       },
-      completion: { role: "assistant", content: result.text },
+      ...agentFields(promoTurn),
     });
   }
 
@@ -1842,6 +2017,7 @@ export async function handleCompletions(
       plusProvider = null;
     }
     const plusComplete = providerComplete(plusProvider);
+    const plusModel = providerModelOf(plusProvider);
     if (!plusComplete) {
       return json(
         {
@@ -1889,8 +2065,9 @@ export async function handleCompletions(
           sessionId: parsed.sessionId,
           route: pinnedRoute,
           mode: "paid",
-          model: parsed.model,
-          messages: parsed.messages,
+          model: plusModel,
+          messages: providerMessages(agentEnvelope),
+          tools: AGENT_PROVIDER_TOOLS,
           maxCostUsdMicros: parsed.maxCostUsdMicros,
         }),
       );
@@ -1952,9 +2129,13 @@ export async function handleCompletions(
       // PASS309: promo-shaped result on the paid route ran on
       // logging/training terms with no badge/opt-in: refuse.
       isPromoShapedModel(result.model) ||
-      (parsed.model !== null && result.model !== parsed.model)
+      (plusModel !== null && result.model !== plusModel)
     ) {
       return json({ error: "provider_error", fallback: ["byok"] }, 502);
+    }
+    const plusTurn = await completeTurn(result);
+    if (!plusTurn.ok) {
+      return json({ error: plusTurn.error, fallback: ["byok"] }, 502);
     }
     await recordCacheTurn(result.inputTokens, result.cachedTokens);
     const plusRequestId = newUsageId();
@@ -1987,7 +2168,7 @@ export async function handleCompletions(
         output_tokens: result.outputTokens,
         cached_tokens: result.cachedTokens,
       },
-      completion: { role: "assistant", content: result.text },
+      ...agentFields(plusTurn),
     });
   }
 
@@ -2200,9 +2381,17 @@ export async function handleCompletions(
       // blocks a completion already paid for.
     }
   };
-  // Model named on the settle audit event; upgraded to the
+  // Model named on the reserve/settle audit events: the server's
+  // model (the provider adapter's declared default; the client
+  // never names one on sponsored routes), upgraded to the
   // provider-reported model once a result validates.
   let ledgerModel: string | null = parsed.model;
+  try {
+    ledgerModel = providerModelOf(deps.provider ?? null) ?? ledgerModel;
+  } catch {
+    // A throwing provider getter fails closed later at dispatch;
+    // the audit model just stays unknown here.
+  }
   const recordReserveEvent = async (): Promise<void> => {
     await recordLedgerEvent(buildReserveEvent({
       requestId: reservationId,
@@ -2526,6 +2715,7 @@ export async function handleCompletions(
     paidProvider = null;
   }
   const paidComplete = providerComplete(paidProvider);
+  const paidModel = providerModelOf(paidProvider);
   if (!paidComplete) {
     // Admitted by the pool, but no paid provider route configured.
     // Settle at $0 so the reservation is released, nothing spent
@@ -2615,8 +2805,9 @@ export async function handleCompletions(
       sessionId: parsed.sessionId,
       route: pinnedRoute,
       mode: "paid",
-      model: parsed.model,
-      messages: parsed.messages,
+      model: paidModel,
+      messages: providerMessages(agentEnvelope),
+      tools: AGENT_PROVIDER_TOOLS,
       maxCostUsdMicros: parsed.maxCostUsdMicros,
       signal: attemptCtl.signal,
     });
@@ -2763,7 +2954,7 @@ export async function handleCompletions(
     // the client named no model: refuse like a mismatch, settle
     // the real capped spend.
     isPromoShapedModel(result.model) ||
-    (parsed.model !== null && result.model !== parsed.model)
+    (paidModel !== null && result.model !== paidModel)
   ) {
     // (#91) The provider ran and reported a validated cost for a
     // model we did not ask for: refuse the completion, but settle
@@ -2787,6 +2978,29 @@ export async function handleCompletions(
     );
   }
 
+  // Manifest check on the model's tool calls + transcript signing.
+  // The provider ran and reported a validated cost either way, so a
+  // refused turn still settles the real (<= reservation) spend.
+  const paidTurn = await completeTurn(result);
+  if (!paidTurn.ok) {
+    if (!(await settleOnce(actual, "provider_reported"))) {
+      return settleFailed();
+    }
+    await observePoolAlerts(deps, pool, day);
+    return json(
+      {
+        ...guestField,
+        error: paidTurn.error,
+        message: paidTurn.error === "invalid_tool_call"
+          ? "The model called a tool outside Busker's manifest or with malformed arguments; the turn was refused."
+          : "The turn could not be signed; it was refused.",
+        cost_usd_micros: actual,
+        cost_source: "provider_reported",
+        fallback: ["promo", "byok"],
+      },
+      502,
+    );
+  }
   if (!(await settleOnce(actual, "provider_reported"))) return settleFailed();
   await observePoolAlerts(deps, pool, day);
   await recordCacheTurn(result.inputTokens, result.cachedTokens);
@@ -2807,7 +3021,7 @@ export async function handleCompletions(
       output_tokens: result.outputTokens,
       cached_tokens: result.cachedTokens,
     },
-    completion: { role: "assistant", content: result.text },
+    ...agentFields(paidTurn),
   });
 }
 

@@ -15,7 +15,7 @@ import { handleCompletions, handleUsage } from "../src/routes.ts";
 
 const base = {
   session_id: "s1", mode: "paid", max_cost_usd_micros: 10_000,
-  messages: [{ role: "user", content: "hi" }],
+  agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
 };
 const req = (body: unknown = base) =>
   new Request("http://x/v1/agent/completions", {
@@ -208,33 +208,58 @@ test("provider model mismatch refused in promo and paid", async () => {
     promo: { models: ["a/b:free"], badge: "Promo: may log/train. Opt-in only." },
   });
   const resPromo = await handleCompletions(
-    req({ ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true, model: "a/b:free" }),
+    req({ ...base, mode: "promo", max_cost_usd_micros: 0, promo_opt_in: true }),
     promo.deps,
   );
   assert.equal(resPromo.status, 502); // provider returned a/b
 
+  // Server-owned agent: the paid model is the server's, so a client
+  // naming one is refused at parse, before any reserve or provider.
   const paid = makeDeps();
   const resPaid = await handleCompletions(
     req({ ...base, model: "other/model" }), paid.deps,
   );
-  assert.equal(resPaid.status, 502);
-  assert.equal(paid.calls.settle, 1); // settled once, nothing echoed
+  assert.equal(resPaid.status, 400);
+  assert.equal(
+    ((await resPaid.json()) as Record<string, unknown>).reason, "client_model",
+  );
+  assert.deepEqual(paid.calls, { reserve: 0, settle: 0, provider: 0 });
+
+  // A provider answering on a model the server would never pick
+  // (promo-shaped on the paid route) is still refused, settled once.
+  const wrong = makeDeps({
+    provider: {
+      complete: async () => ({
+        text: "done", model: "x/model:free", provider: "mock",
+        costUsdMicros: 500, cachedTokens: 0, inputTokens: 1, outputTokens: 1,
+      }),
+    },
+  });
+  const resWrong = await handleCompletions(req(), wrong.deps);
+  assert.equal(resWrong.status, 502);
+  assert.equal(wrong.calls.settle, 1); // settled once, nothing echoed
 });
 
 test("paid model mismatch settles the provider's real cost, not $0", async () => {
   // Regression: a validated provider result for a different model
   // was thrown into the provider-error path and settled at $0,
   // releasing a reservation the provider had actually spent.
+  // (Server-owned model: the mismatch is now a provider answering
+  // on a promo-shaped model the paid route never requests.)
   const settled: [string, number][] = [];
   const paid = makeDeps({
     budget: {
       reserve: async () => ({ allowed: true, reservationId: "res1" }),
       settle: async (id: string, amt: number) => { settled.push([id, amt]); },
     },
+    provider: {
+      complete: async () => ({
+        text: "done", model: "x/model:free", provider: "mock",
+        costUsdMicros: 500, cachedTokens: 0, inputTokens: 1, outputTokens: 1,
+      }),
+    },
   });
-  const res = await handleCompletions(
-    req({ ...base, model: "other/model" }), paid.deps,
-  );
+  const res = await handleCompletions(req(), paid.deps);
   assert.equal(res.status, 502);
   const body = await res.json() as Record<string, unknown>;
   assert.equal(body.error, "provider_error");
@@ -250,15 +275,13 @@ test("paid model mismatch settles the provider's real cost, not $0", async () =>
     },
     provider: {
       complete: async () => ({
-        text: "done", model: "a/b", provider: "mock",
+        text: "done", model: "x/model:free", provider: "mock",
         costUsdMicros: 99_999, cachedTokens: 0, inputTokens: 1,
         outputTokens: 1,
       }),
     },
   });
-  const res2 = await handleCompletions(
-    req({ ...base, model: "other/model" }), over.deps,
-  );
+  const res2 = await handleCompletions(req(), over.deps);
   assert.equal(res2.status, 502);
   assert.deepEqual(capped, [["res1", 10_000]]);
 });

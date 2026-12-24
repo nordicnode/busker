@@ -131,11 +131,11 @@ const req = (body: Json) =>
   new Request("https://busker.test/v1/agent/completions", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: "Bearer x" },
-    body: JSON.stringify({ session_id: "s1", messages: [{ role: "user", content: "hi" }], ...body }),
+    body: JSON.stringify({ session_id: "s1", agent: "busker-godot@1", input: { type: "user_message", content: "hi" }, ...body }),
   });
 const paid = () => req({ mode: "paid", max_cost_usd_micros: RESERVE });
 const byok = () => req({ mode: "byok" });
-const promo = () => req({ mode: "promo", promo_opt_in: true, model: "a/b:free" });
+const promo = () => req({ mode: "promo", promo_opt_in: true });
 
 async function call(h: ReturnType<typeof harness>, tier: Tier, r: Request) {
   const res = await handleCompletions(r, await h.deps(tier));

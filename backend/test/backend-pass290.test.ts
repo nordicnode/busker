@@ -44,7 +44,7 @@ function paidReq(): Request {
       session_id: "s1",
       mode: "paid",
       max_cost_usd_micros: 1000,
-      messages: [{ role: "user", content: "hi" }],
+      agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
     }),
   });
 }
@@ -132,7 +132,7 @@ test("junk declared content-length refuses, never ignored", async () => {
     body: JSON.stringify({
       session_id: "s1",
       mode: "byok",
-      messages: [{ role: "user", content: "hi" }],
+      agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
     }),
   });
   const res = await handleCompletions(req, deps({ ...emptyPool }) as never);

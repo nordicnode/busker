@@ -77,7 +77,7 @@ function req(body: unknown, headers: Record<string, string> = {}): Request {
 const base = {
   session_id: "s1",
   max_cost_usd_micros: 10_000,
-  messages: [{ role: "user", content: "fix the bug" }],
+  agent: "busker-godot@1", input: { type: "user_message", content: "fix the bug" },
 };
 
 test("logged-in BYOK user in BYOK mode is not 503'd: byok_direct 200", async () => {

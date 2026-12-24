@@ -86,7 +86,7 @@ test("config fields read once; waitlist requires strict booleans", () => {
 test("completion/provider getters cannot shift validated values", () => {
   const evil: Record<string, unknown> = {
     session_id: "s1", mode: "paid", max_cost_usd_micros: 100,
-    messages: [{ role: "user", content: "hi" }],
+    agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
   };
   Object.defineProperty(evil, "mode", {
     enumerable: true,
@@ -106,7 +106,7 @@ test("completion/provider getters cannot shift validated values", () => {
 
 const base = {
   session_id: "s1", mode: "paid", max_cost_usd_micros: 10_000,
-  messages: [{ role: "user", content: "hi" }],
+  agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
 };
 const req = (body: unknown = base) =>
   new Request("http://x/v1/agent/completions", {

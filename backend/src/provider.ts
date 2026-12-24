@@ -109,13 +109,42 @@
 // completions) validates against, so no surface can advertise
 // or run a promo another surface would refuse.
 
+/** A model-issued tool call; arguments is a JSON object string. */
+export interface ProviderToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+/** Provider-facing message. tool_calls only on assistant turns,
+ * tool_call_id only on tool turns; both are built by the Worker
+ * from the server-owned agent envelope (src/agent/), never taken
+ * from a client-written message list. */
+export interface ProviderMessage {
+  role: string;
+  content: string;
+  tool_calls?: ProviderToolCall[];
+  tool_call_id?: string;
+}
+
+/** Server-owned tool spec (src/agent/manifest.ts). */
+export interface ProviderToolSpec {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
 export interface ProviderRequest {
   sessionId: string;
   route: string;
-  /** Requested model id, when the client named one. */
+  /** Model id chosen by the Worker (promo allowlist); null/absent =
+   * the adapter's configured default. Never client-chosen on the
+   * sponsored routes. */
   model?: string | null;
   mode: "promo" | "paid";
-  messages: { role: string; content: string }[];
+  messages: ProviderMessage[];
+  /** Server-owned tool set; absent = no tools offered. */
+  tools?: readonly ProviderToolSpec[];
   maxCostUsdMicros: number;
   /** PASS 324: aborted when the hold heartbeat reports definitive
    * hold loss mid-attempt. Adapters should stop upstream work;
@@ -131,6 +160,9 @@ export interface ProviderResult {
   cachedTokens: number;
   inputTokens: number;
   outputTokens: number;
+  /** Present (non-empty) only when the model called tools. Shape
+   * only here; routes.ts validates names/args against the manifest. */
+  toolCalls?: ProviderToolCall[];
 }
 
 export interface ProviderPort {
@@ -145,6 +177,10 @@ export interface ProviderPort {
    * before opening any connection).
    */
   complete(request: ProviderRequest): Promise<ProviderResult>;
+  /** Model the adapter dispatches by default. On the paid route the
+   * Worker requests it explicitly and refuses a result naming any
+   * other (server-owned model: the client never chooses one). */
+  readonly model?: string;
 }
 
 const NOT_DISPATCHED = Symbol.for("busker.provider.not_dispatched");
@@ -269,7 +305,9 @@ export function validateProviderResult(
   const r = value as Record<string, unknown>;
   let text: unknown, model: unknown, provider: unknown;
   let cost: unknown, cached: unknown, input: unknown, output: unknown;
+  let toolCallsRaw: unknown;
   try {
+    toolCallsRaw = r.toolCalls;
     text = r.text;
     model = r.model;
     provider = r.provider;
@@ -293,11 +331,14 @@ export function validateProviderResult(
   // Coherence: a completion with no text, or token figures that
   // claim nothing was read/written, is not a result to settle.
   if ((input as number) < 1 || (output as number) < 1) return null;
+  const toolCalls = validateToolCallsShape(toolCallsRaw);
+  if (toolCalls === null) return null;
   if (
     typeof text !== "string" ||
     // Empty/whitespace-only is no completion at all: never
-    // settle or echo it as a paid-for answer.
-    text.trim().length === 0 ||
+    // settle or echo it as a paid-for answer — unless the model
+    // answered with tool calls, which carry the turn.
+    (text.trim().length === 0 && toolCalls.length === 0) ||
     text.length > 1_000_000 ||
     hasUnsafeControls(text)
   ) {
@@ -314,7 +355,39 @@ export function validateProviderResult(
     cachedTokens: cached as number,
     inputTokens: input as number,
     outputTokens: output as number,
+    ...(toolCalls.length > 0 ? { toolCalls } : {}),
   };
+}
+
+/** Shape-only check of result tool calls (absent = none). Junk is
+ * null; names/args are checked against the manifest by routes.ts. */
+function validateToolCallsShape(raw: unknown): ProviderToolCall[] | null {
+  if (raw === undefined) return [];
+  try {
+    if (!Array.isArray(raw) || raw.length > 16) return null;
+    const out: ProviderToolCall[] = [];
+    for (const call of [...raw]) {
+      if (out.length >= 16) return null;
+      if (typeof call !== "object" || call === null || Array.isArray(call)) {
+        return null;
+      }
+      const c = call as Record<string, unknown>;
+      const id = c.id;
+      const name = c.name;
+      const args = c.arguments;
+      if (
+        !isSaneProviderId(id, 128) || !isSaneProviderId(name, 64) ||
+        typeof args !== "string" || args.length > 400_000 ||
+        hasUnsafeControls(args)
+      ) {
+        return null;
+      }
+      out.push({ id, name, arguments: args });
+    }
+    return out;
+  } catch {
+    return null;
+  }
 }
 
 /** Deterministic $0 mock. Never invents spend; echoes no prompt. */

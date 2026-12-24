@@ -1,3 +1,7 @@
+import {
+  createTranscriptSigner,
+  type TranscriptSigner,
+} from "./agent/envelope.ts";
 import type { Env } from "./env.ts";
 import { loadKillSwitchConfig } from "./kill-switch.ts";
 import { loadDailyPaidPool } from "./pool.ts";
@@ -212,12 +216,30 @@ function providerForEnv(env: Env) {
     : providerFromEnv(env) ?? httpProviderFromEnv(env);
 }
 
+// One derived signer per secret value per isolate.
+let cachedSigner: { secret: string; signer: TranscriptSigner | null } | null = null;
+async function transcriptSignerFor(
+  secret: string | undefined,
+): Promise<TranscriptSigner | null> {
+  const value = secret || "";
+  if (cachedSigner && cachedSigner.secret === value) return cachedSigner.signer;
+  let signer: TranscriptSigner | null = null;
+  try {
+    signer = await createTranscriptSigner(value || undefined);
+  } catch {
+    signer = null;
+  }
+  cachedSigner = { secret: value, signer };
+  return signer;
+}
+
 async function routeDeps(env: Env): Promise<RouteDeps> {
   const stub = env.GLOBAL_BUDGET.get(
     env.GLOBAL_BUDGET.idFromName("global"),
   ) as unknown as BudgetPort;
   const runtime = await loadRuntimeConfig(env);
   const activeFree = createD1ActiveFreeCounter(env.DB);
+  const transcriptSigner = await transcriptSignerFor(env.SESSION_JWT_SECRET);
   return {
     loadKillSwitch: () => loadKillSwitchConfig(env),
     loadPool: () => loadDailyPaidPool(env),
@@ -271,6 +293,10 @@ async function routeDeps(env: Env): Promise<RouteDeps> {
       createD1PrepaidStore(env.DB),
       parsePrepaidCaps(env),
     ),
+    // Server-owned agent transcript MAC, derived from the session
+    // secret (domain-separated). Absent secret = per-isolate random
+    // key in routes.ts: multi-turn fails closed, nothing forgeable.
+    ...(transcriptSigner ? { transcriptSigner } : {}),
   };
 }
 

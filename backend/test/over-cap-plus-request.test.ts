@@ -76,7 +76,7 @@ const paid = () => new Request("https://busker.test/v1/agent/completions", {
   headers: { "content-type": "application/json", authorization: "Bearer x" },
   body: JSON.stringify({
     session_id: "s1", mode: "paid", max_cost_usd_micros: LIMIT,
-    messages: [{ role: "user", content: "hi" }],
+    agent: "busker-godot@1", input: { type: "user_message", content: "hi" },
   }),
 });
 

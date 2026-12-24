@@ -43,6 +43,7 @@ import {
   type ProviderPort,
   type ProviderRequest,
   type ProviderResult,
+  type ProviderToolCall,
 } from "./provider.ts";
 
 export interface HttpProviderConfig {
@@ -139,16 +140,39 @@ function validateConfig(
   }
 }
 
+type WireMessage =
+  | { role: string; content: string }
+  | {
+      role: "assistant";
+      content: string;
+      tool_calls: {
+        id: string;
+        type: "function";
+        function: { name: string; arguments: string };
+      }[];
+    }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+type WireTool = {
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+};
+
 /** Mirror of the mock envelope: refuse before sending anything. */
 function validateRequest(
   request: ProviderRequest,
   defaultModel: string,
-): { model: string; messages: { role: string; content: string }[] } {
+): { model: string; messages: WireMessage[]; tools: WireTool[] | null } {
   const fail = (): never => {
     throw new ProviderNotDispatchedError("invalid provider request");
   };
   let model: string;
-  let messages: { role: string; content: string }[];
+  let messages: WireMessage[];
+  let tools: WireTool[] | null = null;
   try {
     const { sessionId, route, mode, maxCostUsdMicros } = request ?? {};
     const reqModel = request?.model;
@@ -172,9 +196,11 @@ function validateRequest(
       fail();
     }
     let total = 0;
-    messages = [...request.messages].map((m) => {
+    messages = [...request.messages].map((m): WireMessage => {
       const role = m?.role;
       const content = m?.content;
+      const toolCalls: unknown = m?.tool_calls;
+      const toolCallId: unknown = m?.tool_call_id;
       if (
         (role !== "system" && role !== "user" &&
           role !== "assistant" && role !== "tool") ||
@@ -185,6 +211,39 @@ function validateRequest(
       }
       total += (content as string).length;
       if (total > 1_000_000) fail();
+      if (toolCalls !== undefined) {
+        if (role !== "assistant" || !Array.isArray(toolCalls) ||
+            toolCalls.length === 0 || toolCalls.length > 16) {
+          fail();
+        }
+        const calls = [...(toolCalls as unknown[])].map((c) => {
+          const call = c as Record<string, unknown> | null;
+          const id = call?.id;
+          const name = call?.name;
+          const args = call?.arguments;
+          if (!isSaneProviderId(id, 128) || !isSaneProviderId(name, 64) ||
+              typeof args !== "string" || args.length > 400_000 ||
+              hasLoneSurrogate(args)) {
+            fail();
+          }
+          total += (args as string).length;
+          if (total > 1_000_000) fail();
+          return {
+            id: id as string,
+            type: "function" as const,
+            function: { name: name as string, arguments: args as string },
+          };
+        });
+        return { role: "assistant", content: content as string, tool_calls: calls };
+      }
+      if (toolCallId !== undefined) {
+        if (role !== "tool" || !isSaneProviderId(toolCallId, 128)) fail();
+        return {
+          role: "tool",
+          tool_call_id: toolCallId as string,
+          content: content as string,
+        };
+      }
       return { role: role as string, content: content as string };
     });
     for (let i = 0; i < messages.length; i++) {
@@ -204,11 +263,60 @@ function validateRequest(
     if (!messages.some((m) => m.role === "user" && m.content.trim() !== "")) {
       fail();
     }
+    const toolsRaw: unknown = request?.tools;
+    if (toolsRaw !== undefined) {
+      if (!Array.isArray(toolsRaw) || toolsRaw.length === 0 ||
+          toolsRaw.length > 32) {
+        fail();
+      }
+      tools = [...(toolsRaw as unknown[])].map((t) => {
+        const tool = t as Record<string, unknown> | null;
+        const name = tool?.name;
+        const description = tool?.description;
+        const parameters = tool?.parameters;
+        if (!isSaneProviderId(name, 64) || typeof description !== "string" ||
+            description.length > 2000 || typeof parameters !== "object" ||
+            parameters === null || Array.isArray(parameters)) {
+          fail();
+        }
+        return {
+          type: "function" as const,
+          function: {
+            name: name as string,
+            description: description as string,
+            parameters: parameters as Record<string, unknown>,
+          },
+        };
+      });
+    }
   } catch (err) {
     if (err instanceof ProviderNotDispatchedError) throw err;
     fail();
   }
-  return { model: model!, messages: messages! };
+  return { model: model!, messages: messages!, tools };
+}
+
+/** Result tool calls in OpenAI chat shape; junk = null. */
+function parseResultToolCalls(raw: unknown): ProviderToolCall[] | null {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > 16) return null;
+  const out: ProviderToolCall[] = [];
+  for (const c of raw) {
+    const call = c as Record<string, unknown> | null;
+    const fn = call?.function as Record<string, unknown> | undefined;
+    const id = call?.id;
+    const name = fn?.name;
+    const args = fn?.arguments;
+    if (
+      (call?.type !== undefined && call?.type !== "function") ||
+      typeof id !== "string" || typeof name !== "string" ||
+      typeof args !== "string"
+    ) {
+      return null;
+    }
+    out.push({ id, name, arguments: args });
+  }
+  return out;
 }
 
 async function cacheKey(sessionId: string, route: string): Promise<string> {
@@ -254,8 +362,12 @@ export function createHttpProvider(
   const cfg = validateConfig(config);
   if (cfg === null || typeof fetchFn !== "function") return null;
   return {
+    model: cfg.defaultModel,
     async complete(request: ProviderRequest): Promise<ProviderResult> {
-      const { model, messages } = validateRequest(request, cfg.defaultModel);
+      const { model, messages, tools } = validateRequest(
+        request,
+        cfg.defaultModel,
+      );
       let key: string;
       try {
         key = await cacheKey(request.sessionId, request.route);
@@ -263,9 +375,12 @@ export function createHttpProvider(
         // Still pre-dispatch: nothing has been sent.
         throw new ProviderNotDispatchedError("provider request not dispatched");
       }
+      // tools only when the Worker offered them: plain requests
+      // keep their exact pre-agent wire shape.
       const body = JSON.stringify({
         model,
         messages,
+        ...(tools ? { tools, tool_choice: "auto" } : {}),
         stream: false,
         prompt_cache_key: key,
       });
@@ -309,8 +424,18 @@ export function createHttpProvider(
       const choices = root?.choices;
       const first = Array.isArray(choices) ? choices[0] : undefined;
       const message = (first as Record<string, unknown> | undefined)?.message;
-      const content = (message as Record<string, unknown> | undefined)
+      const toolCalls = parseResultToolCalls(
+        (message as Record<string, unknown> | undefined)?.tool_calls,
+      );
+      if (toolCalls === null) {
+        throw new Error("provider returned an unreadable result");
+      }
+      const rawContent = (message as Record<string, unknown> | undefined)
         ?.content;
+      // A tool-calling turn may carry null content.
+      const content = rawContent === null && toolCalls.length > 0
+        ? ""
+        : rawContent;
       const usage = root?.usage as Record<string, unknown> | undefined;
       const details = usage?.prompt_tokens_details as
         | Record<string, unknown>
@@ -352,6 +477,7 @@ export function createHttpProvider(
         cachedTokens: cachedRaw,
         inputTokens,
         outputTokens,
+        ...(toolCalls.length > 0 ? { toolCalls } : {}),
       });
       if (result === null) {
         throw new Error("provider returned an unreadable result");

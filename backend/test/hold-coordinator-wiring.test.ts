@@ -95,7 +95,8 @@ test("junk clock transient; backwards clock never un-renews; legacy state", () =
 
 const base = {
   session_id: "s1", mode: "paid", max_cost_usd_micros: 10_000,
-  messages: [{ role: "user", content: "hi" }],
+  agent: "busker-godot@1",
+  input: { type: "user_message", content: "hi" },
 };
 const req = () => new Request("http://x/v1/agent/completions", {
   method: "POST", body: JSON.stringify(base),

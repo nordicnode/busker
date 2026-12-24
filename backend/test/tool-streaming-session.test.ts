@@ -55,16 +55,22 @@ test("orphan tool and mid-conversation system turns are refused", async () => {
       req({ session_id: "s1", mode: "promo", messages }), deps());
     assert.equal(res.status, 400, JSON.stringify(messages));
   }
-  // Legitimate ordering still parses (promo off -> not 400 parse).
-  const ok = await handleCompletions(req({
+  // Server-owned agent: even a well-ordered client message list is
+  // refused now — the prompt is built server-side.
+  const generic = await handleCompletions(req({
     session_id: "s1", mode: "promo",
     messages: [
-      { role: "system", content: "be brief" },
       { role: "user", content: "hi" },
       { role: "assistant", content: "calling" },
       { role: "tool", content: "result" },
       { role: "user", content: "continue" },
     ],
+  }), deps());
+  assert.equal(generic.status, 400);
+  // A Busker turn envelope parses (promo off -> not a 400 parse).
+  const ok = await handleCompletions(req({
+    session_id: "s1", mode: "promo", agent: "busker-godot@1",
+    input: { type: "user_message", content: "continue" },
   }), deps());
   assert.notEqual(ok.status, 400);
 });

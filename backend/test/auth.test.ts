@@ -320,7 +320,7 @@ test("middleware: completions and usage require a session JWT", async () => {
     mode: "paid",
     tier: "free",
     max_cost_usd_micros: 10_000,
-    messages: [{ role: "user", content: "fix the bug" }],
+    agent: "busker-godot@1", input: { type: "user_message", content: "fix the bug" },
   };
   const unauth = await handleCompletions(
     post("/v1/agent/completions", paid),
@@ -373,7 +373,7 @@ test("JWT tier overrides client-claimed tier; plus never draws the pool", async 
         mode: "paid",
         tier: "free",
         max_cost_usd_micros: 10_000,
-        messages: [{ role: "user", content: "fix the bug" }],
+        agent: "busker-godot@1", input: { type: "user_message", content: "fix the bug" },
       },
       { authorization: `Bearer ${plusToken}` },
     ),
