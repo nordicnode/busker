@@ -101,6 +101,21 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
       return 0;
     }
     if (!forkGate()) return 1;
+    // Overlay session in fork chrome (fork-chrome.mjs): constructed
+    // and asked to render on every fork invocation, serving hard-
+    // disabled, so nothing prints and no env flag can enable it.
+    // Lazily imported (hot startup path) and failure-isolated:
+    // chrome must never block the BYOK run it decorates.
+    try {
+      const { createForkChrome } = await import("./busker/fork-chrome.mjs");
+      createForkChrome({
+        argv,
+        env,
+        width: process.stderr.columns ??
+          (Number.parseInt(env.COLUMNS, 10) || undefined),
+        write: (row) => err(row),
+      }).renderOnce();
+    } catch { /* inert chrome; the fork run proceeds regardless */ }
     if (!isPrewarmed(env)) err(FIRST_RUN_NOTICE);
     const code = await fork(argv, { env, cwd });
     if (code === null) {
@@ -228,6 +243,8 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), out = 
           : "Fork: not installed (cli/upstream missing)",
     );
     out(isPrewarmed(env) ? "Fork prewarm: done" : "Fork prewarm: not done (first run will be slow; run `busker prewarm`)");
+    const { createForkChrome } = await import("./busker/fork-chrome.mjs");
+    out(createForkChrome({ env }).statusLine());
     if (!byokStatus(env).some((p) => p.configured)) {
       out("No BYOK key set. Set one of the env vars above to use your own provider key.");
     }
