@@ -154,6 +154,23 @@ export function routeAdsReason(route) {
   return r === "pool" || r === "promo" ? null : "route_unknown_no_ads";
 }
 
+// Single plan-normalization / first-turns rules, mirroring
+// backend house.mjs (Space153 selective): trim + lowercase,
+// strict string only; turns 0-3 suppressed, junk counts invalid,
+// never coerced ("4" is not turn 4).
+export const normalizePlan = (plan) =>
+  typeof plan === "string" && /^[a-z]{1,32}$/.test(plan.trim().toLowerCase())
+    ? plan.trim().toLowerCase()
+    : null;
+export const isEligiblePlan = (plan) =>
+  ELIGIBLE_TIERS.has(normalizePlan(plan));
+export const turnCountReason = (turnCount) =>
+  !Number.isInteger(turnCount) || turnCount < 0
+    ? "invalid_turn_count"
+    : turnCount <= HOUSE_AD_FIRST_TURNS_SUPPRESSED
+      ? "first_turns_suppressed"
+      : null;
+
 export function houseAdEligibility({
   enabled = false,
   killSwitch = false,
@@ -166,8 +183,7 @@ export function houseAdEligibility({
   if (enabled !== true) return { eligible: false, reason: "ads_disabled" };
   const routeReason = routeAdsReason(route);
   if (routeReason) return { eligible: false, reason: routeReason };
-  if (typeof tier !== "string" ||
-      !ELIGIBLE_TIERS.has(tier.trim().toLowerCase())) {
+  if (!isEligiblePlan(tier)) {
     return { eligible: false, reason: "plan_not_free_or_guest" };
   }
   if (!Number.isInteger(turnCount) || turnCount <= HOUSE_AD_FIRST_TURNS_SUPPRESSED) {

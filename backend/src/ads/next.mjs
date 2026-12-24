@@ -36,6 +36,7 @@ import {
   normalizeCreative,
   validateCreative,
 } from "./house.mjs";
+import { classifyCreative } from "./suppression.mjs";
 
 export const ADS_NEXT_PATH = "/v1/ads/next";
 export const ADS_NEXT_METHOD = "GET";
@@ -118,7 +119,11 @@ export function adsNext({
   const approved = [];
   const rejected = [];
   for (const creative of creatives) {
-    if (creativeType(creative) !== "house") {
+    // House-only by signal, not label: a type:"house" creative with
+    // a third-party advertiser, commercial/affiliate fields or an
+    // affiliate destination is direct in disguise (suppression.mjs).
+    if (creativeType(creative) !== "house" ||
+        classifyCreative(creative).suppressed) {
       rejected.push({ id: safeId(creative), errors: ["not_house_creative"] });
       continue;
     }
